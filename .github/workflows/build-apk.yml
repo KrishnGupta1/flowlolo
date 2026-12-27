@@ -101,21 +101,21 @@ jobs:
         run: |
           chmod +x gradlew
           set -o pipefail
-          ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace 2>&1 | tee ci_build.log
+          ./gradlew :app:testDebugUnitTest --no-daemon --console=plain 2>&1 | tee ci_build.log
 
       - name: Run Android Lint
         env:
           GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx4g
         run: |
           set -o pipefail
-          ./gradlew :app:lintDebug --no-daemon --stacktrace 2>&1 | tee ci_build.log
+          ./gradlew :app:lintDebug --no-daemon --console=plain 2>&1 | tee ci_build.log
 
       - name: Build Debug and Release APKs
         env:
           GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx4g
         run: |
           set -o pipefail
-          ./gradlew :app:assembleDebug :app:assembleRelease --no-daemon --stacktrace 2>&1 | tee ci_build.log
+          ./gradlew :app:assembleDebug :app:assembleRelease --no-daemon --console=plain 2>&1 | tee ci_build.log
 
       - name: Report failure snippet to commit comment
         if: failure()
@@ -123,12 +123,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           python3 - <<'PY'
-          import os, subprocess, pathlib
+          import os, re, subprocess, pathlib
           log_path = pathlib.Path("ci_build.log")
-          tail = log_path.read_text(errors="replace")[-12000:] if log_path.exists() else "No ci_build.log written."
+          text = log_path.read_text(errors="replace") if log_path.exists() else "No ci_build.log written."
+          lines = text.splitlines()
+          interesting = [l for l in lines if re.search(r'(^e:|error:|FAILURE:|FAILED|What went wrong|^> Task |Exception|AssertionError)', l)]
+          summary = "\n".join(interesting[:120])
+          tail = "\n".join(lines[-80:])
           repo = os.environ["GITHUB_REPOSITORY"]
           sha = os.environ["GITHUB_SHA"]
-          body = f"CI failure tail for `{sha[:7]}`:\n```\n{tail}\n```"
+          body = f"CI failure diagnostics for `{sha[:7]}`:\n\n### Matched Error Lines\n```\n{summary[:6000]}\n```\n\n### Last 80 Lines\n```\n{tail[-5000:]}\n```"
           subprocess.run(["gh", "api", "-X", "POST", f"repos/{repo}/commits/{sha}/comments", "-f", f"body={body}"], check=False)
           PY
 
