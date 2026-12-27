@@ -1,0 +1,154 @@
+name: Build, Test, and Publish FlowLoLo APK
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: 'Publish/update GitHub Release with APK assets'
+        required: false
+        default: 'true'
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Cache Gradle packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
+      - name: Fetch and cache Sherpa-ONNX v2.0.4 AAR
+        id: sherpa-aar
+        uses: actions/cache@v4
+        with:
+          path: app/libs/sherpa-onnx-2.0.4.aar
+          key: sherpa-onnx-aar-v2.0.4-58117176
+
+      - name: Download Sherpa-ONNX v2.0.4 AAR if cache miss
+        if: steps.sherpa-aar.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p app/libs
+          curl -fL --retry 4 --retry-delay 5 \
+            -o app/libs/sherpa-onnx-2.0.4.aar \
+            https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-2.0.4.aar
+          ls -lh app/libs/sherpa-onnx-2.0.4.aar
+          SIZE=$(wc -c < app/libs/sherpa-onnx-2.0.4.aar)
+          if [ "$SIZE" -lt 40000000 ]; then
+            echo "Downloaded AAR unexpectedly small: $SIZE bytes"
+            exit 1
+          fi
+
+      - name: Verify 16 KB ELF alignment on arm64-v8a libraries
+        run: |
+          python3 - <<'PY'
+          import struct, zipfile, pathlib, tempfile
+
+          def check_elf_align(path: bytes, label: str):
+              if path[:4] != b'\x7fELF' or path[4] != 2:
+                  return
+              e_phoff = struct.unpack_from('<Q', path, 32)[0]
+              e_phentsize = struct.unpack_from('<H', path, 54)[0]
+              e_phnum = struct.unpack_from('<H', path, 56)[0]
+              bad = []
+              for i in range(e_phnum):
+                  off = e_phoff + i * e_phentsize
+                  p_type = struct.unpack_from('<I', path, off)[0]
+                  if p_type == 1:  # PT_LOAD
+                      p_align = struct.unpack_from('<Q', path, off + 48)[0]
+                      if p_align < 0x4000:
+                          bad.append(hex(p_align))
+              if bad:
+                  print(f"::warning::{label} has PT_LOAD alignments < 16KB: {bad}")
+              else:
+                  print(f"OK 16KB PT_LOAD align: {label}")
+
+          for so in pathlib.Path('app/src/main/jniLibs/arm64-v8a').glob('*.so'):
+              check_elf_align(so.read_bytes(), str(so))
+
+          with zipfile.ZipFile('app/libs/sherpa-onnx-2.0.4.aar') as zf:
+              for name in zf.namelist():
+                  if name.startswith('jni/arm64-v8a/') and name.endswith('.so'):
+                      check_elf_align(zf.read(name), f"sherpa:{name}")
+          PY
+
+      - name: Run unit tests
+        env:
+          GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx4g
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
+
+      - name: Run Android Lint
+        env:
+          GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx4g
+        run: ./gradlew :app:lintDebug --no-daemon --stacktrace
+
+      - name: Build Debug and Release APKs
+        env:
+          GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx4g
+        run: ./gradlew :app:assembleDebug :app:assembleRelease --no-daemon --stacktrace
+
+      - name: Verify APK outputs
+        run: |
+          ls -lh app/build/outputs/apk/debug/*.apk
+          ls -lh app/build/outputs/apk/release/*.apk
+          mkdir -p dist-apks
+          cp app/build/outputs/apk/debug/*.apk dist-apks/
+          cp app/build/outputs/apk/release/*.apk dist-apks/
+
+      - name: Upload APK and report artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: FlowLoLo-APKs-and-Reports
+          path: |
+            dist-apks/*.apk
+            app/build/reports/tests/testDebugUnitTest/
+            app/build/reports/lint-results-debug.html
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        if: |
+          success() && (
+            startsWith(github.ref, 'refs/tags/v') ||
+            github.event_name == 'push' && github.ref == 'refs/heads/main' ||
+            (github.event_name == 'workflow_dispatch' && inputs.publish_release)
+          )
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if ! [[ "$TAG" == v* ]]; then
+            TAG="v2.0.0-latest"
+          fi
+          NOTES="FlowLoLo v2.0.0 native Kotlin + Jetpack Compose Voice AI Keyboard APK (Release + Debug builds)."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist-apks/*.apk --clobber
+          else
+            gh release create "$TAG" dist-apks/*.apk \
+              --title "FlowLoLo $TAG" \
+              --notes "$NOTES"
+          fi
