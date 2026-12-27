@@ -16,6 +16,7 @@ on:
 
 permissions:
   contents: write
+  issues: write
 
 jobs:
   build:
@@ -64,7 +65,7 @@ jobs:
       - name: Verify 16 KB ELF alignment on arm64-v8a libraries
         run: |
           python3 - <<'PY'
-          import struct, zipfile, pathlib, tempfile
+          import struct, zipfile, pathlib
 
           def check_elf_align(path: bytes, label: str):
               if path[:4] != b'\x7fELF' or path[4] != 2:
@@ -76,7 +77,7 @@ jobs:
               for i in range(e_phnum):
                   off = e_phoff + i * e_phentsize
                   p_type = struct.unpack_from('<I', path, off)[0]
-                  if p_type == 1:  # PT_LOAD
+                  if p_type == 1:
                       p_align = struct.unpack_from('<Q', path, off + 48)[0]
                       if p_align < 0x4000:
                           bad.append(hex(p_align))
@@ -99,17 +100,37 @@ jobs:
           GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx4g
         run: |
           chmod +x gradlew
-          ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
+          set -o pipefail
+          ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace 2>&1 | tee ci_build.log
 
       - name: Run Android Lint
         env:
           GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx4g
-        run: ./gradlew :app:lintDebug --no-daemon --stacktrace
+        run: |
+          set -o pipefail
+          ./gradlew :app:lintDebug --no-daemon --stacktrace 2>&1 | tee ci_build.log
 
       - name: Build Debug and Release APKs
         env:
           GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx4g
-        run: ./gradlew :app:assembleDebug :app:assembleRelease --no-daemon --stacktrace
+        run: |
+          set -o pipefail
+          ./gradlew :app:assembleDebug :app:assembleRelease --no-daemon --stacktrace 2>&1 | tee ci_build.log
+
+      - name: Report failure snippet to commit comment
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import os, subprocess, pathlib
+          log_path = pathlib.Path("ci_build.log")
+          tail = log_path.read_text(errors="replace")[-12000:] if log_path.exists() else "No ci_build.log written."
+          repo = os.environ["GITHUB_REPOSITORY"]
+          sha = os.environ["GITHUB_SHA"]
+          body = f"CI failure tail for `{sha[:7]}`:\n```\n{tail}\n```"
+          subprocess.run(["gh", "api", "-X", "POST", f"repos/{repo}/commits/{sha}/comments", "-f", f"body={body}"], check=False)
+          PY
 
       - name: Verify APK outputs
         run: |
