@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- FlowLoLo brand colours — PRD Section 2 -->
+<resources>
+    <color name="flowlolo_indigo">#1E1B4B</color>
+    <color name="flowlolo_violet">#7C3AED</color>
+    <color name="flowlolo_lavender">#F5F3FF</color>
+    <color name="flowlolo_mint">#E5EEE6</color>
+    <color name="flowlolo_highlight_green">#46745D</color>
+    <color name="flowlolo_listening_red">#DC2626</color>
+</resources>

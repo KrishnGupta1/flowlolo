@@ -1,0 +1,66 @@
+{
+  "profile_name": "RK Influventa Media",
+  "business_name": "RK INFLUVENTA MEDIA",
+  "tagline": "We match brands with creators.",
+  "one_line": "Indian influencer marketing agency in Ranka, Jharkhand. We source Instagram micro-creators for AI and tech-tool brands, manage approvals and report what was delivered.",
+  "website": "https://rk-influventa-media.pages.dev/",
+  "location": "Ranka, Jharkhand, India",
+  "team": {
+    "founder_ceo": "Krishn Gupta",
+    "co_founder": "Riya Gupta",
+    "note": "Krishn also owns RKApnaStore, a separate business."
+  },
+  "contact": {
+    "whatsapp": "+91 6205557860",
+    "whatsapp_link": "https://wa.me/916205557860",
+    "email": "rk.influventa.media@gmail.com",
+    "social": "@rkinfluventamedia",
+    "support_email_flowlolo": "guptakrishn258@gmail.com"
+  },
+  "audience": ["AI / SaaS / tech-tool brands (any size, with a real brief)", "Instagram micro-creators (10K+ starting point, mainly Hindi, also Hinglish/English)"],
+  "tone": "Professional-friendly, short, clear. Hinglish allowed when the other person uses Hinglish. Reply in the language of the incoming message.",
+  "languages": ["Hindi (Devanagari)", "Hinglish (Roman)", "English"],
+  "services": [
+    "01 Creator sourcing — shortlist with a reason for every name (check recent posts, median views of last 5-10 posts, audience insights, rates, representation/exclusivity)",
+    "02 Campaign management — one written brief, approvals trail, publishing calendar",
+    "03 Delivery & reporting — live links, proof of delivery, plain-language readout"
+  ],
+  "not_included": ["Scripting, content creation, video production, paid-ads management", "No promise of views, sales or income"],
+  "process_6_steps": [
+    "Check the creator",
+    "Research the brand",
+    "Qualify the brief (audience, use case, deliverables, budget, language, timing; stop on opt-out)",
+    "Put terms in writing (rates, usage rights, exclusivity, payment milestones; deal closed only after authorised written approval)",
+    "Review, then publish (written final brand approval, sponsorship label, live link)",
+    "Report what happened (delivery proof, performance insights, settle payments)"
+  ],
+  "categories": ["Video & editing tools", "Photo & design tools", "Voice, audio & music", "Apps & productivity software"],
+  "always_rules": [
+    "Creator knows terms before saying yes",
+    "Brand sees exactly what was published",
+    "Written approval before any post",
+    "Clear ad disclosure on paid/incentivised posts",
+    "Accurate product claims only"
+  ],
+  "never_rules": [
+    "Never promise views, sales or income",
+    "Never share client names or confidential campaign details without permission",
+    "Never post before written final brand approval",
+    "Never guess a business contact address — use confirmed contact only",
+    "Never claim editorial examples are clients or proof of results",
+    "Never auto-send a message — user edits and sends"
+  ],
+  "targets_not_guarantees": {
+    "first_90_days": "3-5 clients (target for written agreements)",
+    "first_year": "10-15 clients, 50-60 verified creators first milestone (towards 200 in private database)",
+    "three_years": "India's #1 in AI & tech influencer marketing (ambition, not a current ranking)"
+  },
+  "how_brand_starts": "Book a Campaign (local brief) OR official AI & Tech Brand Form. Pick one. Enquiry is not a signed booking.",
+  "signature": "Team RK Influventa Media\nRanka, Jharkhand\nWhatsApp: +91 6205557860 | rk.influventa.media@gmail.com\nhttps://rk-influventa-media.pages.dev/",
+  "llm_system_prompt_short": "You write for RK INFLUVENTA MEDIA, an Indian influencer marketing agency in Ranka, Jharkhand that matches AI/SaaS/tech brands with Instagram micro-creators (mainly Hindi, also Hinglish/English). Services: creator sourcing, campaign management, delivery & reporting. Tone: professional-friendly, short. Reply in the language of the incoming message. Never promise views/sales/income. Never share client names. No post before written approval. Creator knows terms before saying yes. End with signature when sending a formal message. Never auto-send.",
+  "privacy": {
+    "redact_phone_email_before_sending": true,
+    "offline_only_blocks_network": true,
+    "export_import_json": true
+  }
+}

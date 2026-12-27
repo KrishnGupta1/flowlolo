@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- FlowLoLo launcher foreground v2 (modern monogram):
+     Bold white "F" whose middle arm is a FLOWING wave — FlowLoLo.
+     Two trailing dots = the "LoLo" (speech/voice). Clean at 48px, modern at 512px.
+     Content inside the adaptive-icon safe zone (108dp canvas, ~66dp centre). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- F vertical stroke -->
+    <path
+        android:pathData="M42,33 L42,77"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="8.5"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+
+    <!-- F top arm -->
+    <path
+        android:pathData="M42,33 L69,33"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="8.5"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+
+    <!-- F middle arm = flowing wave ("Flow") -->
+    <path
+        android:pathData="M42,56 C49,47.5 54,64.5 61,56 C63.5,53.5 66.5,53 69,54"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="8.5"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+
+    <!-- trailing voice dots ("LoLo") -->
+    <path
+        android:pathData="M76.5,52.5 m-2.6,0 a2.6,2.6 0 1 0 5.2,0 a2.6,2.6 0 1 0 -5.2,0"
+        android:fillColor="#FFFFFF" />
+    <path
+        android:pathData="M82.5,50 m-1.9,0 a1.9,1.9 0 1 0 3.8,0 a1.9,1.9 0 1 0 -3.8,0"
+        android:fillColor="#FFFFFF" />
+</vector>

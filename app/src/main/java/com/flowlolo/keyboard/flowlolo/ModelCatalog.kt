@@ -1,0 +1,333 @@
+package com.flowlolo.keyboard.flowlolo
+
+import android.app.ActivityManager
+import android.content.Context
+import android.os.StatFs
+import androidx.core.os.UserManagerCompat
+import java.io.File
+
+enum class ModelKind { VAD, STT_WHISPER, STT_MOONSHINE, STT_DOLPHIN, TTS_PIPER }
+
+enum class ArchiveFormat { SINGLE_FILE, TAR_BZ2 }
+
+data class SpeechModelSpec(
+    val id: String,
+    val displayName: String,
+    val kind: ModelKind,
+    val format: ArchiveFormat,
+    val downloadUrl: String,
+    val expectedSizeBytes: Long,
+    val description: String,
+    val languages: String,
+    val minDeviceRamMb: Int,
+    val recommended: Boolean = false
+) {
+    val sizeMb: Int get() = ((expectedSizeBytes + 524_288L) / 1_048_576L).toInt().coerceAtLeast(1)
+}
+
+data class ResolvedWhisperFiles(
+    val encoderPath: String,
+    val decoderPath: String,
+    val tokensPath: String
+)
+
+data class ResolvedMoonshineFiles(
+    val preprocessorPath: String,
+    val encoderPath: String,
+    val uncachedDecoderPath: String,
+    val cachedDecoderPath: String,
+    val mergedDecoderPath: String,
+    val tokensPath: String
+)
+
+data class ResolvedDolphinFiles(
+    val modelPath: String,
+    val tokensPath: String
+)
+
+data class ResolvedPiperFiles(
+    val modelPath: String,
+    val tokensPath: String,
+    val dirPath: String,
+    val modelName: String
+)
+
+/**
+ * Verified catalog of real open-source Sherpa-ONNX v2.0.4 speech models (ASR + VAD + TTS).
+ * Stored strictly inside Credential-Encrypted private files (`filesDir/flowlolo_models`), never cacheDir.
+ */
+object ModelCatalog {
+
+    const val VERIFIED_MARKER = ".flowlolo_verified"
+    const val SILERO_VAD_ID = "silero_vad_int8"
+
+    val VAD_MODEL = SpeechModelSpec(
+        id = SILERO_VAD_ID,
+        displayName = "Silero VAD (Voice Detector)",
+        kind = ModelKind.VAD,
+        format = ArchiveFormat.SINGLE_FILE,
+        downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.int8.onnx",
+        expectedSizeBytes = 212_860L,
+        description = "Ultra-light voice activity detector that trims silence before Whisper runs.",
+        languages = "All languages",
+        minDeviceRamMb = 1024,
+        recommended = true
+    )
+
+    val STT_MODELS: List<SpeechModelSpec> = listOf(
+        SpeechModelSpec(
+            id = "whisper_tiny",
+            displayName = "Whisper Tiny (Hindi + English)",
+            kind = ModelKind.STT_WHISPER,
+            format = ArchiveFormat.TAR_BZ2,
+            downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-tiny.tar.bz2",
+            expectedSizeBytes = 116_204_861L,
+            description = "Fast offline Hindi, Hinglish & English dictation on any Android phone.",
+            languages = "Hindi, English, 95+ languages",
+            minDeviceRamMb = 2048,
+            recommended = true
+        ),
+        SpeechModelSpec(
+            id = "moonshine_tiny_en",
+            displayName = "Moonshine Tiny EN (30 MB)",
+            kind = ModelKind.STT_MOONSHINE,
+            format = ArchiveFormat.TAR_BZ2,
+            downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-moonshine-tiny-en-quantized-2026-02-27.tar.bz2",
+            expectedSizeBytes = 29_858_559L,
+            description = "Tiny quantized English ASR (~30 MB), near-instant on mid-range chips.",
+            languages = "English",
+            minDeviceRamMb = 1536
+        ),
+        SpeechModelSpec(
+            id = "dolphin_ctc",
+            displayName = "Dolphin Base Multi-Lang (80 MB)",
+            kind = ModelKind.STT_DOLPHIN,
+            format = ArchiveFormat.TAR_BZ2,
+            downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-dolphin-base-ctc-multi-lang-int8-2025-04-02.tar.bz2",
+            expectedSizeBytes = 80_671_385L,
+            description = "Single-pass CTC multilingual speech recognition optimised for Indic/Asian accents.",
+            languages = "Hindi, English, Multilingual",
+            minDeviceRamMb = 2048
+        ),
+        SpeechModelSpec(
+            id = "whisper_base",
+            displayName = "Whisper Base (Higher Accuracy)",
+            kind = ModelKind.STT_WHISPER,
+            format = ArchiveFormat.TAR_BZ2,
+            downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-base.tar.bz2",
+            expectedSizeBytes = 207_557_382L,
+            description = "Balanced Hindi + Hinglish accuracy on 4 GB+ RAM devices.",
+            languages = "Hindi, English, 95+ languages",
+            minDeviceRamMb = 3500
+        ),
+        SpeechModelSpec(
+            id = "whisper_turbo",
+            displayName = "Whisper Large v3 Turbo (Flagship)",
+            kind = ModelKind.STT_WHISPER,
+            format = ArchiveFormat.TAR_BZ2,
+            downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-turbo.tar.bz2",
+            expectedSizeBytes = 563_790_207L,
+            description = "Highest on-device Whisper accuracy (~564 MB). Best for 6 GB+ RAM phones.",
+            languages = "Hindi, English, 95+ languages",
+            minDeviceRamMb = 5500
+        )
+    )
+
+    val TTS_MODELS: List<SpeechModelSpec> = listOf(
+        SpeechModelSpec(
+            id = "piper_hi_rohan",
+            displayName = "Hindi Voice — Rohan (Natural)",
+            kind = ModelKind.TTS_PIPER,
+            format = ArchiveFormat.TAR_BZ2,
+            downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-hi_IN-rohan-medium-int8.tar.bz2",
+            expectedSizeBytes = 21_064_499L,
+            description = "Clear natural Indian Hindi male offline voice (~21 MB).",
+            languages = "hi-IN",
+            minDeviceRamMb = 1536,
+            recommended = true
+        ),
+        SpeechModelSpec(
+            id = "piper_hi_priyamvada",
+            displayName = "Hindi Voice — Priyamvada",
+            kind = ModelKind.TTS_PIPER,
+            format = ArchiveFormat.TAR_BZ2,
+            downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-hi_IN-priyamvada-medium-int8.tar.bz2",
+            expectedSizeBytes = 21_097_319L,
+            description = "Warm natural Indian Hindi female offline voice (~21 MB).",
+            languages = "hi-IN",
+            minDeviceRamMb = 1536
+        ),
+        SpeechModelSpec(
+            id = "piper_en_lessac",
+            displayName = "English Voice — Lessac Clear",
+            kind = ModelKind.TTS_PIPER,
+            format = ArchiveFormat.TAR_BZ2,
+            downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_US-lessac-medium-int8.tar.bz2",
+            expectedSizeBytes = 20_969_179L,
+            description = "Crisp offline English read-aloud voice (~21 MB).",
+            languages = "en-US",
+            minDeviceRamMb = 1536,
+            recommended = true
+        ),
+        SpeechModelSpec(
+            id = "piper_en_amy",
+            displayName = "English Voice — Amy Smooth",
+            kind = ModelKind.TTS_PIPER,
+            format = ArchiveFormat.TAR_BZ2,
+            downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_US-amy-low-int8.tar.bz2",
+            expectedSizeBytes = 21_099_246L,
+            description = "Fast conversational offline English voice (~21 MB).",
+            languages = "en-US",
+            minDeviceRamMb = 1536
+        )
+    )
+
+    val ALL_MODELS: List<SpeechModelSpec> = listOf(VAD_MODEL) + STT_MODELS + TTS_MODELS
+
+    fun findById(id: String): SpeechModelSpec? = ALL_MODELS.firstOrNull { it.id == id }
+
+    fun modelsRootDir(context: Context): File? {
+        if (!UserManagerCompat.isUserUnlocked(context)) return null
+        return File(context.filesDir, "flowlolo_models").apply { mkdirs() }
+    }
+
+    fun modelDir(context: Context, modelId: String): File? {
+        val root = modelsRootDir(context) ?: return null
+        return File(root, modelId)
+    }
+
+    fun isInstalled(context: Context, modelId: String): Boolean {
+        val spec = findById(modelId) ?: return false
+        val dir = modelDir(context, modelId) ?: return false
+        return isDirectoryValid(spec, dir)
+    }
+
+    fun isDirectoryValid(spec: SpeechModelSpec, dir: File): Boolean {
+        if (!dir.exists() || !dir.isDirectory) return false
+        val marker = File(dir, VERIFIED_MARKER)
+        if (!marker.exists() || marker.length() == 0L) return false
+        return when (spec.kind) {
+            ModelKind.VAD -> File(dir, "silero_vad.int8.onnx").let { it.exists() && it.length() > 50_000L }
+            ModelKind.STT_WHISPER -> resolveWhisperFromDir(dir) != null
+            ModelKind.STT_MOONSHINE -> resolveMoonshineFromDir(dir) != null
+            ModelKind.STT_DOLPHIN -> resolveDolphinFromDir(dir) != null
+            ModelKind.TTS_PIPER -> resolvePiperFromDir(dir) != null
+        }
+    }
+
+    fun resolveVadPath(context: Context): String? {
+        val dir = modelDir(context, SILERO_VAD_ID) ?: return null
+        if (!isDirectoryValid(VAD_MODEL, dir)) return null
+        return File(dir, "silero_vad.int8.onnx").absolutePath
+    }
+
+    fun resolveWhisper(context: Context, modelId: String): ResolvedWhisperFiles? {
+        val dir = modelDir(context, modelId) ?: return null
+        return resolveWhisperFromDir(dir)
+    }
+
+    fun resolveMoonshine(context: Context, modelId: String): ResolvedMoonshineFiles? {
+        val dir = modelDir(context, modelId) ?: return null
+        return resolveMoonshineFromDir(dir)
+    }
+
+    fun resolveDolphin(context: Context, modelId: String): ResolvedDolphinFiles? {
+        val dir = modelDir(context, modelId) ?: return null
+        return resolveDolphinFromDir(dir)
+    }
+
+    fun resolvePiper(context: Context, modelId: String): ResolvedPiperFiles? {
+        val dir = modelDir(context, modelId) ?: return null
+        return resolvePiperFromDir(dir)
+    }
+
+    fun resolveWhisperFromDir(dir: File): ResolvedWhisperFiles? {
+        val files = collectLeafFiles(dir)
+        val encoder = files.firstOrNull { it.name.endsWith("encoder.int8.onnx") }
+            ?: files.firstOrNull { it.name.endsWith("encoder.onnx") }
+            ?: files.firstOrNull { it.name.contains("encoder") && it.name.endsWith(".onnx") }
+            ?: return null
+        val decoder = files.firstOrNull { it.name.endsWith("decoder.int8.onnx") }
+            ?: files.firstOrNull { it.name.endsWith("decoder.onnx") }
+            ?: files.firstOrNull { it.name.contains("decoder") && it.name.endsWith(".onnx") }
+            ?: return null
+        val tokens = files.firstOrNull { it.name.endsWith("tokens.txt") } ?: return null
+        return ResolvedWhisperFiles(encoder.absolutePath, decoder.absolutePath, tokens.absolutePath)
+    }
+
+    fun resolveMoonshineFromDir(dir: File): ResolvedMoonshineFiles? {
+        val files = collectLeafFiles(dir)
+        val encoder = files.firstOrNull { it.name.contains("encoder") && it.name.endsWith(".onnx") } ?: return null
+        val tokens = files.firstOrNull { it.name.endsWith("tokens.txt") } ?: return null
+        val merged = files.firstOrNull { it.name.contains("merged") && it.name.endsWith(".onnx") }
+        val preproc = files.firstOrNull { it.name.contains("preprocess") && it.name.endsWith(".onnx") }
+        val uncached = files.firstOrNull { it.name.contains("uncached") && it.name.endsWith(".onnx") }
+        val cached = files.firstOrNull { it.name.contains("cached") && !it.name.contains("uncached") && it.name.endsWith(".onnx") }
+        if (merged == null && (preproc == null || uncached == null || cached == null)) return null
+        return ResolvedMoonshineFiles(
+            preprocessorPath = preproc?.absolutePath.orEmpty(),
+            encoderPath = encoder.absolutePath,
+            uncachedDecoderPath = uncached?.absolutePath.orEmpty(),
+            cachedDecoderPath = cached?.absolutePath.orEmpty(),
+            mergedDecoderPath = merged?.absolutePath.orEmpty(),
+            tokensPath = tokens.absolutePath
+        )
+    }
+
+    fun resolveDolphinFromDir(dir: File): ResolvedDolphinFiles? {
+        val files = collectLeafFiles(dir)
+        val model = files.firstOrNull { it.name.endsWith(".int8.onnx") }
+            ?: files.firstOrNull { it.name.endsWith(".onnx") }
+            ?: return null
+        val tokens = files.firstOrNull { it.name.endsWith("tokens.txt") } ?: return null
+        return ResolvedDolphinFiles(model.absolutePath, tokens.absolutePath)
+    }
+
+    fun resolvePiperFromDir(dir: File): ResolvedPiperFiles? {
+        val files = collectLeafFiles(dir)
+        val model = files.firstOrNull { it.name.endsWith(".onnx") } ?: return null
+        val tokens = files.firstOrNull { it.name == "tokens.txt" }
+            ?: files.firstOrNull { it.name.endsWith("tokens.txt") }
+            ?: return null
+        val modelDir = model.parentFile ?: dir
+        return ResolvedPiperFiles(
+            modelPath = model.absolutePath,
+            tokensPath = tokens.absolutePath,
+            dirPath = modelDir.absolutePath,
+            modelName = model.name
+        )
+    }
+
+    fun deleteModel(context: Context, modelId: String): Boolean {
+        val dir = modelDir(context, modelId) ?: return false
+        return dir.deleteRecursively()
+    }
+
+    fun totalStorageUsedBytes(context: Context): Long {
+        val root = modelsRootDir(context) ?: return 0L
+        return root.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+    }
+
+    fun hasEnoughDiskSpace(context: Context, expectedBytes: Long): Boolean {
+        val root = modelsRootDir(context) ?: return false
+        return runCatching {
+            val stats = StatFs(root.absolutePath)
+            stats.availableBytes >= expectedBytes * 2L + 20_000_000L
+        }.getOrDefault(false)
+    }
+
+    fun deviceRamMb(context: Context): Int {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return 4096
+        val info = ActivityManager.MemoryInfo()
+        am.getMemoryInfo(info)
+        return (info.totalMem / 1_048_576L).toInt()
+    }
+
+    private fun collectLeafFiles(dir: File): List<File> {
+        if (!dir.exists()) return emptyList()
+        return dir.walkTopDown()
+            .filter { it.isFile && it.length() > 0L && it.name != VERIFIED_MARKER }
+            .sortedBy { it.name }
+            .toList()
+    }
+}

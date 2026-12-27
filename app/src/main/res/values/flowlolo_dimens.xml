@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- FlowLoLo sizes in dp — PRD Section 4.1. Never px. -->
+<resources>
+    <dimen name="flowlolo_key_height">42dp</dimen>
+    <dimen name="flowlolo_key_gap_h">5dp</dimen>
+    <dimen name="flowlolo_key_gap_v">6dp</dimen>
+    <dimen name="flowlolo_toolbar_height">44dp</dimen>
+    <dimen name="flowlolo_suggestion_height">34dp</dimen>
+    <dimen name="flowlolo_height_compact">270dp</dimen>
+    <dimen name="flowlolo_height_normal">300dp</dimen>
+    <dimen name="flowlolo_height_large">330dp</dimen>
+    <dimen name="flowlolo_min_touch">48dp</dimen>
+</resources>

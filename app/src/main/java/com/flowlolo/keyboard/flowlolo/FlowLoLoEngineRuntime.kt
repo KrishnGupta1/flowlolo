@@ -1,0 +1,942 @@
+package com.flowlolo.keyboard.flowlolo
+
+import android.content.Context
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.Collections
+
+enum class DictationUiPhase {
+    IDLE,
+    LISTENING,
+    PROCESSING,
+    SPEAKING,
+    ERROR
+}
+
+data class PendingDraftCard(
+    val title: String,
+    val content: String,
+    val replaceSelection: Boolean = false,
+    val templateId: String? = null
+)
+
+data class FlowLoLoRuntimeUiState(
+    val phase: DictationUiPhase = DictationUiPhase.IDLE,
+    val audioLevel: Float = 0f,
+    val elapsedMs: Long = 0L,
+    val livePartialText: String = "",
+    val statusBanner: String? = null,
+    val errorBanner: String? = null,
+    val needsMicPermission: Boolean = false,
+    val hardwareMuteDetected: Boolean = false,
+    val quickSettingsExpanded: Boolean = false,
+    val emojiSearchVisible: Boolean = false,
+    val pendingDraft: PendingDraftCard? = null,
+    val isPasswordRestricted: Boolean = false,
+    val isIncognito: Boolean = false,
+    val activeSttLabel: String = "",
+    val activeLlmLabel: String = ""
+)
+
+/**
+ * Unified central FlowLoLo Voice + AI + NoType Pipeline Controller.
+ * Shared across LatinIME (keyboard), Companion UI, VoiceCaptureForegroundService, and Paper Studio.
+ */
+class FlowLoLoEngineRuntime private constructor(context: Context) {
+
+    private val appContext = context.applicationContext
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    val securePrefs = SecurePrefs(appContext)
+    val cooldowns = CooldownManager()
+    val runLogRepo = RunLogRepository(appContext)
+    val vocabStore = PersonalVocabularyStore(appContext)
+
+    private val audioCapture = AudioCaptureController(appContext)
+    private val offlineSherpaStt = OfflineSherpaSttEngine(appContext) { FlowLoLoPrefs.snapshot.value }
+    private val offlinePiperTts = OfflinePiperTtsEngine(appContext) { FlowLoLoPrefs.snapshot.value }
+    private val systemTts = AndroidSystemTtsEngine(appContext) { FlowLoLoPrefs.snapshot.value }
+    private val systemStt = AndroidSystemSttController(appContext)
+    private val muteTts = MuteTtsEngine()
+
+    private val groqStt = GroqSttEngine(securePrefs, { FlowLoLoPrefs.snapshot.value }, { vocabStore.state.value }, cooldowns)
+    private val groqLlm = GroqLlmEngine(securePrefs, { FlowLoLoPrefs.snapshot.value }, cooldowns)
+    private val groqTts = GroqOrpheusTtsEngine(appContext, securePrefs, { FlowLoLoPrefs.snapshot.value }, cooldowns)
+
+    private val openRouterStt = OpenRouterSttEngine(securePrefs, { FlowLoLoPrefs.snapshot.value }, { vocabStore.state.value }, cooldowns)
+    private val openRouterLlm = OpenRouterLlmEngine(securePrefs, { FlowLoLoPrefs.snapshot.value }, cooldowns)
+    private val openRouterTts = OpenRouterTtsEngine(appContext, securePrefs, { FlowLoLoPrefs.snapshot.value }, cooldowns)
+
+    private val geminiStt = GeminiSttEngine(securePrefs, { FlowLoLoPrefs.snapshot.value }, { vocabStore.state.value }, cooldowns)
+    private val geminiLlm = GeminiLlmEngine(securePrefs, { FlowLoLoPrefs.snapshot.value }, cooldowns)
+    private val geminiTts = GeminiTtsEngine(appContext, securePrefs, { FlowLoLoPrefs.snapshot.value }, cooldowns)
+
+    private val customStt = CustomOpenAiSttEngine(securePrefs, { vocabStore.state.value }, cooldowns)
+    private val customLlm = CustomOpenAiLlmEngine(securePrefs, cooldowns)
+    private val localLlm = LocalPassthroughLlmEngine()
+
+    private val _uiState = MutableStateFlow(FlowLoLoRuntimeUiState())
+    val uiState: StateFlow<FlowLoLoRuntimeUiState> = _uiState.asStateFlow()
+
+    // Active IME callback hooks
+    @Volatile
+    private var currentEditor: EditorClassification = EditorClassification("", false, false, false, false, EditorCategory.GENERAL, "")
+    @Volatile
+    private var activeInputConnectionProvider: (() -> InputConnection?)? = null
+    @Volatile
+    private var activeEditorInfoProvider: (() -> EditorInfo?)? = null
+    @Volatile
+    private var customCommitHandler: ((String) -> Unit)? = null
+
+    // Session state
+    private var activeJob: Job? = null
+    private var activeGeminiLive: GeminiLiveSession? = null
+    private val aheadChunkJobs = Collections.synchronizedList(mutableListOf<kotlinx.coroutines.Deferred<String>>())
+    private val aheadTempFiles = Collections.synchronizedList(mutableListOf<File>())
+
+    // CorrectionWatcher memory (short-lived post-dictation comparison only)
+    private var lastDictationText: String? = null
+    private var lastDictationAtMs: Long = 0L
+    private var lastDictationSelectionStart: Int = -1
+    private var lastDictationBaseBefore: String = ""
+
+    init {
+        scope.launch(Dispatchers.IO) {
+            FlowLoLoPrefs.observe(appContext).collect { settings ->
+                _uiState.value = _uiState.value.copy(
+                    activeSttLabel = settings.speechProvider.label,
+                    activeLlmLabel = settings.llmProvider.label
+                )
+            }
+        }
+        VoiceCaptureForegroundService.onStopRequested = {
+            scope.launch { stopAndProcessCapture() }
+        }
+        FlowLoLoPermissionActivity.onPermissionsUpdated = { granted ->
+            _uiState.value = _uiState.value.copy(
+                needsMicPermission = !granted,
+                errorBanner = if (granted) null else _uiState.value.errorBanner
+            )
+        }
+    }
+
+    fun attachEditor(
+        editorInfo: EditorInfo?,
+        globalIncognito: Boolean,
+        icProvider: () -> InputConnection?,
+        editorInfoProvider: () -> EditorInfo?
+    ) {
+        activeInputConnectionProvider = icProvider
+        activeEditorInfoProvider = editorInfoProvider
+        currentEditor = EditorClassifier.fromEditorInfo(editorInfo, globalIncognito)
+        val settings = FlowLoLoPrefs.snapshot.value
+        SharedHttpClients.prewarmForActiveProviders(settings)
+        _uiState.value = _uiState.value.copy(
+            isPasswordRestricted = currentEditor.noMicAllowed,
+            isIncognito = currentEditor.isIncognito,
+            needsMicPermission = !audioCapture.hasMicPermission(),
+            activeSttLabel = settings.speechProvider.label,
+            activeLlmLabel = settings.llmProvider.label
+        )
+    }
+
+    fun setCustomCommitCallback(handler: ((String) -> Unit)?) {
+        customCommitHandler = handler
+    }
+
+    fun toggleQuickSettings() {
+        _uiState.value = _uiState.value.copy(
+            quickSettingsExpanded = !_uiState.value.quickSettingsExpanded
+        )
+    }
+
+    fun closeQuickSettings() {
+        _uiState.value = _uiState.value.copy(quickSettingsExpanded = false)
+    }
+
+    fun toggleEmojiSearch() {
+        _uiState.value = _uiState.value.copy(emojiSearchVisible = !_uiState.value.emojiSearchVisible)
+    }
+
+    fun hideEmojiSearch() {
+        _uiState.value = _uiState.value.copy(emojiSearchVisible = false)
+    }
+
+    fun clearBanners() {
+        _uiState.value = _uiState.value.copy(errorBanner = null, statusBanner = null)
+    }
+
+    fun dismissDraftCard() {
+        _uiState.value = _uiState.value.copy(pendingDraft = null)
+    }
+
+    fun acceptDraftCard(replaceField: Boolean) {
+        val draft = _uiState.value.pendingDraft ?: return
+        val ic = activeInputConnectionProvider?.invoke()
+        if (customCommitHandler != null) {
+            customCommitHandler?.invoke(draft.content)
+        } else if (replaceField || draft.replaceSelection) {
+            SafeInputConnection.replaceSelectionOrBeforeCursor(ic, draft.content, draft.content)
+        } else {
+            SafeInputConnection.commitDictatedText(ic, draft.content)
+        }
+        _uiState.value = _uiState.value.copy(pendingDraft = null, statusBanner = "Inserted draft")
+    }
+
+    fun onMicTapped() {
+        if (currentEditor.noMicAllowed) {
+            _uiState.value = _uiState.value.copy(
+                errorBanner = "Voice disabled in password / restricted fields for your security."
+            )
+            return
+        }
+        if (!audioCapture.hasMicPermission()) {
+            _uiState.value = _uiState.value.copy(
+                needsMicPermission = true,
+                errorBanner = "Microphone permission needed — tap Grant Mic."
+            )
+            FlowLoLoPermissionActivity.launch(appContext)
+            return
+        }
+        when (_uiState.value.phase) {
+            DictationUiPhase.LISTENING -> stopAndProcessCapture()
+            DictationUiPhase.SPEAKING -> stopSpeech()
+            DictationUiPhase.PROCESSING -> cancelActiveWork()
+            DictationUiPhase.IDLE, DictationUiPhase.ERROR -> startCapture()
+        }
+    }
+
+    fun startCapture() {
+        val settings = FlowLoLoPrefs.snapshot.value
+        AudioPlaybackHelper.stopAll()
+        systemTts.stop()
+        aheadChunkJobs.clear()
+        aheadTempFiles.forEach { AudioCaptureController.deleteQuietly(it) }
+        aheadTempFiles.clear()
+
+        if (settings.speechProvider == FlowLoLoConfig.SpeechProvider.ANDROID_SYSTEM &&
+            !settings.offlineOnly &&
+            settings.voiceMode != FlowLoLoConfig.VoiceEngineMode.ASSISTANT
+        ) {
+            startAndroidSystemSpeech(settings)
+            return
+        }
+
+        val isGeminiLive = settings.speechProvider == FlowLoLoConfig.SpeechProvider.GEMINI_LIVE &&
+            !settings.offlineOnly &&
+            !securePrefs.getApiKey(SecurePrefs.PROVIDER_GEMINI).isNullOrBlank()
+
+        if (settings.handsFreeFgsMode || isGeminiLive) {
+            VoiceCaptureForegroundService.startSafely(
+                appContext,
+                "FlowLoLo Listening",
+                if (isGeminiLive) "Gemini Live WebSocket active · Tap Stop" else "Hands-Free Mic active · Tap Stop"
+            )
+        }
+
+        if (isGeminiLive) {
+            val geminiKey = securePrefs.getApiKey(SecurePrefs.PROVIDER_GEMINI).orEmpty()
+            val liveSession = GeminiLiveSession(
+                apiKey = geminiKey,
+                model = settings.geminiLiveModel,
+                systemPrompt = if (settings.voiceMode == FlowLoLoConfig.VoiceEngineMode.ASSISTANT) {
+                    "You are FlowLoLo Live Assistant. Keep answers crisp and mobile-friendly."
+                } else "",
+                transcribeOnly = settings.voiceMode != FlowLoLoConfig.VoiceEngineMode.ASSISTANT,
+                onTranscriptUpdate = { partial ->
+                    scope.launch {
+                        _uiState.value = _uiState.value.copy(livePartialText = partial)
+                    }
+                },
+                onAssistantReplyText = { reply ->
+                    scope.launch {
+                        _uiState.value = _uiState.value.copy(
+                            pendingDraft = PendingDraftCard("Gemini Live Reply", reply)
+                        )
+                    }
+                },
+                onError = { msg ->
+                    scope.launch {
+                        _uiState.value = _uiState.value.copy(statusBanner = msg)
+                    }
+                }
+            )
+            liveSession.connect()
+            activeGeminiLive = liveSession
+        }
+
+        val started = audioCapture.start(
+            onLevel = { lvl ->
+                _uiState.value = _uiState.value.copy(audioLevel = lvl)
+            },
+            onElapsedMs = { ms ->
+                _uiState.value = _uiState.value.copy(elapsedMs = ms)
+            },
+            onHardwareMuteWarning = {
+                _uiState.value = _uiState.value.copy(
+                    hardwareMuteDetected = true,
+                    errorBanner = "Hardware mic mute or Android quick-tile mic block active."
+                )
+            },
+            onAheadChunkWav = if (!isGeminiLive) { chunkFile ->
+                aheadTempFiles += chunkFile
+                val deferred = scope.async(Dispatchers.IO) {
+                    val router = buildRouter(settings)
+                    when (val res = router.transcribe(chunkFile.absolutePath, settings.speakIn.langCode)) {
+                        is EngineResult.Success -> res.value
+                        else -> ""
+                    }
+                }
+                aheadChunkJobs += deferred
+            } else null,
+            onLivePcmFrame = if (isGeminiLive) { pcm ->
+                activeGeminiLive?.sendPcmChunk(pcm)
+            } else null
+        )
+
+        if (!started) {
+            VoiceCaptureForegroundService.stopSafely(appContext)
+            activeGeminiLive?.finishAndClose()
+            activeGeminiLive = null
+            _uiState.value = _uiState.value.copy(
+                phase = DictationUiPhase.ERROR,
+                errorBanner = "Unable to open microphone. Another app may be using it."
+            )
+            TypewriterAudioCues.playErrorTone(settings.typewriterSoundEnabled, settings.ambientVolumeLimit)
+            return
+        }
+
+        TypewriterAudioCues.playStartChime(settings.typewriterSoundEnabled, settings.ambientVolumeLimit)
+        _uiState.value = _uiState.value.copy(
+            phase = DictationUiPhase.LISTENING,
+            audioLevel = 0f,
+            elapsedMs = 0L,
+            livePartialText = "",
+            errorBanner = null,
+            statusBanner = null,
+            hardwareMuteDetected = false
+        )
+    }
+
+    private fun startAndroidSystemSpeech(settings: FlowLoLoSettings) {
+        if (!systemStt.isAvailable()) {
+            _uiState.value = _uiState.value.copy(
+                phase = DictationUiPhase.ERROR,
+                errorBanner = "System speech service not installed. Pick Groq Whisper or Offline Whisper."
+            )
+            return
+        }
+        _uiState.value = _uiState.value.copy(
+            phase = DictationUiPhase.LISTENING,
+            livePartialText = "",
+            errorBanner = null
+        )
+        systemStt.startListening(
+            languageTag = settings.speakIn.langCode,
+            onPartial = { p -> _uiState.value = _uiState.value.copy(livePartialText = p) },
+            onFinal = { finalText ->
+                scope.launch {
+                    handleCompletedRawTranscript(
+                        rawTranscript = finalText,
+                        sttName = "Android Speech",
+                        elapsedCaptureMs = 0L,
+                        settings = FlowLoLoPrefs.snapshot.value
+                    )
+                }
+            },
+            onError = { err ->
+                _uiState.value = _uiState.value.copy(
+                    phase = DictationUiPhase.ERROR,
+                    errorBanner = err
+                )
+            }
+        )
+    }
+
+    fun stopAndProcessCapture() {
+        val settings = FlowLoLoPrefs.snapshot.value
+        if (settings.speechProvider == FlowLoLoConfig.SpeechProvider.ANDROID_SYSTEM &&
+            activeGeminiLive == null &&
+            !audioCapture.isRecording
+        ) {
+            systemStt.stop()
+            _uiState.value = _uiState.value.copy(phase = DictationUiPhase.IDLE)
+            return
+        }
+
+        activeJob?.cancel()
+        activeJob = scope.launch {
+            _uiState.value = _uiState.value.copy(phase = DictationUiPhase.PROCESSING, audioLevel = 0f)
+            VoiceCaptureForegroundService.stopSafely(appContext)
+
+            val liveTranscript = activeGeminiLive?.currentTranscript().orEmpty()
+            activeGeminiLive?.finishAndClose()
+            activeGeminiLive = null
+
+            val outcome = audioCapture.stopAndExportWav()
+            if (liveTranscript.isNotBlank()) {
+                if (outcome is CaptureStopOutcome.Recorded) {
+                    AudioCaptureController.deleteQuietly(outcome.wavFile)
+                }
+                aheadTempFiles.forEach { AudioCaptureController.deleteQuietly(it) }
+                handleCompletedRawTranscript(
+                    rawTranscript = liveTranscript,
+                    sttName = "Gemini Live",
+                    elapsedCaptureMs = (outcome as? CaptureStopOutcome.Recorded)?.durationMs ?: 0L,
+                    settings = settings
+                )
+                return@launch
+            }
+
+            when (outcome) {
+                is CaptureStopOutcome.HardwareMuted -> {
+                    TypewriterAudioCues.playErrorTone(settings.typewriterSoundEnabled, settings.ambientVolumeLimit)
+                    _uiState.value = _uiState.value.copy(
+                        phase = DictationUiPhase.ERROR,
+                        errorBanner = outcome.message
+                    )
+                }
+                is CaptureStopOutcome.TooShortOrSilent -> {
+                    _uiState.value = _uiState.value.copy(
+                        phase = DictationUiPhase.IDLE,
+                        statusBanner = outcome.reason
+                    )
+                }
+                is CaptureStopOutcome.Error -> {
+                    TypewriterAudioCues.playErrorTone(settings.typewriterSoundEnabled, settings.ambientVolumeLimit)
+                    _uiState.value = _uiState.value.copy(
+                        phase = DictationUiPhase.ERROR,
+                        errorBanner = outcome.message
+                    )
+                }
+                is CaptureStopOutcome.Recorded -> {
+                    try {
+                        val router = buildRouter(settings)
+                        val aheadParts = withContext(Dispatchers.IO) {
+                            aheadChunkJobs.toList().awaitAll().filter { it.isNotBlank() }
+                        }
+                        val tailResult = withContext(Dispatchers.IO) {
+                            router.transcribe(outcome.wavFile.absolutePath, settings.speakIn.langCode)
+                        }
+                        when (tailResult) {
+                            is EngineResult.Success -> {
+                                val combined = if (aheadParts.isNotEmpty() && tailResult.value.length >= aheadParts.joinToString(" ").length) {
+                                    tailResult.value
+                                } else if (aheadParts.isNotEmpty()) {
+                                    (aheadParts + tailResult.value).distinct().joinToString(" ").trim()
+                                } else {
+                                    tailResult.value
+                                }
+                                handleCompletedRawTranscript(
+                                    rawTranscript = combined,
+                                    sttName = router.stt?.name ?: settings.speechProvider.label,
+                                    elapsedCaptureMs = outcome.durationMs,
+                                    settings = settings
+                                )
+                            }
+                            is EngineResult.NotConfigured -> {
+                                _uiState.value = _uiState.value.copy(
+                                    phase = DictationUiPhase.ERROR,
+                                    errorBanner = "Add your ${settings.speechProvider.label} API key in Companion Settings or download Offline Whisper."
+                                )
+                            }
+                            is EngineResult.OfflineOnly -> {
+                                _uiState.value = _uiState.value.copy(
+                                    phase = DictationUiPhase.ERROR,
+                                    errorBanner = "Offline-only mode is ON. Switch to On-Device Whisper or turn off Offline-only."
+                                )
+                            }
+                            is EngineResult.Failure -> {
+                                TypewriterAudioCues.playErrorTone(settings.typewriterSoundEnabled, settings.ambientVolumeLimit)
+                                _uiState.value = _uiState.value.copy(
+                                    phase = DictationUiPhase.ERROR,
+                                    errorBanner = tailResult.message
+                                )
+                            }
+                        }
+                    } finally {
+                        AudioCaptureController.deleteQuietly(outcome.wavFile)
+                        aheadTempFiles.forEach { AudioCaptureController.deleteQuietly(it) }
+                        aheadTempFiles.clear()
+                        aheadChunkJobs.clear()
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun handleCompletedRawTranscript(
+        rawTranscript: String,
+        sttName: String,
+        elapsedCaptureMs: Long,
+        settings: FlowLoLoSettings
+    ) {
+        val startedAt = System.currentTimeMillis()
+        val ic = activeInputConnectionProvider?.invoke()
+        val selected = SafeInputConnection.readSelectedText(ic)
+        val vocabData = vocabStore.state.value
+        val router = buildRouter(settings)
+        val rkProfile = if (settings.voiceMode == FlowLoLoConfig.VoiceEngineMode.BUSINESS_RK || RkTemplates.matchTrigger(rawTranscript) != null) {
+            BusinessProfile.load(appContext)
+        } else null
+
+        var finalOut = rawTranscript
+        var usedLlmName = "Local Cleanup"
+
+        // 1) RK Business Template Draft Trigger
+        val matchedTemplateId = if (settings.voiceMode == FlowLoLoConfig.VoiceEngineMode.BUSINESS_RK ||
+            RkTemplates.matchTrigger(rawTranscript) != null
+        ) {
+            RkTemplates.matchTrigger(rawTranscript)
+        } else null
+
+        if (matchedTemplateId != null) {
+            val tpl = RkTemplatesData.byId(matchedTemplateId)
+            if (tpl != null) {
+                val filled = if (router.canUseOnline() && router.llm?.kind == EngineKind.ONLINE) {
+                    val prompt = "Fill the RK Influventa Media template '${tpl.title}' using the speaker's notes. Base template:\n${tpl.body}\nFollow rules: never promise views/sales; keep signature. Output ready-to-send draft only."
+                    when (val res = router.complete(prompt, rawTranscript, 512)) {
+                        is EngineResult.Success -> {
+                            usedLlmName = router.llm?.name ?: "AI"
+                            res.value
+                        }
+                        else -> "${tpl.body}\n\nNotes: $rawTranscript"
+                    }
+                } else {
+                    "${tpl.body}\n\nNotes: $rawTranscript"
+                }
+                TypewriterAudioCues.playDoneChime(settings.typewriterSoundEnabled, settings.ambientVolumeLimit)
+                _uiState.value = _uiState.value.copy(
+                    phase = DictationUiPhase.IDLE,
+                    pendingDraft = PendingDraftCard("RK Draft · ${tpl.title}", filled, templateId = tpl.id)
+                )
+                return
+            }
+        }
+
+        // 2) Voice Edit of Selected Text (NoType feature!)
+        if (!selected.isNullOrBlank()) {
+            val prompt = PromptCatalog.voiceEditPrompt(selected, rawTranscript)
+            val edited = if (router.canUseOnline() && router.llm?.kind == EngineKind.ONLINE) {
+                when (val res = router.complete(prompt, rawTranscript, 512)) {
+                    is EngineResult.Success -> {
+                        usedLlmName = router.llm?.name ?: "AI"
+                        TranscriptGuards.guardLlmCleanup(selected, res.value, settings.removeFillers, vocabData.mappings)
+                    }
+                    else -> selected
+                }
+            } else selected
+
+            SafeInputConnection.replaceSelectionOrBeforeCursor(ic, selected, edited)
+            TypewriterAudioCues.playDoneChime(settings.typewriterSoundEnabled, settings.ambientVolumeLimit)
+            recordRunIfAllowed("Voice Edit", sttName, usedLlmName, rawTranscript, edited, elapsedCaptureMs)
+            _uiState.value = _uiState.value.copy(phase = DictationUiPhase.IDLE, statusBanner = "Selection updated")
+            return
+        }
+
+        // 3) Assistant Mode -> Non-auto-sending Draft Preview Card!
+        if (settings.voiceMode == FlowLoLoConfig.VoiceEngineMode.ASSISTANT) {
+            val ctxSnippet = SafeInputConnection.readContextSnippet(ic, activeEditorInfoProvider?.invoke())
+            val prompt = PromptCatalog.assistantPrompt(currentEditor.appContextHint, ctxSnippet, rkProfile)
+            val reply = when (val res = router.complete(prompt, rawTranscript, 512)) {
+                is EngineResult.Success -> {
+                    usedLlmName = router.llm?.name ?: "AI"
+                    res.value
+                }
+                is EngineResult.Failure -> res.message
+                EngineResult.NotConfigured -> "Add Groq, OpenRouter Free, or Gemini key in Settings for Assistant mode."
+                EngineResult.OfflineOnly -> "Assistant requires an online LLM key or turning off Offline-Only mode."
+            }
+            TypewriterAudioCues.playDoneChime(settings.typewriterSoundEnabled, settings.ambientVolumeLimit)
+            recordRunIfAllowed("Assistant", sttName, usedLlmName, rawTranscript, reply, System.currentTimeMillis() - startedAt)
+            _uiState.value = _uiState.value.copy(
+                phase = DictationUiPhase.IDLE,
+                pendingDraft = PendingDraftCard("FlowLoLo Assistant Draft", reply)
+            )
+            if (settings.readRepliesAloud) speakText(reply)
+            return
+        }
+
+        // 4) Standard Voice Typing + Optional Grammar / Script Cleanup
+        val needsLlmCleanup = settings.fixGrammarAsISpeak ||
+            settings.writeAs != FlowLoLoConfig.WriteAs.EXACTLY_AS_SPOKEN ||
+            settings.voiceStyle != FlowLoLoConfig.VoiceStyle.NEUTRAL
+
+        if (needsLlmCleanup && router.canUseOnline() && router.llm?.kind == EngineKind.ONLINE) {
+            val sysPrompt = PromptCatalog.cleanupSystemPrompt(
+                style = settings.voiceStyle,
+                writeAs = settings.writeAs,
+                speakIn = settings.speakIn,
+                appContextHint = currentEditor.appContextHint,
+                vocabHints = PersonalVocabularyEngine.formatPromptHints(vocabData),
+                businessProfile = rkProfile
+            )
+            when (val res = router.complete(sysPrompt, rawTranscript, 512)) {
+                is EngineResult.Success -> {
+                    usedLlmName = router.llm?.name ?: "AI"
+                    finalOut = TranscriptGuards.guardLlmCleanup(
+                        rawTranscript = rawTranscript,
+                        llmCandidate = res.value,
+                        removeFillers = settings.removeFillers,
+                        vocabMappings = vocabData.mappings
+                    )
+                }
+                else -> {
+                    finalOut = applyDeterministicTransform(rawTranscript, settings, vocabData)
+                }
+            }
+        } else {
+            finalOut = applyDeterministicTransform(rawTranscript, settings, vocabData)
+        }
+
+        if (settings.writeAs == FlowLoLoConfig.WriteAs.HINGLISH_ROMAN ||
+            settings.voiceStyle == FlowLoLoConfig.VoiceStyle.HINDI_ROMAN
+        ) {
+            finalOut = TranscriptGuards.devanagariToRoman(finalOut)
+        }
+
+        commitOutputToFieldOrCallback(ic, finalOut)
+        TypewriterAudioCues.playDoneChime(settings.typewriterSoundEnabled, settings.ambientVolumeLimit)
+        recordRunIfAllowed(
+            mode = settings.voiceMode.label,
+            stt = sttName,
+            llm = usedLlmName,
+            spoken = rawTranscript,
+            finalOut = finalOut,
+            latency = elapsedCaptureMs + (System.currentTimeMillis() - startedAt)
+        )
+        _uiState.value = _uiState.value.copy(phase = DictationUiPhase.IDLE)
+    }
+
+    private fun applyDeterministicTransform(
+        raw: String,
+        settings: FlowLoLoSettings,
+        vocabData: PersonalVocabularyData
+    ): String {
+        var text = TranscriptGuards.cleanDeterministically(raw, settings.removeFillers, vocabData.mappings)
+        if (settings.writeAs == FlowLoLoConfig.WriteAs.HINGLISH_ROMAN ||
+            settings.voiceStyle == FlowLoLoConfig.VoiceStyle.HINDI_ROMAN
+        ) {
+            text = TranscriptGuards.devanagariToRoman(text)
+        }
+        return text
+    }
+
+    private fun commitOutputToFieldOrCallback(ic: InputConnection?, output: String) {
+        if (output.isBlank()) return
+        if (customCommitHandler != null) {
+            customCommitHandler?.invoke(output)
+            return
+        }
+        val beforeSnapshot = runCatching { ic?.getTextBeforeCursor(40, 0)?.toString().orEmpty() }.getOrDefault("")
+        SafeInputConnection.commitDictatedText(ic, output)
+        if (!currentEditor.isIncognito && !currentEditor.isPasswordOrRestricted) {
+            lastDictationText = output
+            lastDictationAtMs = System.currentTimeMillis()
+            lastDictationBaseBefore = beforeSnapshot
+            lastDictationSelectionStart = -1
+        }
+    }
+
+    fun onAiFixTapped() {
+        val settings = FlowLoLoPrefs.snapshot.value
+        if (currentEditor.noMicAllowed) return
+        val ic = activeInputConnectionProvider?.invoke()
+        val selected = SafeInputConnection.readSelectedText(ic)
+        val target = selected ?: runCatching {
+            ic?.getTextBeforeCursor(320, 0)?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+        }.getOrNull()
+
+        if (target.isNullOrBlank()) {
+            _uiState.value = _uiState.value.copy(statusBanner = "Type or select text first for AI Fix")
+            return
+        }
+
+        activeJob?.cancel()
+        activeJob = scope.launch {
+            _uiState.value = _uiState.value.copy(phase = DictationUiPhase.PROCESSING, errorBanner = null)
+            val router = buildRouter(settings)
+            val llm = router.llm
+            val fixed = if (llm != null && (llm.kind == EngineKind.OFFLINE || router.canUseOnline())) {
+                when (val res = llm.fixGrammar(target, settings.voiceStyle)) {
+                    is EngineResult.Success -> TranscriptGuards.guardLlmCleanup(
+                        target, res.value, settings.removeFillers, vocabStore.state.value.mappings
+                    )
+                    is EngineResult.Failure -> {
+                        _uiState.value = _uiState.value.copy(phase = DictationUiPhase.ERROR, errorBanner = res.message)
+                        return@launch
+                    }
+                    EngineResult.NotConfigured -> {
+                        _uiState.value = _uiState.value.copy(
+                            phase = DictationUiPhase.ERROR,
+                            errorBanner = "Add Groq, OpenRouter Free, or Gemini API key for AI Fix."
+                        )
+                        return@launch
+                    }
+                    EngineResult.OfflineOnly -> {
+                        _uiState.value = _uiState.value.copy(
+                            phase = DictationUiPhase.ERROR,
+                            errorBanner = "Offline-only mode enabled — turn off for online AI Fix."
+                        )
+                        return@launch
+                    }
+                }
+            } else {
+                TranscriptGuards.cleanDeterministically(target, settings.removeFillers, vocabStore.state.value.mappings)
+            }
+            SafeInputConnection.replaceSelectionOrBeforeCursor(ic, target, fixed)
+            TypewriterAudioCues.playDoneChime(settings.typewriterSoundEnabled, settings.ambientVolumeLimit)
+            _uiState.value = _uiState.value.copy(phase = DictationUiPhase.IDLE, statusBanner = "AI polished text")
+        }
+    }
+
+    fun onTranslateTapped() {
+        val settings = FlowLoLoPrefs.snapshot.value
+        if (currentEditor.noMicAllowed) return
+        val ic = activeInputConnectionProvider?.invoke()
+        val selected = SafeInputConnection.readSelectedText(ic)
+        val target = selected ?: runCatching {
+            ic?.getTextBeforeCursor(320, 0)?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+        }.getOrNull()
+
+        if (target.isNullOrBlank()) {
+            _uiState.value = _uiState.value.copy(statusBanner = "Type or select text first to translate")
+            return
+        }
+
+        val hasDevanagari = target.any { it in '\u0900'..'\u097F' }
+        val destination = when {
+            settings.writeAs == FlowLoLoConfig.WriteAs.HINGLISH_ROMAN -> "Hinglish (clean Roman Hindi)"
+            hasDevanagari -> "natural English"
+            else -> "Hindi (Devanagari)"
+        }
+
+        activeJob?.cancel()
+        activeJob = scope.launch {
+            _uiState.value = _uiState.value.copy(phase = DictationUiPhase.PROCESSING, errorBanner = null)
+            val router = buildRouter(settings)
+            val llm = router.llm
+            if (llm == null || (llm.kind == EngineKind.ONLINE && !router.canUseOnline())) {
+                // Offline smart script transliteration fallback if Devanagari -> Roman requested
+                if (hasDevanagari && destination.contains("Hinglish")) {
+                    val roman = TranscriptGuards.devanagariToRoman(target)
+                    SafeInputConnection.replaceSelectionOrBeforeCursor(ic, target, roman)
+                    _uiState.value = _uiState.value.copy(phase = DictationUiPhase.IDLE)
+                } else {
+                    _uiState.value = _uiState.value.copy(
+                        phase = DictationUiPhase.ERROR,
+                        errorBanner = "Configure Groq, OpenRouter Free, or Gemini for instant translation."
+                    )
+                }
+                return@launch
+            }
+            when (val res = llm.translate(target, destination)) {
+                is EngineResult.Success -> {
+                    val clean = TranscriptGuards.stripReasoningBlocks(res.value).trim()
+                    SafeInputConnection.replaceSelectionOrBeforeCursor(ic, target, clean)
+                    TypewriterAudioCues.playDoneChime(settings.typewriterSoundEnabled, settings.ambientVolumeLimit)
+                    _uiState.value = _uiState.value.copy(phase = DictationUiPhase.IDLE, statusBanner = "Translated -> $destination")
+                }
+                is EngineResult.Failure -> _uiState.value = _uiState.value.copy(phase = DictationUiPhase.ERROR, errorBanner = res.message)
+                EngineResult.NotConfigured -> _uiState.value = _uiState.value.copy(
+                    phase = DictationUiPhase.ERROR,
+                    errorBanner = "Add free Groq / OpenRouter / Gemini key for Translate."
+                )
+                EngineResult.OfflineOnly -> _uiState.value = _uiState.value.copy(
+                    phase = DictationUiPhase.ERROR,
+                    errorBanner = "Turn off Offline-Only mode to translate."
+                )
+            }
+        }
+    }
+
+    fun onTtsTapped() {
+        if (_uiState.value.phase == DictationUiPhase.SPEAKING) {
+            stopSpeech()
+            return
+        }
+        val ic = activeInputConnectionProvider?.invoke()
+        val selected = SafeInputConnection.readSelectedText(ic)
+        val text = selected ?: runCatching {
+            ic?.getTextBeforeCursor(600, 0)?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+        }.getOrNull()
+
+        if (text.isNullOrBlank()) {
+            _uiState.value = _uiState.value.copy(statusBanner = "Nothing to read aloud yet")
+            return
+        }
+        speakText(text)
+    }
+
+    fun speakText(text: String) {
+        val settings = FlowLoLoPrefs.snapshot.value
+        val router = buildRouter(settings)
+        activeJob?.cancel()
+        activeJob = scope.launch {
+            _uiState.value = _uiState.value.copy(phase = DictationUiPhase.SPEAKING, errorBanner = null)
+            val lang = if (text.any { it in '\u0900'..'\u097F' }) "hi" else "en"
+            when (val res = router.speak(text, lang)) {
+                is EngineResult.Success -> _uiState.value = _uiState.value.copy(phase = DictationUiPhase.IDLE)
+                is EngineResult.Failure -> _uiState.value = _uiState.value.copy(
+                    phase = DictationUiPhase.ERROR,
+                    errorBanner = res.message
+                )
+                EngineResult.NotConfigured -> _uiState.value = _uiState.value.copy(
+                    phase = DictationUiPhase.ERROR,
+                    errorBanner = "Selected TTS provider needs setup or an offline voice download."
+                )
+                EngineResult.OfflineOnly -> _uiState.value = _uiState.value.copy(
+                    phase = DictationUiPhase.ERROR,
+                    errorBanner = "Offline-Only mode blocks cloud TTS — pick Offline Piper or System TTS."
+                )
+            }
+        }
+    }
+
+    fun stopSpeech() {
+        AudioPlaybackHelper.stopAll()
+        systemTts.stop()
+        offlinePiperTts.stop()
+        if (_uiState.value.phase == DictationUiPhase.SPEAKING) {
+            _uiState.value = _uiState.value.copy(phase = DictationUiPhase.IDLE)
+        }
+    }
+
+    fun cancelActiveWork() {
+        activeJob?.cancel()
+        activeJob = null
+        activeGeminiLive?.finishAndClose()
+        activeGeminiLive = null
+        scope.launch { audioCapture.cancelCapture() }
+        VoiceCaptureForegroundService.stopSafely(appContext)
+        stopSpeech()
+        _uiState.value = _uiState.value.copy(phase = DictationUiPhase.IDLE, audioLevel = 0f)
+    }
+
+    /**
+     * Stops microphone automatically if IME closes (unless active Hands-Free / Live FGS mode keeps capture alive).
+     */
+    fun onKeyboardWindowHidden() {
+        val settings = FlowLoLoPrefs.snapshot.value
+        _uiState.value = _uiState.value.copy(quickSettingsExpanded = false, emojiSearchVisible = false)
+        if (_uiState.value.phase == DictationUiPhase.LISTENING && !settings.handsFreeFgsMode) {
+            stopAndProcessCapture()
+        }
+    }
+
+    /**
+     * CorrectionWatcher hook called from LatinIME.onUpdateSelection.
+     * Detects quick post-dictation user edits (2-25s window) and promotes recurring personal spellings.
+     */
+    fun onSelectionUpdated(ic: InputConnection?) {
+        val heardSnapshot = lastDictationText ?: return
+        val age = System.currentTimeMillis() - lastDictationAtMs
+        if (age > 25_000L) {
+            lastDictationText = null
+            return
+        }
+        if (age < 1_500L || currentEditor.isIncognito || currentEditor.isPasswordOrRestricted) return
+
+        val beforeNow = runCatching {
+            ic?.getTextBeforeCursor(lastDictationBaseBefore.length + heardSnapshot.length + 32, 0)?.toString()
+        }.getOrNull() ?: return
+
+        val candidateSlice = if (beforeNow.startsWith(lastDictationBaseBefore)) {
+            beforeNow.removePrefix(lastDictationBaseBefore).trim()
+        } else return
+
+        val pair = PersonalVocabularyEngine.extractSingleWordCorrection(heardSnapshot, candidateSlice)
+        if (pair != null) {
+            vocabStore.recordUserCorrection(pair.first, pair.second)
+            lastDictationText = null
+        }
+    }
+
+    fun buildRouter(settings: FlowLoLoSettings): EngineRouter {
+        val stt: SttEngine = when (settings.speechProvider) {
+            FlowLoLoConfig.SpeechProvider.GROQ -> groqStt
+            FlowLoLoConfig.SpeechProvider.GEMINI_REST,
+            FlowLoLoConfig.SpeechProvider.GEMINI_LIVE -> geminiStt
+            FlowLoLoConfig.SpeechProvider.OPENROUTER_OMNI -> openRouterStt
+            FlowLoLoConfig.SpeechProvider.CUSTOM_OPENAI -> customStt
+            FlowLoLoConfig.SpeechProvider.OFFLINE_WHISPER,
+            FlowLoLoConfig.SpeechProvider.ANDROID_SYSTEM -> offlineSherpaStt
+        }
+        val llm: LlmEngine = when (settings.llmProvider) {
+            FlowLoLoConfig.LlmProvider.GROQ -> groqLlm
+            FlowLoLoConfig.LlmProvider.OPENROUTER -> openRouterLlm
+            FlowLoLoConfig.LlmProvider.GEMINI -> geminiLlm
+            FlowLoLoConfig.LlmProvider.CUSTOM_OPENAI -> customLlm
+            FlowLoLoConfig.LlmProvider.OFFLINE_PASSTHROUGH -> localLlm
+        }
+        val tts: TtsEngine = when (settings.ttsProvider) {
+            FlowLoLoConfig.TtsProvider.OFFLINE_PIPER -> offlinePiperTts
+            FlowLoLoConfig.TtsProvider.ANDROID_SYSTEM -> systemTts
+            FlowLoLoConfig.TtsProvider.GROQ_ORPHEUS -> groqTts
+            FlowLoLoConfig.TtsProvider.GEMINI_TTS -> geminiTts
+            FlowLoLoConfig.TtsProvider.OPENROUTER_TTS -> openRouterTts
+            FlowLoLoConfig.TtsProvider.MUTE -> muteTts
+        }
+        return EngineRouter(
+            stt = stt,
+            llm = llm,
+            tts = tts,
+            offlineOnly = settings.offlineOnly,
+            autoFallback = settings.autoFallbackToOffline,
+            fallbackStt = offlineSherpaStt,
+            fallbackTts = systemTts
+        )
+    }
+
+    private fun recordRunIfAllowed(
+        mode: String,
+        stt: String,
+        llm: String,
+        spoken: String,
+        finalOut: String,
+        latency: Long
+    ) {
+        if (currentEditor.isIncognito || currentEditor.isPasswordOrRestricted) return
+        val words = finalOut.trim().split(Regex("\\s+")).count { it.isNotBlank() }
+        runLogRepo.record(
+            RunLogEntry(
+                mode = mode,
+                targetPackage = currentEditor.packageName,
+                sttEngine = stt,
+                llmEngine = llm,
+                spokenPreview = spoken.take(140),
+                finalOutput = finalOut.take(500),
+                latencyMs = latency.coerceAtLeast(1L),
+                wordCount = words
+            )
+        )
+    }
+
+    fun onTrimMemory() {
+        offlineSherpaStt.unloadMemory()
+        offlinePiperTts.unloadMemory()
+    }
+
+    companion object {
+        @Volatile
+        private var instance: FlowLoLoEngineRuntime? = null
+
+        fun getInstance(context: Context): FlowLoLoEngineRuntime {
+            return instance ?: synchronized(this) {
+                instance ?: FlowLoLoEngineRuntime(context.applicationContext).also { instance = it }
+            }
+        }
+    }
+}

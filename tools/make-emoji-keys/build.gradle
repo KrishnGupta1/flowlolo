@@ -1,0 +1,55 @@
+apply plugin: 'java'
+apply plugin: 'kotlin'
+
+version 'unspecified'
+
+jar {
+    manifest {
+        // FIXED for Gradle 9 / JDK 21: Main-Class must use DOTS, not slashes.
+        // (old value 'com/majeur/inputmethod/tools/emoji/MakeEmojiKeys' could not be
+        //  loaded by `java -jar`; the class name in a manifest is dot-separated)
+        attributes["Main-Class"] = 'com.majeur.inputmethod.tools.emoji.MakeEmojiKeys'
+    }
+    from {
+        configurations.runtimeClasspath.collect {
+            it.isDirectory() ? it : zipTree(it)
+        }
+    }
+    // NOTE: removed `from("src/main/ressources")` — French-spelled directory does not
+    // exist; the real resources live in src/main/resources and the Java plugin already
+    // packs them into the jar automatically.
+}
+
+// FIXED for Gradle 9: the old script used a JavaExec task with
+//     main = '-jar'           (line 21)
+// `main` was deprecated in Gradle 8 and REMOVED in Gradle 9 ("Could not set unknown
+// property 'main' for task of type JavaExec"). Also a JavaExec task cannot start with
+// a bare '-jar' as mainClass.
+//
+// We do NOT switch to classpath + mainClass 'com.majeur...MakeEmojiKeys' because the
+// tool itself REQUIRES being run from a jar: JarUtils.getJarFile() asserts
+// `protocol == "jar"` and throws "Should run as jar" when run from the classpath
+// (it scans jar entries for emoji-test.txt / emoji-categories.tmpl).
+//
+// So we keep the exact same `java -jar <builtJar> -assets <outDir>` semantics with a
+// plain Exec task — stable API, no removed properties, uses the same JDK that runs Gradle.
+def emojiAssetsDir = project.rootProject.project('app').projectDir.path +
+    File.separator + 'src' + File.separator + 'main' + File.separator +
+    'assets' + File.separator + 'emoji'
+
+tasks.register('makeEmoji', Exec) {
+    dependsOn jar
+    // On Windows add ".exe" (java.exe) — phone/Linux IDEs use plain `java`.
+    commandLine "${System.getProperty('java.home')}/bin/java",
+        '-jar', jar.archiveFile.get().asFile.absolutePath,
+        '-assets', emojiAssetsDir
+}
+
+dependencies {
+    implementation "org.jetbrains.kotlin:kotlin-stdlib:2.4.0"
+}
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+}

@@ -1,0 +1,11 @@
+include ':app'
+
+// ':tools:make-emoji-keys' REMOVED from the build (Gradle 9 / phone-build fix).
+// WHY: it is a DEV-ONLY tool that regenerates the emoji assets that are ALREADY
+// committed in app/src/main/assets/emoji/ — the APK build never needs it.
+// Removing it from settings.gradle means Gradle never configures that module,
+// so its old build script can never break the configure stage (faster + less RAM on phone).
+//
+// To regenerate emoji assets later (desktop), re-enable it by uncommenting the
+// line below — its build.gradle is already fixed for Gradle 9:
+// include ':tools:make-emoji-keys'

@@ -1,0 +1,335 @@
+package com.flowlolo.keyboard.flowlolo
+
+import android.content.Context
+import android.content.pm.ServiceInfo
+import android.os.Build
+import androidx.core.os.UserManagerCompat
+import androidx.work.BackoffPolicy
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.Data
+import androidx.work.ExistingWorkPolicy
+import androidx.work.ForegroundInfo
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import com.flowlolo.keyboard.latin.utils.Log
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
+import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
+import java.io.BufferedInputStream
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
+
+data class ModelDownloadProgress(
+    val modelId: String,
+    val state: WorkInfo.State,
+    val progressPercent: Int,
+    val downloadedMb: Int,
+    val totalMb: Int,
+    val errorMessage: String? = null
+)
+
+/**
+ * Resumable WorkManager model downloader with ForegroundServiceType.DATA_SYNC notification,
+ * HTTP Range resume, disk-space pre-check, Zip-Slip safe tar.bz2 extraction, and SHA-256 verification.
+ */
+class ModelDownloadWorker(
+    appContext: Context,
+    params: WorkerParameters
+) : CoroutineWorker(appContext, params) {
+
+    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        if (!UserManagerCompat.isUserUnlocked(applicationContext)) {
+            return@withContext Result.retry()
+        }
+        val modelId = inputData.getString(KEY_MODEL_ID)
+            ?: return@withContext Result.failure(errorData("Missing model ID"))
+        val spec = ModelCatalog.findById(modelId)
+            ?: return@withContext Result.failure(errorData("Unknown model: $modelId"))
+
+        if (!ModelCatalog.hasEnoughDiskSpace(applicationContext, spec.expectedSizeBytes)) {
+            return@withContext Result.failure(
+                errorData("Need at least ${(spec.sizeMb * 2) + 20} MB free storage for ${spec.displayName}.")
+            )
+        }
+
+        val root = ModelCatalog.modelsRootDir(applicationContext)
+            ?: return@withContext Result.retry()
+
+        setForegroundSafely(spec.displayName, "Starting download...", 0, true)
+
+        // Ensure Silero VAD accompanies any offline ASR download automatically
+        if (spec.kind in setOf(ModelKind.STT_WHISPER, ModelKind.STT_MOONSHINE, ModelKind.STT_DOLPHIN) &&
+            !ModelCatalog.isInstalled(applicationContext, ModelCatalog.SILERO_VAD_ID)
+        ) {
+            runCatching { downloadAndInstallModel(ModelCatalog.VAD_MODEL, root, notify = false) }
+        }
+
+        return@withContext try {
+            downloadAndInstallModel(spec, root, notify = true)
+            FlowLoLoNotifications.notifyAlert(
+                applicationContext,
+                FlowLoLoNotifications.NOTIF_ID_ALERT_BASE + spec.id.hashCode().and(0xFF),
+                "Offline Model Ready",
+                "${spec.displayName} is verified and ready for offline voice use.",
+                openTab = "voice"
+            )
+            Result.success()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed downloading ${spec.id}", e)
+            if (isStopped) {
+                Result.failure(errorData("Download cancelled"))
+            } else if (runAttemptCount < 2) {
+                Result.retry()
+            } else {
+                FlowLoLoNotifications.notifyAlert(
+                    applicationContext,
+                    FlowLoLoNotifications.NOTIF_ID_ALERT_BASE + 99,
+                    "Model Download Failed",
+                    e.message ?: "Check internet connection and retry.",
+                    openTab = "voice"
+                )
+                Result.failure(errorData(e.message ?: "Download failed"))
+            }
+        }
+    }
+
+    private suspend fun downloadAndInstallModel(spec: SpeechModelSpec, root: File, notify: Boolean) {
+        val downloadsDir = File(root, "_downloads").apply { mkdirs() }
+        val partFile = File(downloadsDir, "${spec.id}.part")
+        val tmpDir = File(root, "${spec.id}.tmp")
+        val targetDir = File(root, spec.id)
+
+        val existingBytes = if (partFile.exists()) partFile.length() else 0L
+        val reqBuilder = Request.Builder()
+            .url(spec.downloadUrl)
+            .header("User-Agent", "FlowLoLo-Android/2.0")
+        if (existingBytes > 0L) {
+            reqBuilder.header("Range", "bytes=$existingBytes-")
+        }
+
+        httpClient.newCall(reqBuilder.build()).execute().use { resp ->
+            val code = resp.code
+            if (code !in 200..299 && code != 416) {
+                throw IllegalStateException("Server returned HTTP $code for ${spec.displayName}")
+            }
+
+            if (code == 416 && existingBytes >= spec.expectedSizeBytes) {
+                // Already fully downloaded
+            } else {
+                val append = (code == 206)
+                val body = resp.body ?: throw IllegalStateException("Empty download body")
+                val expectedTotal = if (append) {
+                    existingBytes + body.contentLength().coerceAtLeast(0L)
+                } else {
+                    body.contentLength().takeIf { it > 0L } ?: spec.expectedSizeBytes
+                }
+
+                if (!append && partFile.exists()) partFile.delete()
+
+                var downloaded = if (append) existingBytes else 0L
+                var lastReportMs = 0L
+
+                body.byteStream().use { input ->
+                    FileOutputStream(partFile, append).use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            if (isStopped) throw InterruptedException("Cancelled")
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            output.write(buffer, 0, read)
+                            downloaded += read
+
+                            val now = System.currentTimeMillis()
+                            if (notify && now - lastReportMs >= 400L) {
+                                lastReportMs = now
+                                val pct = if (expectedTotal > 0L) {
+                                    ((downloaded * 90L) / expectedTotal).toInt().coerceIn(0, 90)
+                                } else {
+                                    0
+                                }
+                                val dlMb = (downloaded / 1_048_576L).toInt()
+                                val totMb = (expectedTotal / 1_048_576L).toInt().coerceAtLeast(1)
+                                setProgressAsync(
+                                    Data.Builder()
+                                        .putString(KEY_MODEL_ID, spec.id)
+                                        .putInt(KEY_PERCENT, pct)
+                                        .putInt(KEY_DL_MB, dlMb)
+                                        .putInt(KEY_TOTAL_MB, totMb)
+                                        .build()
+                                )
+                                setForegroundSafely(
+                                    "Downloading ${spec.displayName}",
+                                    "$dlMb / $totMb MB ($pct%)",
+                                    pct,
+                                    false
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (isStopped) throw InterruptedException("Cancelled")
+        if (tmpDir.exists()) tmpDir.deleteRecursively()
+        tmpDir.mkdirs()
+
+        if (notify) {
+            setForegroundSafely("Verifying ${spec.displayName}", "Unpacking speech model...", 94, true)
+        }
+
+        when (spec.format) {
+            ArchiveFormat.SINGLE_FILE -> {
+                val outFile = File(tmpDir, "silero_vad.int8.onnx")
+                partFile.copyTo(outFile, overwrite = true)
+            }
+            ArchiveFormat.TAR_BZ2 -> {
+                extractTarBz2Safely(partFile, tmpDir)
+            }
+        }
+
+        if (!ModelCatalog.isDirectoryValid(spec, tmpDir)) {
+            tmpDir.deleteRecursively()
+            partFile.delete()
+            throw IllegalStateException("Extracted model files failed verification for ${spec.displayName}")
+        }
+
+        val sha = sha256OfPrimaryOnnx(tmpDir)
+        File(tmpDir, ModelCatalog.VERIFIED_MARKER).writeText("id=${spec.id}\nsha256=$sha\nsize=${partFile.length()}\n")
+
+        if (targetDir.exists()) targetDir.deleteRecursively()
+        if (!tmpDir.renameTo(targetDir)) {
+            tmpDir.copyRecursively(targetDir, overwrite = true)
+            tmpDir.deleteRecursively()
+        }
+        partFile.delete()
+    }
+
+    private fun extractTarBz2Safely(archive: File, destDir: File) {
+        val canonicalRoot = destDir.canonicalPath + File.separator
+        FileInputStream(archive).use { fis ->
+            BufferedInputStream(fis, 64 * 1024).use { bis ->
+                BZip2CompressorInputStream(bis).use { bzIn ->
+                    TarArchiveInputStream(bzIn).use { tarIn ->
+                        val buf = ByteArray(64 * 1024)
+                        while (true) {
+                            if (isStopped) throw InterruptedException("Cancelled")
+                            val entry = tarIn.nextEntry ?: break
+                            val outFile = File(destDir, entry.name)
+                            val canonicalOut = outFile.canonicalPath
+                            if (!canonicalOut.startsWith(canonicalRoot) && canonicalOut != destDir.canonicalPath) {
+                                throw SecurityException("Blocked unsafe archive entry: ${entry.name}")
+                            }
+                            if (entry.isDirectory) {
+                                outFile.mkdirs()
+                            } else {
+                                outFile.parentFile?.mkdirs()
+                                FileOutputStream(outFile).use { fos ->
+                                    while (true) {
+                                        val count = tarIn.read(buf)
+                                        if (count < 0) break
+                                        fos.write(buf, 0, count)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun sha256OfPrimaryOnnx(dir: File): String {
+        val primary = dir.walkTopDown().firstOrNull { it.isFile && it.name.endsWith(".onnx") } ?: return "none"
+        val md = MessageDigest.getInstance("SHA-256")
+        val buf = ByteArray(64 * 1024)
+        FileInputStream(primary).use { fis ->
+            while (true) {
+                val read = fis.read(buf)
+                if (read < 0) break
+                md.update(buf, 0, read)
+            }
+        }
+        return md.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private suspend fun setForegroundSafely(title: String, subtitle: String, percent: Int, indeterminate: Boolean) {
+        val cancelIntent = WorkManager.getInstance(applicationContext).createCancelPendingIntent(id)
+        val notification = FlowLoLoNotifications.buildDownloadNotification(
+            applicationContext, title, subtitle, percent, indeterminate, cancelIntent
+        )
+        val notifId = FlowLoLoNotifications.NOTIF_ID_DOWNLOAD_BASE + (id.hashCode() and 0xFF)
+        val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ForegroundInfo(notifId, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        } else {
+            ForegroundInfo(notifId, notification)
+        }
+        runCatching { setForeground(info) }
+    }
+
+    private fun errorData(message: String): Data =
+        Data.Builder().putString(KEY_ERROR, message).build()
+
+    companion object {
+        private const val TAG = "ModelDownloadWorker"
+        const val KEY_MODEL_ID = "model_id"
+        const val KEY_PERCENT = "percent"
+        const val KEY_DL_MB = "dl_mb"
+        const val KEY_TOTAL_MB = "total_mb"
+        const val KEY_ERROR = "error"
+
+        private val httpClient: OkHttpClient by lazy {
+            OkHttpClient.Builder()
+                .connectTimeout(25, TimeUnit.SECONDS)
+                .readTimeout(60, TimeUnit.SECONDS)
+                .followRedirects(true)
+                .build()
+        }
+
+        private fun uniqueWorkName(modelId: String) = "flowlolo_model_dl_$modelId"
+
+        fun enqueueDownload(context: Context, modelId: String, wifiOnly: Boolean) {
+            val networkType = if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED
+            val request = OneTimeWorkRequestBuilder<ModelDownloadWorker>()
+                .setInputData(Data.Builder().putString(KEY_MODEL_ID, modelId).build())
+                .setConstraints(Constraints.Builder().setRequiredNetworkType(networkType).build())
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 10, TimeUnit.SECONDS)
+                .addTag("flowlolo_model_$modelId")
+                .build()
+            WorkManager.getInstance(context)
+                .enqueueUniqueWork(uniqueWorkName(modelId), ExistingWorkPolicy.KEEP, request)
+        }
+
+        fun cancelDownload(context: Context, modelId: String) {
+            WorkManager.getInstance(context).cancelUniqueWork(uniqueWorkName(modelId))
+        }
+
+        fun observeProgress(context: Context, modelId: String): Flow<ModelDownloadProgress?> {
+            return WorkManager.getInstance(context)
+                .getWorkInfosForUniqueWorkFlow(uniqueWorkName(modelId))
+                .map { infos ->
+                    val info = infos.firstOrNull() ?: return@map null
+                    ModelDownloadProgress(
+                        modelId = modelId,
+                        state = info.state,
+                        progressPercent = info.progress.getInt(KEY_PERCENT, 0),
+                        downloadedMb = info.progress.getInt(KEY_DL_MB, 0),
+                        totalMb = info.progress.getInt(KEY_TOTAL_MB, 0),
+                        errorMessage = info.outputData.getString(KEY_ERROR)
+                    )
+                }
+        }
+    }
+}
