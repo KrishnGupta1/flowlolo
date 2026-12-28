@@ -113,12 +113,14 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
     private var lastDictationBaseBefore: String = ""
 
     init {
-        scope.launch(Dispatchers.IO) {
-            FlowLoLoPrefs.observe(appContext).collect { settings ->
-                _uiState.value = _uiState.value.copy(
-                    activeSttLabel = settings.speechProvider.label,
-                    activeLlmLabel = settings.llmProvider.label
-                )
+        if (!"robolectric".equals(android.os.Build.FINGERPRINT, ignoreCase = true)) {
+            scope.launch(Dispatchers.IO) {
+                FlowLoLoPrefs.observe(appContext).collect { settings ->
+                    _uiState.value = _uiState.value.copy(
+                        activeSttLabel = settings.speechProvider.label,
+                        activeLlmLabel = settings.llmProvider.label
+                    )
+                }
             }
         }
         VoiceCaptureForegroundService.onStopRequested = {

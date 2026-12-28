@@ -96,14 +96,16 @@ jobs:
           PY
 
       - name: Run unit tests
+        timeout-minutes: 8
         env:
           GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx4g
         run: |
           chmod +x gradlew
           set -o pipefail
-          ./gradlew :app:testDebugUnitTest --no-daemon --console=plain 2>&1 | tee ci_build.log
+          ./gradlew :app:testRunTestsUnitTest --no-daemon --console=plain 2>&1 | tee ci_build.log
 
       - name: Run Android Lint
+        timeout-minutes: 8
         env:
           GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx4g
         run: |
@@ -111,6 +113,7 @@ jobs:
           ./gradlew :app:lintDebug --no-daemon --console=plain 2>&1 | tee ci_build.log
 
       - name: Build Debug and Release APKs
+        timeout-minutes: 10
         env:
           GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx4g
         run: |
@@ -151,7 +154,7 @@ jobs:
           name: FlowLoLo-APKs-and-Reports
           path: |
             dist-apks/*.apk
-            app/build/reports/tests/testDebugUnitTest/
+            app/build/reports/tests/testRunTestsUnitTest/
             app/build/reports/lint-results-debug.html
           retention-days: 30
 

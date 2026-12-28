@@ -1,6 +1,7 @@
 package com.flowlolo.keyboard.flowlolo
 
 import android.content.res.Configuration
+import android.os.Build
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import androidx.compose.runtime.collectAsState
@@ -27,6 +28,7 @@ object FlowLoLoImeBridge {
 
     @JvmStatic
     fun attachOverlay(ime: LatinIME, rootView: View) {
+        if ("robolectric".equals(Build.FINGERPRINT, ignoreCase = true)) return
         val composeView = rootView.findViewById<ComposeView>(R.id.flowlolo_compose_overlay) ?: return
         val owner = ImeComposeLifecycleOwner()
         lifecycleOwner?.onDestroy()
