@@ -126,17 +126,55 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           python3 - <<'PY'
-          import os, re, subprocess, pathlib
+          import os, re, subprocess, pathlib, xml.etree.ElementTree as ET
           log_path = pathlib.Path("ci_build.log")
           text = log_path.read_text(errors="replace") if log_path.exists() else "No ci_build.log written."
           lines = text.splitlines()
           interesting = [l for l in lines if re.search(r'(^e:|error:|FAILURE:|FAILED|What went wrong|^> Task |Exception|AssertionError)', l)]
           summary = "\n".join(interesting[:120])
           tail = "\n".join(lines[-80:])
+
+          test_failures = []
+          for xml_file in sorted(pathlib.Path("app/build/test-results/testRunTestsUnitTest").glob("TEST-*.xml")):
+              try:
+                  root = ET.parse(xml_file).getroot()
+                  for tc in root.findall("testcase"):
+                      for tag in ("failure", "error"):
+                          el = tc.find(tag)
+                          if el is not None:
+                              cls = tc.attrib.get("classname", "")
+                              name = tc.attrib.get("name", "")
+                              msg = el.attrib.get("message", "")
+                              detail = (el.text or "").strip().splitlines()[:20]
+                              test_failures.append(f"{cls}.{name}: {msg}\n" + "\n".join(detail))
+              except Exception as exc:
+                  test_failures.append(f"{xml_file.name}: parse error {exc}")
+
+          lint_issues = []
+          lint_xml = pathlib.Path("app/build/reports/lint-results-debug.xml")
+          if lint_xml.exists():
+              try:
+                  root = ET.parse(lint_xml).getroot()
+                  for issue in root.findall("issue"):
+                      if issue.attrib.get("severity") in ("Error", "Fatal"):
+                          loc = issue.find("location")
+                          where = f"{loc.attrib.get('file','')}:{loc.attrib.get('line','')}" if loc is not None else ""
+                          lint_issues.append(f"[{issue.attrib.get('id')}] {where} - {issue.attrib.get('message')}")
+              except Exception as exc:
+                  lint_issues.append(f"lint parse error: {exc}")
+
+          parts = [f"CI failure diagnostics for `{os.environ['GITHUB_SHA'][:7]}`:"]
+          if test_failures:
+              parts.append("### JUnit XML Failures\n```\n" + "\n---\n".join(test_failures)[:5000] + "\n```")
+          if lint_issues:
+              parts.append("### Lint Errors\n```\n" + "\n".join(lint_issues[:40])[:4000] + "\n```")
+          parts.append(f"### Matched Error Lines\n```\n{summary[:4000]}\n```")
+          parts.append(f"### Last 80 Lines\n```\n{tail[-3500:]}\n```")
+
           repo = os.environ["GITHUB_REPOSITORY"]
           sha = os.environ["GITHUB_SHA"]
-          body = f"CI failure diagnostics for `{sha[:7]}`:\n\n### Matched Error Lines\n```\n{summary[:6000]}\n```\n\n### Last 80 Lines\n```\n{tail[-5000:]}\n```"
-          subprocess.run(["gh", "api", "-X", "POST", f"repos/{repo}/commits/{sha}/comments", "-f", f"body={body}"], check=False)
+          body = "\n\n".join(parts)
+          subprocess.run(["gh", "api", "-X", "POST", f"repos/{repo}/commits/{sha}/comments", "-f", f"body={body[:60000]}"], check=False)
           PY
 
       - name: Verify APK outputs
