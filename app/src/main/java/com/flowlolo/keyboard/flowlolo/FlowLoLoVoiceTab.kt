@@ -136,7 +136,7 @@ fun FlowLoLoVoiceTab(
             ChipRow(
                 items = FlowLoLoConfig.HindiLayout.entries,
                 selected = settings.hindiLayout,
-                labelOf = { it.label },
+                labelOf = { if (it == FlowLoLoConfig.HindiLayout.PHONETIC) "Phonetic (abc -> क)" else "InScript" },
                 onSelect = { hl -> scope.launch { FlowLoLoPrefs.update(context) { it.copy(hindiLayout = hl) } } }
             )
         }

@@ -284,7 +284,7 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
                 },
                 onError = { msg ->
                     scope.launch {
-                        Log.w(TAG, "Gemini Live warning (WAV fallback ready): $msg")
+                        android.util.Log.w("FlowLoLoEngine", "Gemini Live warning (WAV fallback ready): $msg")
                         _uiState.value = _uiState.value.copy(statusBanner = msg)
                     }
                 }

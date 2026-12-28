@@ -377,7 +377,6 @@ fun FlowLoLoImeOverlay(
                     val order = listOf(
                         FlowLoLoConfig.SpeakIn.AUTO,
                         FlowLoLoConfig.SpeakIn.ENGLISH,
-                        FlowLoLoConfig.SpeakIn.HINGLISH,
                         FlowLoLoConfig.SpeakIn.HINDI
                     )
                     val next = order[(order.indexOf(settings.speakIn).coerceAtLeast(0) + 1) % order.size]
@@ -416,7 +415,6 @@ fun FlowLoLoImeOverlay(
                         val order = listOf(
                             FlowLoLoConfig.SpeakIn.AUTO,
                             FlowLoLoConfig.SpeakIn.ENGLISH,
-                            FlowLoLoConfig.SpeakIn.HINGLISH,
                             FlowLoLoConfig.SpeakIn.HINDI
                         )
                         val next = order[(order.indexOf(settings.speakIn).coerceAtLeast(0) + 1) % order.size]
@@ -471,7 +469,7 @@ fun FlowLoLoImeOverlay(
                 tint = if (isSpeaking) Color.White else textPrimary,
                 bg = if (isSpeaking) listeningRed else subtleCard,
                 onClick = {
-                    if (isSpeaking) runtime.stopSpeech() else runtime.onReadAloudTapped()
+                    if (isSpeaking) runtime.stopSpeech() else runtime.onTtsTapped()
                 }
             )
 
@@ -509,8 +507,7 @@ fun FlowLoLoImeOverlay(
 private fun shortSpeakInLabel(speakIn: FlowLoLoConfig.SpeakIn): String = when (speakIn) {
     FlowLoLoConfig.SpeakIn.AUTO -> "Auto"
     FlowLoLoConfig.SpeakIn.ENGLISH -> "EN"
-    FlowLoLoConfig.SpeakIn.HINGLISH -> "Hinglish"
-    FlowLoLoConfig.SpeakIn.HINDI -> "हिन्दी"
+    FlowLoLoConfig.SpeakIn.HINDI -> "Hi/Hing"
 }
 
 @Composable
@@ -956,7 +953,7 @@ private fun QuickSettingsInlineDrawer(
             FlowLoLoConfig.WriteAs.entries.forEach { wa ->
                 val lbl = when (wa) {
                     FlowLoLoConfig.WriteAs.EXACTLY_AS_SPOKEN -> "Exact"
-                    FlowLoLoConfig.WriteAs.CLEAN_DEVANAGARI -> "हिन्दी"
+                    FlowLoLoConfig.WriteAs.DEVANAGARI -> "हिन्दी"
                     FlowLoLoConfig.WriteAs.HINGLISH_ROMAN -> "Hinglish"
                     FlowLoLoConfig.WriteAs.ENGLISH_TRANSLATE -> "-> English"
                 }
