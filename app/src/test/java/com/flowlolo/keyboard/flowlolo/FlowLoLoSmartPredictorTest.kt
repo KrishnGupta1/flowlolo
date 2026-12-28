@@ -144,11 +144,16 @@ class FlowLoLoSmartPredictorTest {
         val numEditor = EditorInfo().apply {
             inputType = EditorInfo.TYPE_CLASS_NUMBER
         }
+        val numPinEditor = EditorInfo().apply {
+            inputType = EditorInfo.TYPE_CLASS_NUMBER or EditorInfo.TYPE_NUMBER_VARIATION_PASSWORD
+        }
         assertFalse(InputAttributes(normalEditor, false, context.packageName).mIsPasswordField)
         assertTrue(InputAttributes(pwdEditor, false, context.packageName).mIsPasswordField)
         assertFalse(EditorClassifier.fromEditorInfo(normalEditor, false).isPasswordOrRestricted)
         assertTrue(EditorClassifier.fromEditorInfo(pwdEditor, false).isPasswordOrRestricted)
-        assertTrue(EditorClassifier.fromEditorInfo(numEditor, false).noMicAllowed)
+        assertFalse(EditorClassifier.fromEditorInfo(numEditor, false).noMicAllowed)
+        assertTrue(EditorClassifier.fromEditorInfo(numPinEditor, false).noMicAllowed)
+        assertTrue(EditorClassifier.fromEditorInfo(numPinEditor, false).isPasswordOrRestricted)
 
         val runtime = FlowLoLoEngineRuntime.getInstance(context)
         assertEquals(

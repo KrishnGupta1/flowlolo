@@ -39,7 +39,7 @@ class App : Application() {
             scope.launch { FoldableUtils.init(ctx) },
             scope.launch { Settings.init(ctx) },
             // run idempotent toolbar & FlowLoLo typing/prediction preference upgrades cleanly
-            scope.launch { upgradeToolbarPrefs(prefs()) },
+            scope.launch { runCatching { upgradeToolbarPrefs(prefs()) } },
             scope.launch { transferOldPinnedClips(ctx) }, // todo: remove in a few months, maybe end 2026
             scope.launch { Defaults.initDynamicDefaults(ctx) }
         )
