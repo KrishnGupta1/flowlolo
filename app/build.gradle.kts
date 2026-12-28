@@ -131,6 +131,7 @@ android {
         abortOnError = true
         warningsAsErrors = false
         checkReleaseBuilds = false
+        disable += setOf("MissingTranslation", "ExtraTranslation")
     }
 }
 

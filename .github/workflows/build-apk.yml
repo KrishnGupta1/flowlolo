@@ -165,11 +165,11 @@ jobs:
 
           parts = [f"CI failure diagnostics for `{os.environ['GITHUB_SHA'][:7]}`:"]
           if test_failures:
-              parts.append("### JUnit XML Failures\n```\n" + "\n---\n".join(test_failures)[:5000] + "\n```")
+              parts.append("### JUnit XML Failures\n```\n" + "\n---\n".join(test_failures)[:12000] + "\n```")
           if lint_issues:
-              parts.append("### Lint Errors\n```\n" + "\n".join(lint_issues[:40])[:4000] + "\n```")
-          parts.append(f"### Matched Error Lines\n```\n{summary[:4000]}\n```")
-          parts.append(f"### Last 80 Lines\n```\n{tail[-3500:]}\n```")
+              parts.append(f"### Lint Errors ({len(lint_issues)} total)\n```\n" + "\n".join(lint_issues[:100])[:15000] + "\n```")
+          parts.append(f"### Matched Error Lines\n```\n{summary[:6000]}\n```")
+          parts.append(f"### Last 80 Lines\n```\n{tail[-5000:]}\n```")
 
           repo = os.environ["GITHUB_REPOSITORY"]
           sha = os.environ["GITHUB_SHA"]

@@ -133,7 +133,12 @@ object FlowLoLoNotifications {
         message: String,
         openTab: String = "home"
     ) {
-        if (!hasNotificationPermission(context)) return
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
         ensureChannels(context)
         val tapIntent = PendingIntent.getActivity(
             context,
@@ -152,8 +157,10 @@ object FlowLoLoNotifications {
             .setAutoCancel(true)
             .setContentIntent(tapIntent)
             .build()
-        runCatching {
+        try {
             NotificationManagerCompat.from(context).notify(notificationId, notif)
+        } catch (_: SecurityException) {
+            // Permission revoked concurrently on Android 13+; fail safely without crashing IME.
         }
     }
 
