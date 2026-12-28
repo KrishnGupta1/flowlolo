@@ -189,25 +189,25 @@ class FlowLoLoLaunchAndClipboardTest {
         }
         val state = com.flowlolo.keyboard.keyboard.internal.KeyboardState(noopActions)
         val capFlag = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-        state.onLoadKeyboard(capFlag, com.flowlolo.keyboard.latin.utils.RecapitalizeMode.NONE, false)
+        state.onLoadKeyboard(capFlag, null, false)
         assertEquals(com.flowlolo.keyboard.keyboard.internal.ShiftMode.AUTOMATIC, lastShiftMode)
 
         val shiftCode = com.flowlolo.keyboard.keyboard.internal.keyboard_parser.floris.KeyCode.SHIFT
         // Sentence start: Abc (AUTOMATIC) -> tap1 abc -> tap2 Abc -> tap3 ABC -> tap4 abc
-        state.onPressKey(shiftCode, 1, capFlag, com.flowlolo.keyboard.latin.utils.RecapitalizeMode.NONE)
-        state.onReleaseKey(shiftCode, false, capFlag, com.flowlolo.keyboard.latin.utils.RecapitalizeMode.NONE)
+        state.onPressKey(shiftCode, 1, capFlag, null)
+        state.onReleaseKey(shiftCode, false, capFlag, null)
         assertEquals(com.flowlolo.keyboard.keyboard.internal.ShiftMode.UNSHIFT, lastShiftMode)
 
-        state.onPressKey(shiftCode, 1, capFlag, com.flowlolo.keyboard.latin.utils.RecapitalizeMode.NONE)
-        state.onReleaseKey(shiftCode, false, capFlag, com.flowlolo.keyboard.latin.utils.RecapitalizeMode.NONE)
+        state.onPressKey(shiftCode, 1, capFlag, null)
+        state.onReleaseKey(shiftCode, false, capFlag, null)
         assertEquals(com.flowlolo.keyboard.keyboard.internal.ShiftMode.MANUAL, lastShiftMode)
 
-        state.onPressKey(shiftCode, 1, capFlag, com.flowlolo.keyboard.latin.utils.RecapitalizeMode.NONE)
-        state.onReleaseKey(shiftCode, false, capFlag, com.flowlolo.keyboard.latin.utils.RecapitalizeMode.NONE)
+        state.onPressKey(shiftCode, 1, capFlag, null)
+        state.onReleaseKey(shiftCode, false, capFlag, null)
         assertEquals(com.flowlolo.keyboard.keyboard.internal.ShiftMode.LOCKED, lastShiftMode)
 
-        state.onPressKey(shiftCode, 1, capFlag, com.flowlolo.keyboard.latin.utils.RecapitalizeMode.NONE)
-        state.onReleaseKey(shiftCode, false, capFlag, com.flowlolo.keyboard.latin.utils.RecapitalizeMode.NONE)
+        state.onPressKey(shiftCode, 1, capFlag, null)
+        state.onReleaseKey(shiftCode, false, capFlag, null)
         assertEquals(com.flowlolo.keyboard.keyboard.internal.ShiftMode.UNSHIFT, lastShiftMode)
     }
 
