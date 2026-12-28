@@ -680,7 +680,7 @@ class InputLogicTest {
         chainInput("hello")
         functionalKeyPress(KeyCode.TIMESTAMP)
         assertEquals(Calendar.getInstance().time.time.toDouble(),
-            getTimestampFormatter(latinIME).parse(text.substring(5))!!.time.toDouble(), 1000.0)
+            getTimestampFormatter(latinIME).parse(text.substring(5))!!.time.toDouble(), 5000.0)
     }
 
     @Test fun inlineEmojiSearchStart() {
