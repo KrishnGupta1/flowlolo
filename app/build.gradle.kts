@@ -100,6 +100,8 @@ android {
         }
     }
 
+    testBuildType = "runTests"
+
     testOptions {
         unitTests {
             isIncludeAndroidResources = true
