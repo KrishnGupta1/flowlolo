@@ -283,78 +283,109 @@ fun PaperAndInkStudioDialog(
                     )
                 }
 
-                Row(
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    FilledTonalButton(onClick = {
-                        if (letterText.isNotBlank()) {
-                            scope.launch {
-                                val settings = FlowLoLoPrefs.snapshot.value
-                                val router = runtime.buildRouter(settings)
-                                when (val res = router.llm?.fixGrammar(letterText, settings.voiceStyle)) {
-                                    is EngineResult.Success -> letterText = res.value
-                                    is EngineResult.Failure -> Toast.makeText(context, res.message, Toast.LENGTH_SHORT).show()
-                                    else -> letterText = TranscriptGuards.cleanDeterministically(letterText, true, emptyList())
-                                }
-                            }
-                        }
-                    }) {
-                        Icon(Icons.Rounded.AutoFixHigh, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Polish", fontSize = 12.sp)
-                    }
-
-                    FilledTonalButton(onClick = {
-                        if (letterText.isNotBlank()) {
-                            val hasDev = letterText.any { it in '\u0900'..'\u097F' }
-                            letterText = if (hasDev) TranscriptGuards.devanagariToRoman(letterText) else letterText
-                            scope.launch {
-                                val router = runtime.buildRouter(FlowLoLoPrefs.snapshot.value)
-                                val res = router.llm?.translate(letterText, if (hasDev) "English" else "Hinglish Roman")
-                                if (res is EngineResult.Success) letterText = res.value
-                            }
-                        }
-                    }) {
-                        Icon(Icons.Rounded.Translate, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Translate", fontSize = 12.sp)
-                    }
-
                     val listening = ui.phase == DictationUiPhase.LISTENING
                     Button(
-                        onClick = { runtime.onMicTapped() },
+                        onClick = { runtime.onAiMicTapped() },
                         shape = CircleShape,
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = if (listening) Color(FlowLoLoConfig.COLOR_LISTENING_RED)
                             else Color(FlowLoLoConfig.COLOR_VIOLET)
                         ),
-                        modifier = Modifier.size(62.dp)
+                        modifier = Modifier.size(58.dp)
                     ) {
                         Icon(
                             if (listening) Icons.Rounded.Stop else Icons.Rounded.Mic,
                             contentDescription = "Mic",
                             tint = Color.White,
-                            modifier = Modifier.size(28.dp)
+                            modifier = Modifier.size(26.dp)
                         )
                     }
 
-                    FilledTonalButton(onClick = {
-                        if (ui.phase == DictationUiPhase.SPEAKING) runtime.stopSpeech()
-                        else if (letterText.isNotBlank()) runtime.speakText(letterText)
-                    }) {
-                        Icon(Icons.Rounded.VolumeUp, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(if (ui.phase == DictationUiPhase.SPEAKING) "Stop" else "Read", fontSize = 12.sp)
-                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        val actionPad = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp, vertical = 6.dp)
+                        FilledTonalButton(
+                            onClick = {
+                                if (letterText.isNotBlank()) {
+                                    scope.launch {
+                                        val settings = FlowLoLoPrefs.snapshot.value
+                                        val router = runtime.buildRouter(settings)
+                                        when (val res = router.llm?.fixGrammar(letterText, settings.voiceStyle)) {
+                                            is EngineResult.Success -> letterText = res.value
+                                            is EngineResult.Failure -> Toast.makeText(context, res.message, Toast.LENGTH_SHORT).show()
+                                            else -> letterText = TranscriptGuards.cleanDeterministically(letterText, true, emptyList())
+                                        }
+                                    }
+                                }
+                            },
+                            contentPadding = actionPad,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Rounded.AutoFixHigh, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(3.dp))
+                            Text("Polish", fontSize = 11.sp, maxLines = 1, softWrap = false)
+                        }
 
-                    FilledTonalButton(onClick = {
-                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                        cm?.setPrimaryClip(ClipData.newPlainText("Paper Studio Note", letterText))
-                        Toast.makeText(context, "Copied note", Toast.LENGTH_SHORT).show()
-                    }) {
-                        Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                        FilledTonalButton(
+                            onClick = {
+                                if (letterText.isNotBlank()) {
+                                    val hasDev = letterText.any { it in '\u0900'..'\u097F' }
+                                    letterText = if (hasDev) TranscriptGuards.devanagariToRoman(letterText) else letterText
+                                    scope.launch {
+                                        val router = runtime.buildRouter(FlowLoLoPrefs.snapshot.value)
+                                        val res = router.llm?.translate(letterText, if (hasDev) "English" else "Hinglish Roman")
+                                        if (res is EngineResult.Success) letterText = res.value
+                                    }
+                                }
+                            },
+                            contentPadding = actionPad,
+                            modifier = Modifier.weight(1.15f)
+                        ) {
+                            Icon(Icons.Rounded.Translate, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(3.dp))
+                            Text("Translate", fontSize = 11.sp, maxLines = 1, softWrap = false)
+                        }
+
+                        FilledTonalButton(
+                            onClick = {
+                                if (ui.phase == DictationUiPhase.SPEAKING) runtime.stopSpeech()
+                                else if (letterText.isNotBlank()) runtime.speakText(letterText)
+                            },
+                            contentPadding = actionPad,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Rounded.VolumeUp, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(3.dp))
+                            Text(
+                                if (ui.phase == DictationUiPhase.SPEAKING) "Stop" else "Read",
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+
+                        FilledTonalButton(
+                            onClick = {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                cm?.setPrimaryClip(ClipData.newPlainText("Paper Studio Note", letterText))
+                                Toast.makeText(context, "Copied note", Toast.LENGTH_SHORT).show()
+                            },
+                            contentPadding = actionPad,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(3.dp))
+                            Text("Copy", fontSize = 11.sp, maxLines = 1, softWrap = false)
+                        }
                     }
                 }
             }

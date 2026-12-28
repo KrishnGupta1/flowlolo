@@ -97,6 +97,7 @@ sealed interface KeyData : AbstractKeyData {
         //  keys could be replaced with toolbar keys, but parsing needs to be adjusted (should happen anyway...)
         private fun getCommaPopupKeys(params: KeyboardParams): List<String> {
             val keys = mutableListOf<String>()
+            keys.add("!icon/voice|!code/key_voice_input")
             if (!params.mId.deviceLocked)
                 keys.add("!icon/clipboard_normal_key|!code/key_clipboard")
             if (!params.mId.emojiKeyEnabled && !params.mId.element.isNumberLayout)
@@ -120,7 +121,12 @@ sealed interface KeyData : AbstractKeyData {
                 return listOf("…")
             if (params.mId.element.isNumberLayout)
                 return listOf(":", "…", ";", "∞", "π", "√", "°", "^")
-            val popupKeys = params.mLocaleKeyboardInfos.getPopupKeys("punctuation")!!.toMutableList()
+            val raw = params.mLocaleKeyboardInfos.getPopupKeys("punctuation")?.toMutableList() ?: mutableListOf()
+            val cleaned = raw.filterNot { it.isBlank() || it.startsWith(Key.POPUP_KEYS_AUTO_COLUMN_ORDER) }.toMutableList()
+            for (symbol in listOf("?", "!", ",", ":", ";", "'", "\"", "-", "/", "@", "#", "(", ")", "&", "…", "+", "*", "%")) {
+                if (symbol !in cleaned) cleaned.add(symbol)
+            }
+            val popupKeys = (listOf("${Key.POPUP_KEYS_AUTO_COLUMN_ORDER}6") + cleaned).toMutableList()
             if (params.mId.subtype.isRtlSubtype) {
                 for (i in popupKeys.indices)
                     popupKeys[i] = popupKeys[i].rtlLabel(params) // for parentheses
@@ -132,7 +138,7 @@ sealed interface KeyData : AbstractKeyData {
                 popupKeys[popupKeys.indexOf("?")] = ""
                 val columns = popupKeys[0].substringAfter(Key.POPUP_KEYS_AUTO_COLUMN_ORDER).toIntOrNull()
                 if (columns != null)
-                    popupKeys[0] = "${Key.POPUP_KEYS_AUTO_COLUMN_ORDER}${columns - 1}"
+                    popupKeys[0] = "${Key.POPUP_KEYS_AUTO_COLUMN_ORDER}${(columns - 1).coerceAtLeast(4)}"
             }
             return popupKeys
         }

@@ -59,10 +59,24 @@ object FlowLoLoImeBridge {
                     runCatching { KeyboardSwitcher.getInstance().setVoiceOnlyKeyboardHidden(voiceOnly) }
                 },
                 onOpenClipboard = {
-                    runCatching { KeyboardSwitcher.getInstance().onToggleKeyboard(KeyboardSwitcher.KeyboardSwitchState.CLIPBOARD) }
+                    runCatching {
+                        ime.onCodeInput(
+                            com.flowlolo.keyboard.keyboard.internal.keyboard_parser.floris.KeyCode.CLIPBOARD,
+                            com.flowlolo.keyboard.latin.common.Constants.NOT_A_COORDINATE,
+                            com.flowlolo.keyboard.latin.common.Constants.NOT_A_COORDINATE,
+                            false
+                        )
+                    }
                 },
                 onOpenEmoji = {
-                    runCatching { KeyboardSwitcher.getInstance().onToggleKeyboard(KeyboardSwitcher.KeyboardSwitchState.EMOJI) }
+                    runCatching {
+                        ime.onCodeInput(
+                            com.flowlolo.keyboard.keyboard.internal.keyboard_parser.floris.KeyCode.EMOJI,
+                            com.flowlolo.keyboard.latin.common.Constants.NOT_A_COORDINATE,
+                            com.flowlolo.keyboard.latin.common.Constants.NOT_A_COORDINATE,
+                            false
+                        )
+                    }
                 }
             )
         }
@@ -94,7 +108,9 @@ object FlowLoLoImeBridge {
 
     @JvmStatic
     fun onVoiceKeyTapped(ime: LatinIME) {
-        FlowLoLoEngineRuntime.getInstance(ime).onMicTapped()
+        runCatching {
+            FlowLoLoEngineRuntime.getInstance(ime).onNormalMicTapped()
+        }
     }
 
     @JvmStatic

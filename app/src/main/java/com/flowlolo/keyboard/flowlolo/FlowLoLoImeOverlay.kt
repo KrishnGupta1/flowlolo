@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.EmojiEmotions
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.Tune
@@ -92,6 +93,7 @@ fun FlowLoLoImeOverlay(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val ui by runtime.uiState.collectAsState()
+    val searchUi by runtime.searchUiState.collectAsState()
     val settings by FlowLoLoPrefs.snapshot.collectAsState()
 
     val bgPanel = if (isDarkSurface) Color(0xFF111426) else Color(0xFFEEF4F0)
@@ -281,23 +283,27 @@ fun FlowLoLoImeOverlay(
             }
         }
 
-        // 4) Hinglish-Aware Searchable Emoji Strip (above bar or inside Emoji View)
+        // 4) Rich Searchable Emoji & Kaomoji Drawer (above bar or inside Emoji View)
         AnimatedVisibility(visible = isShowingEmojiView || ui.emojiSearchVisible) {
-            InlineEmojiSearchBar(
-                surfaceCard = surfaceCard,
-                subtleCard = subtleCard,
-                borderCol = borderCol,
-                textPrimary = textPrimary,
-                textMuted = textMuted,
-                accent = violet,
-                onPickEmoji = { emoji ->
-                    onInsertEmoji(emoji)
-                },
-                onOpenSystemEmojiGrid = {
+            UpgradedEmojiDrawer(
+                isDarkSurface = isDarkSurface,
+                onInsertEmoji = { emoji -> onInsertEmoji(emoji) },
+                onOpenFullEmojiKeyboard = {
                     runtime.hideEmojiSearch()
                     onOpenEmoji()
                 },
                 onClose = { runtime.hideEmojiSearch() }
+            )
+        }
+
+        // 4b) In-Keyboard Direct Search (Ask AI, Bing, Google)
+        AnimatedVisibility(visible = searchUi.visible) {
+            InKeyboardSearchBar(
+                searchState = searchUi,
+                isDarkSurface = isDarkSurface,
+                onAskAi = { query -> runtime.askAiInKeyboard(query) },
+                onInsertText = { text -> runtime.insertSearchText(text) },
+                onClose = { runtime.closeWebSearch() }
             )
         }
 
@@ -452,16 +458,16 @@ fun FlowLoLoImeOverlay(
                 onClick = { runtime.onTranslateTapped() }
             )
 
-            // Center Elevated Violet / Pulsing Red Mic Orb
+            // Center Elevated Violet / Pulsing Red Mic Orb (AI Dictation)
             CenterMicOrb(
                 phase = ui.phase,
                 disabled = ui.isPasswordRestricted,
                 violet = violet,
                 listeningRed = listeningRed,
-                onClick = { runtime.onMicTapped() }
+                onClick = { runtime.onAiMicTapped() }
             )
 
-            // Right group: Read Aloud + Clipboard + Emoji Search + Quick Drawer
+            // Right group: Read Aloud + Clipboard + Direct Search + Quick Drawer
             val isSpeaking = ui.phase == DictationUiPhase.SPEAKING
             BarIconChip(
                 icon = if (isSpeaking) Icons.Rounded.Stop else Icons.Rounded.VolumeUp,
@@ -481,16 +487,17 @@ fun FlowLoLoImeOverlay(
                 onClick = {
                     runtime.hideEmojiSearch()
                     runtime.closeQuickSettings()
+                    runtime.closeWebSearch()
                     onOpenClipboard()
                 }
             )
 
             BarIconChip(
-                icon = Icons.Rounded.EmojiEmotions,
-                desc = "Emoji Search",
-                tint = if (ui.emojiSearchVisible) Color.White else textPrimary,
-                bg = if (ui.emojiSearchVisible) violet else subtleCard,
-                onClick = { runtime.toggleEmojiSearch() }
+                icon = Icons.Rounded.Search,
+                desc = "Search Bing, Google, or Ask AI",
+                tint = if (searchUi.visible) Color.White else textPrimary,
+                bg = if (searchUi.visible) violet else subtleCard,
+                onClick = { runtime.toggleWebSearch() }
             )
 
             BarIconChip(
@@ -498,7 +505,10 @@ fun FlowLoLoImeOverlay(
                 desc = "Quick Settings",
                 tint = if (ui.quickSettingsExpanded) Color.White else textMuted,
                 bg = if (ui.quickSettingsExpanded) violet else subtleCard,
-                onClick = { runtime.toggleQuickSettings() }
+                onClick = {
+                    runtime.closeWebSearch()
+                    runtime.toggleQuickSettings()
+                }
             )
         }
     }
@@ -1007,137 +1017,3 @@ private fun DrawerChip(
     )
 }
 
-private data class EmojiEntry(val emoji: String, val tags: String, val cat: String)
-
-private val EMOJI_BANK = listOf(
-    EmojiEntry("😀", "smile happy khush khushi grin", "smile"),
-    EmojiEntry("😂", "laugh funny lol haha hansi maza", "smile"),
-    EmojiEntry("🥹", "emotional cute thank pyar", "smile"),
-    EmojiEntry("😍", "love heart eyes pyaar dil mast", "smile"),
-    EmojiEntry("🥰", "love cute warm pyaar", "smile"),
-    EmojiEntry("😎", "cool swag chill mast", "smile"),
-    EmojiEntry("🤩", "star excited wow zabardast", "smile"),
-    EmojiEntry("🥳", "party birthday celebration shabash", "party"),
-    EmojiEntry("🤔", "think soch hmm idea", "smile"),
-    EmojiEntry("😭", "cry sad rona duhk", "smile"),
-    EmojiEntry("🙏", "namaste please thank pranam shukriya", "gesture"),
-    EmojiEntry("🔥", "fire lit awesome aag mast", "party"),
-    EmojiEntry("❤️", "heart love dil pyaar", "heart"),
-    EmojiEntry("💜", "purple heart flowlolo dil", "heart"),
-    EmojiEntry("✨", "sparkle magic clean ai", "party"),
-    EmojiEntry("👍", "thumbs up ok good theek badhiya", "gesture"),
-    EmojiEntry("👏", "clap shabash wah kudos", "gesture"),
-    EmojiEntry("🤝", "handshake deal dosti collab", "gesture"),
-    EmojiEntry("🎉", "confetti party congrats badhai", "party"),
-    EmojiEntry("🚀", "rocket launch fast grow upar", "work"),
-    EmojiEntry("💡", "idea bulb smart dimag", "work"),
-    EmojiEntry("✅", "check done ok sahi", "work"),
-    EmojiEntry("📌", "pin important yaad", "work"),
-    EmojiEntry("💰", "money paisa payment budget", "work"),
-    EmojiEntry("📈", "growth chart profit up", "work"),
-    EmojiEntry("🎬", "reel video shoot creator", "work"),
-    EmojiEntry("📱", "phone app mobile call", "work"),
-    EmojiEntry("☕", "chai coffee tea break", "party"),
-    EmojiEntry("🇮🇳", "india bharat desh", "party"),
-    EmojiEntry("⚡", "fast bijli quick turbo", "party")
-)
-
-@Composable
-private fun InlineEmojiSearchBar(
-    surfaceCard: Color,
-    subtleCard: Color,
-    borderCol: Color,
-    textPrimary: Color,
-    textMuted: Color,
-    accent: Color,
-    onPickEmoji: (String) -> Unit,
-    onOpenSystemEmojiGrid: () -> Unit,
-    onClose: () -> Unit
-) {
-    var query by remember { mutableStateOf("") }
-    var selectedCat by remember { mutableStateOf("all") }
-
-    val filtered = remember(query, selectedCat) {
-        val q = query.trim().lowercase()
-        EMOJI_BANK.filter { entry ->
-            (selectedCat == "all" || entry.cat == selectedCat) &&
-                (q.isBlank() || entry.tags.contains(q) || entry.emoji.contains(q))
-        }
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(bottom = 5.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(surfaceCard)
-            .border(1.dp, borderCol, RoundedCornerShape(14.dp))
-            .padding(8.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(subtleCard)
-                    .padding(horizontal = 9.dp, vertical = 6.dp)
-            ) {
-                if (query.isEmpty()) {
-                    Text("Search emoji (happy, dil, namaste, fire, chai…)", color = textMuted, fontSize = 11.sp)
-                }
-                BasicTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    singleLine = true,
-                    textStyle = TextStyle(color = textPrimary, fontSize = 12.sp),
-                    cursorBrush = SolidColor(accent),
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-            Spacer(Modifier.width(6.dp))
-            ActionPillText("All ⊞", accent, Color.White, onOpenSystemEmojiGrid)
-            Spacer(Modifier.width(6.dp))
-            Icon(
-                Icons.Rounded.Close,
-                contentDescription = "Close Emoji Search",
-                tint = textMuted,
-                modifier = Modifier.size(18.dp).clickable { onClose() }
-            )
-        }
-
-        Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            listOf("all" to "Popular", "smile" to "Faces", "gesture" to "Hands", "heart" to "Hearts", "work" to "Work", "party" to "Vibes").forEach { (catId, lbl) ->
-                DrawerChip(lbl, selectedCat == catId, subtleCard, accent, textPrimary) {
-                    selectedCat = catId
-                }
-            }
-        }
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            filtered.forEach { item ->
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(subtleCard)
-                        .clickable { onPickEmoji(item.emoji) },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(item.emoji, fontSize = 20.sp)
-                }
-            }
-        }
-    }
-}

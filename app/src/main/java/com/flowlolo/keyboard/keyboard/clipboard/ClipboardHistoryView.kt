@@ -97,8 +97,8 @@ class ClipboardHistoryView @JvmOverloads constructor(
             clipboardLayoutParams.setListProperties(this)
             placeholderView = this@ClipboardHistoryView.placeholderView
         }
-        val clipboardStrip = KeyboardSwitcher.getInstance().clipboardStrip!!
-        getEnabledClipboardToolbarKeys(context.prefs()).forEach {
+        val clipboardStrip = KeyboardSwitcher.getInstance().clipboardStrip
+        if (clipboardStrip != null) getEnabledClipboardToolbarKeys(context.prefs()).forEach {
             val key = createToolbarKey(context, it)
             clipboardStrip.addView(key)
             key.setOnClickListener(this@ClipboardHistoryView)
@@ -125,7 +125,7 @@ class ClipboardHistoryView @JvmOverloads constructor(
     }
 
     private fun setupBottomRowKeyboard(editorInfo: EditorInfo, listener: KeyboardActionListener) {
-        val keyboardView = findViewById<MainKeyboardView>(R.id.bottom_row_keyboard)
+        val keyboardView = findViewById<MainKeyboardView?>(R.id.bottom_row_keyboard) ?: return
         keyboardView.setKeyboardActionListener(listener)
         PointerTracker.switchTo(keyboardView)
         val kls = KeyboardLayoutSet.Builder.buildEmojiClipBottomRow(context, editorInfo)

@@ -565,14 +565,38 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
         }
     }
 
+    data class InKeyboardSearchState(
+        val visible: Boolean = false,
+        val seedQuery: String = "",
+        val aiAnswer: String? = null,
+        val isLoadingAi: Boolean = false,
+        val aiError: String? = null
+    )
+
+    @Volatile
+    private var sessionForceDirectRaw: Boolean = false
+
+    private val _searchUiState = MutableStateFlow(InKeyboardSearchState())
+    val searchUiState: StateFlow<InKeyboardSearchState> = _searchUiState.asStateFlow()
+
     private suspend fun handleCompletedRawTranscript(
         rawTranscript: String,
         sttName: String,
         elapsedCaptureMs: Long,
         settings: FlowLoLoSettings
     ) {
+        val forceDirectRaw = sessionForceDirectRaw
+        sessionForceDirectRaw = false
         val startedAt = System.currentTimeMillis()
         val ic = activeInputConnectionProvider?.invoke()
+        if (forceDirectRaw) {
+            val rawOut = rawTranscript.trim()
+            commitOutputToFieldOrCallback(ic, rawOut)
+            TypewriterAudioCues.playDoneChime(settings.typewriterSoundEnabled, settings.ambientVolumeLimit)
+            recordRunIfAllowed("Direct Voice", sttName, "None", rawTranscript, rawOut, elapsedCaptureMs)
+            _uiState.value = _uiState.value.copy(phase = DictationUiPhase.IDLE)
+            return
+        }
         val selected = SafeInputConnection.readSelectedText(ic)
         val vocabData = vocabStore.state.value
         val router = buildRouter(settings)
@@ -902,9 +926,109 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
         }
     }
 
+    fun onAiMicTapped() {
+        val phase = _uiState.value.phase
+        if (phase != DictationUiPhase.LISTENING && phase != DictationUiPhase.PROCESSING) {
+            sessionForceDirectRaw = false
+        }
+        runCatching { onMicTapped() }.onFailure { err ->
+            sessionForceDirectRaw = false
+            _uiState.value = _uiState.value.copy(
+                phase = DictationUiPhase.ERROR,
+                errorBanner = err.message ?: "Voice input unavailable"
+            )
+        }
+    }
+
+    fun onNormalMicTapped() {
+        val phase = _uiState.value.phase
+        if (phase != DictationUiPhase.LISTENING && phase != DictationUiPhase.PROCESSING) {
+            sessionForceDirectRaw = true
+        }
+        runCatching { onMicTapped() }.onFailure { err ->
+            sessionForceDirectRaw = false
+            _uiState.value = _uiState.value.copy(
+                phase = DictationUiPhase.ERROR,
+                errorBanner = err.message ?: "Direct voice unavailable"
+            )
+        }
+    }
+
+    fun toggleWebSearch() {
+        val nextOpen = !_searchUiState.value.visible
+        if (!nextOpen) {
+            _searchUiState.value = InKeyboardSearchState(visible = false)
+            return
+        }
+        val ic = activeInputConnectionProvider?.invoke()
+        val seed = (SafeInputConnection.readSelectedText(ic)
+            ?: runCatching { ic?.getTextBeforeCursor(80, 0)?.toString() }.getOrNull())
+            ?.lineSequence()?.lastOrNull()?.trim()?.take(80).orEmpty()
+        _uiState.value = _uiState.value.copy(quickSettingsExpanded = false, emojiSearchVisible = false)
+        _searchUiState.value = InKeyboardSearchState(visible = true, seedQuery = seed)
+    }
+
+    fun closeWebSearch() {
+        _searchUiState.value = InKeyboardSearchState(visible = false)
+    }
+
+    fun insertSearchText(text: String) {
+        val clean = text.trim()
+        if (clean.isBlank()) return
+        commitOutputToFieldOrCallback(activeInputConnectionProvider?.invoke(), clean)
+    }
+
+    fun askAiInKeyboard(query: String) {
+        val cleanQuery = query.trim()
+        if (cleanQuery.isBlank()) {
+            _searchUiState.value = _searchUiState.value.copy(aiError = "Type a question or phrase first.")
+            return
+        }
+        val settings = FlowLoLoPrefs.snapshot.value
+        _searchUiState.value = _searchUiState.value.copy(
+            seedQuery = cleanQuery,
+            isLoadingAi = true,
+            aiError = null,
+            aiAnswer = null
+        )
+        scope.launch {
+            val router = buildRouter(settings)
+            val prompt = "Answer concisely in 2-4 crisp plain sentences suitable for mobile messaging. Match the user's language (English, Hindi, or Hinglish). No markdown headers."
+            when (val res = withContext(Dispatchers.IO) { router.complete(prompt, cleanQuery, 280) }) {
+                is EngineResult.Success -> {
+                    val clean = TranscriptGuards.stripReasoningBlocks(res.value).trim()
+                    _searchUiState.value = _searchUiState.value.copy(
+                        isLoadingAi = false,
+                        aiAnswer = clean,
+                        aiError = null
+                    )
+                }
+                is EngineResult.Failure -> {
+                    _searchUiState.value = _searchUiState.value.copy(
+                        isLoadingAi = false,
+                        aiError = res.message
+                    )
+                }
+                EngineResult.NotConfigured -> {
+                    _searchUiState.value = _searchUiState.value.copy(
+                        isLoadingAi = false,
+                        aiError = "Add Groq, OpenRouter Free, or Gemini key in App Settings — or tap Google / Bing below."
+                    )
+                }
+                EngineResult.OfflineOnly -> {
+                    _searchUiState.value = _searchUiState.value.copy(
+                        isLoadingAi = false,
+                        aiError = "Offline-only mode enabled — tap Google / Bing or disable Offline-only for Ask AI."
+                    )
+                }
+            }
+        }
+    }
+
     fun cancelActiveWork() {
         activeJob?.cancel()
         activeJob = null
+        sessionForceDirectRaw = false
         usingAndroidSystemThisSession = false
         systemStt.destroyNow()
         activeGeminiLive?.finishAndClose()
@@ -923,6 +1047,7 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
     fun onKeyboardWindowHidden() {
         val settings = FlowLoLoPrefs.snapshot.value
         _uiState.value = _uiState.value.copy(quickSettingsExpanded = false, emojiSearchVisible = false)
+        _searchUiState.value = InKeyboardSearchState(visible = false)
         if (_uiState.value.phase == DictationUiPhase.LISTENING && !settings.handsFreeFgsMode) {
             stopAndProcessCapture()
         }

@@ -588,20 +588,31 @@ class KeyboardSwitcher private constructor() {
             if (KeyboardState.SwitchActions.DEBUG_ACTION) {
                 Log.d(TAG, "setEmojiKeyboard")
             }
+            val editorInfo = latinIME.currentInputEditorInfo ?: android.view.inputmethod.EditorInfo()
+            val started = runCatching {
+                inputView.emojiPalettesView.startEmojiPalettes(
+                    inputView.keyboardView.keyVisualAttribute,
+                    editorInfo, latinIME.mKeyboardActionListener
+                )
+            }.onFailure { error ->
+                Log.w(TAG, "Failed to start emoji palettes", error)
+            }.isSuccess
+            if (!started) {
+                com.flowlolo.keyboard.flowlolo.FlowLoLoImeBridge.setEmojiPanelOpen(false)
+                inputView.emojiPalettesView.isGone = true
+                inputView.keyboardView.isGone = false
+                return
+            }
             com.flowlolo.keyboard.flowlolo.FlowLoLoImeBridge.setEmojiPanelOpen(true)
             inputView.wrapperView.isGone = false
             inputView.keyboardFrame.isGone = false
-            inputView.keyboardView.isGone = true
             inputView.suggestionStripView.isGone = true
             inputView.stripContainer.isVisible = Settings.getValues().isSecondaryStripVisible
             inputView.clipboardStripScrollView.isGone = true
             inputView.emojiTabStrip.isGone = false
             clipboardHistory?.isGone = true
-            inputView.emojiPalettesView.startEmojiPalettes(
-                inputView.keyboardView.keyVisualAttribute,
-                latinIME.currentInputEditorInfo, latinIME.mKeyboardActionListener
-            )
             inputView.emojiPalettesView.isGone = false
+            inputView.keyboardView.isGone = true
         }
 
         override fun setClipboardKeyboard() {
@@ -609,21 +620,32 @@ class KeyboardSwitcher private constructor() {
             if (KeyboardState.SwitchActions.DEBUG_ACTION) {
                 Log.d(TAG, "setClipboardKeyboard")
             }
+            val editorInfo = latinIME.currentInputEditorInfo ?: android.view.inputmethod.EditorInfo()
+            val started = runCatching {
+                inputView.clipboardHistoryView.startClipboardHistory(
+                    latinIME.clipboardHistoryManager, inputView.keyboardView.keyVisualAttribute,
+                    editorInfo, latinIME.mKeyboardActionListener
+                )
+            }.onFailure { error ->
+                Log.w(TAG, "Failed to start clipboard history", error)
+            }.isSuccess
+            if (!started) {
+                com.flowlolo.keyboard.flowlolo.FlowLoLoImeBridge.setEmojiPanelOpen(false)
+                inputView.clipboardHistoryView.isGone = true
+                inputView.keyboardView.isGone = false
+                return
+            }
             com.flowlolo.keyboard.flowlolo.FlowLoLoImeBridge.setEmojiPanelOpen(false)
             inputView.wrapperView.isGone = false
             inputView.keyboardFrame.isGone = false
-            inputView.keyboardView.isGone = true
             inputView.emojiTabStrip.isGone = true
             inputView.suggestionStripView.isGone = true
             inputView.stripContainer.isVisible = Settings.getValues().isSecondaryStripVisible
             inputView.clipboardStripScrollView.post { inputView.clipboardStripScrollView.fullScroll(HorizontalScrollView.FOCUS_RIGHT) }
             inputView.clipboardStripScrollView.isGone = false
             emojiPalettes?.isGone = true
-            inputView.clipboardHistoryView.startClipboardHistory(
-                latinIME.clipboardHistoryManager, inputView.keyboardView.keyVisualAttribute,
-                latinIME.currentInputEditorInfo, latinIME.mKeyboardActionListener
-            )
             inputView.clipboardHistoryView.isGone = false
+            inputView.keyboardView.isGone = true
         }
 
         override fun setNumpadKeyboard() {

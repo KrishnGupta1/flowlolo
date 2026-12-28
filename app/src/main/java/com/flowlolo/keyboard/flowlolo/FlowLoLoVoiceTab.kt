@@ -390,111 +390,28 @@ private fun OfflineModelRow(
     val isDownloading = progress?.state == WorkInfo.State.RUNNING || progress?.state == WorkInfo.State.ENQUEUED
     val lowRamWarn = deviceRamMb in 1 until spec.minDeviceRamMb
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(
-                if (isSelected && installed) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
-                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-            )
-            .border(
-                1.dp,
-                if (isSelected && installed) MaterialTheme.colorScheme.primary else Color.Transparent,
-                RoundedCornerShape(14.dp)
-            )
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.width(8.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(spec.displayName, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                    if (spec.recommended) {
-                        Text(
-                            "REC",
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = Color.White,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(Color(FlowLoLoConfig.COLOR_VIOLET))
-                                .padding(horizontal = 4.dp, vertical = 1.dp)
-                        )
-                    }
-                    if (spec.format == ArchiveFormat.MULTI_FILE) {
-                        Text(
-                            "DIRECT CDN",
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFF065F46),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(Color(0xFFD1FAE5))
-                                .padding(horizontal = 4.dp, vertical = 1.dp)
-                        )
-                    }
-                }
-                Text(
-                    "${spec.sizeMb} MB · ${spec.languages}${if (lowRamWarn) " · Heavy for ${deviceRamMb / 1024}GB RAM" else ""}",
-                    fontSize = 11.sp,
-                    color = if (lowRamWarn) Color(0xFFD97706) else MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            if (installed) {
-                Icon(Icons.Rounded.CheckCircle, contentDescription = "Installed", tint = Color(0xFF16A34A), modifier = Modifier.size(20.dp))
+    CompactOfflineModelRow(
+        spec = spec,
+        isSelected = isSelected,
+        installed = installed,
+        isDownloading = isDownloading,
+        progressPercent = progress?.progressPercent,
+        downloadedMb = progress?.downloadedMb ?: 0,
+        lowRamWarn = lowRamWarn,
+        failMessage = if (progress?.state == WorkInfo.State.FAILED) progress?.errorMessage else null,
+        onSelect = onSelect,
+        onDownload = {
+            ModelDownloadWorker.enqueueDownload(context, spec.id, wifiOnly)
+            Toast.makeText(context, "Downloading ${spec.displayName}...", Toast.LENGTH_SHORT).show()
+        },
+        onCancel = { ModelDownloadWorker.cancelDownload(context, spec.id) },
+        onDelete = {
+            if (ModelCatalog.deleteModel(context, spec.id)) {
+                onStateChanged()
+                Toast.makeText(context, "Removed ${spec.displayName}", Toast.LENGTH_SHORT).show()
             }
         }
-        Text(spec.description, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-
-        if (isDownloading) {
-            val pct = (progress?.progressPercent ?: 0) / 100f
-            LinearProgressIndicator(progress = { pct }, modifier = Modifier.fillMaxWidth())
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "Downloading ${progress?.downloadedMb ?: 0} / ${spec.sizeMb} MB (${progress?.progressPercent ?: 0}%)",
-                    fontSize = 11.sp,
-                    modifier = Modifier.weight(1f)
-                )
-                OutlinedButton(onClick = { ModelDownloadWorker.cancelDownload(context, spec.id) }) {
-                    Text("Pause", fontSize = 11.sp)
-                }
-            }
-        } else if (installed) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledTonalButton(onClick = onSelect, modifier = Modifier.weight(1f)) {
-                    Text(if (isSelected) "Active ✓" else "Use This Pack", fontSize = 12.sp)
-                }
-                OutlinedButton(
-                    onClick = {
-                        if (ModelCatalog.deleteModel(context, spec.id)) {
-                            onStateChanged()
-                            Toast.makeText(context, "Removed ${spec.displayName}", Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                ) {
-                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete", modifier = Modifier.size(16.dp))
-                }
-            }
-        } else {
-            Button(
-                onClick = {
-                    ModelDownloadWorker.enqueueDownload(context, spec.id, wifiOnly)
-                    Toast.makeText(context, "Downloading ${spec.displayName}...", Toast.LENGTH_SHORT).show()
-                },
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Download (${spec.sizeMb} MB)", fontSize = 12.sp)
-            }
-        }
-        if (progress?.state == WorkInfo.State.FAILED && !progress?.errorMessage.isNullOrBlank()) {
-            Text("Retry needed: ${progress?.errorMessage}", fontSize = 10.sp, color = MaterialTheme.colorScheme.error)
-        }
-    }
+    )
 }
 
 @Composable

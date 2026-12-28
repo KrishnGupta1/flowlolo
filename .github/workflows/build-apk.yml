@@ -224,9 +224,9 @@ jobs:
         run: |
           TAG="${GITHUB_REF_NAME}"
           if ! [[ "$TAG" == v* ]]; then
-            TAG="v2.3.0-latest"
+            TAG="v2.4.0-latest"
           fi
-          NOTES="FlowLoLo v2.3.0 APKs — Fixed release launch/packaging across Android 8–16 & low-RAM phones, compact 3-column multi-clip Clipboard with instant Pin/Delete + forever history, and tuned low-RAM ONNX threading. Guide: release-arm64-v8a.apk (most 4GB/8GB+ modern phones) | release-universal.apk (all 3GB/4GB/8GB+ phones) | release-armeabi-v7a.apk (older 32-bit 2GB–3GB phones)."
+          NOTES="FlowLoLo v2.4.0 APKs — Fixed Clipboard & Voice IME hide/crash bugs, moved Emoji key to SwiftKey bottom row with rich Kaomoji/Emoticons & Emoji Search, added In-Keyboard Web/AI Search (Ask AI, Bing, Google), FlowLoLo spacebar branding, Shift cycle (Abc -> abc -> Abc -> ABC), dual AI + direct Voice typing on comma long-press, rich punctuation popups, and clean Paper Studio & compact Offline Model UI."
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist-apks/*.apk --clobber
           else

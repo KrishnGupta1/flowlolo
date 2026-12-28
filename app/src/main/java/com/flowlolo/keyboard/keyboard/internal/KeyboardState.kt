@@ -366,14 +366,15 @@ class KeyboardState(private val switchActions: SwitchActions) {
             if (shiftMode == ShiftMode.LOCKED) {
                 PointerTracker.suppressShiftLongPress()
                 // Don't start the timer again if we're already shift-locked
-            } else {
+            } else if (shiftMode == ShiftMode.UNSHIFT) {
                 switchActions.startDoubleTapShiftKeyTimer()
             }
             setShifted(
-                if (shiftMode == ShiftMode.UNSHIFT) {
-                    ShiftMode.MANUAL
-                } else {
-                    ShiftMode.UNSHIFT
+                when (shiftMode) {
+                    ShiftMode.AUTOMATIC -> ShiftMode.UNSHIFT
+                    ShiftMode.UNSHIFT -> ShiftMode.MANUAL
+                    ShiftMode.MANUAL -> ShiftMode.LOCKED
+                    ShiftMode.LOCKED -> ShiftMode.UNSHIFT
                 }
             )
         }

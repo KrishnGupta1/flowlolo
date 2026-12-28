@@ -206,11 +206,11 @@ class AudioCaptureController(context: Context) {
                     val elapsed = System.currentTimeMillis() - startedAtMs
                     onElapsedMs(elapsed)
 
-                    // AheadTranscriber pause-aware chunking after >= 15s (NoType inspiration)
+                    // AheadTranscriber fast pause-aware live chunking (~3.5s)
                     if (onAheadChunkWav != null) {
                         chunkBuffer.write(byteBuf, 0, readCount * 2)
                         val chunkAgeMs = System.currentTimeMillis() - lastChunkEmitAtMs
-                        if (elapsed >= 15_000L && chunkAgeMs >= 8_000L && silenceDurationMs >= 600L) {
+                        if (elapsed >= 3_500L && chunkAgeMs >= 3_000L && silenceDurationMs >= 450L) {
                             val bytes = chunkBuffer.toByteArray()
                             if (bytes.size >= SAMPLE_RATE * 2) {
                                 val tempChunk = createWavTempFile(appContext, "ahead_chunk", bytes)
@@ -303,14 +303,14 @@ class AudioCaptureController(context: Context) {
 
     private fun requestTransientAudioFocus() {
         val am = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
-        val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
+        val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_ASSISTANT)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                     .build()
             )
-            .setWillPauseWhenDucked(true)
+            .setWillPauseWhenDucked(false)
             .build()
         focusRequest = req
         runCatching { am.requestAudioFocus(req) }

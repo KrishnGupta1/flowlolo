@@ -137,8 +137,27 @@ class AndroidSystemSttController(private val context: Context) {
             onError("Built-in Android Speech service unavailable. Pick Offline Whisper or Groq.")
             return
         }
+        if (androidx.core.content.ContextCompat.checkSelfPermission(
+                context, android.Manifest.permission.RECORD_AUDIO
+            ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            onError("Allow Microphone permission to use Voice Typing.")
+            return
+        }
+        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                startListening(languageTag, onPartial, onFinal, onError)
+            }
+            return
+        }
         stop()
-        val sr = SpeechRecognizer.createSpeechRecognizer(context)
+        val sr = runCatching {
+            SpeechRecognizer.createSpeechRecognizer(context)
+        }.getOrElse { error ->
+            recognizer = null
+            onError("Android Speech unavailable (${error.message ?: "error"}). Switch to Offline Whisper or Groq.")
+            return
+        }
         recognizer = sr
         sr.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) {}
@@ -173,7 +192,12 @@ class AndroidSystemSttController(private val context: Context) {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, languageTag)
             }
         }
-        sr.startListening(intent)
+        runCatching {
+            sr.startListening(intent)
+        }.onFailure { error ->
+            destroyNow()
+            onError("Voice service unavailable (${error.message ?: "error"}). Pick Offline Whisper or Groq.")
+        }
     }
 
     fun finishListeningGracefully() {
@@ -183,12 +207,19 @@ class AndroidSystemSttController(private val context: Context) {
     }
 
     fun destroyNow() {
-        android.os.Handler(android.os.Looper.getMainLooper()).post {
+        val target = recognizer ?: return
+        recognizer = null
+        val cleanup = {
             runCatching {
-                recognizer?.cancel()
-                recognizer?.destroy()
+                target.cancel()
+                target.destroy()
             }
-            recognizer = null
+            Unit
+        }
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            cleanup()
+        } else {
+            android.os.Handler(android.os.Looper.getMainLooper()).post { cleanup() }
         }
     }
 

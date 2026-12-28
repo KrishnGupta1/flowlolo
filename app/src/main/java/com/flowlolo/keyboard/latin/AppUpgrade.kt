@@ -56,6 +56,18 @@ fun checkVersionUpgrade(context: Context) {
     val oldVersion = prefs.getInt(Settings.PREF_VERSION_CODE, 0)
     if (oldVersion != BuildConfig.VERSION_CODE)
         AppUpgrade.onUpgrade(context)
+    if (!prefs.getBoolean("flowlolo_ui_v24_upgraded", false)) {
+        prefs.edit {
+            putBoolean(Settings.PREF_SHOW_EMOJI_KEY, true)
+            putBoolean(Settings.PREF_SHOW_POPUP_HINTS, true)
+            putBoolean(Settings.PREF_ACCENT_SHIFTED_ICON, true)
+            val currentSpace = prefs.getString(Settings.PREF_SPACE_BAR_TEXT, null)
+            if (currentSpace.isNullOrBlank()) {
+                putString(Settings.PREF_SPACE_BAR_TEXT, Defaults.PREF_SPACE_BAR_TEXT)
+            }
+            putBoolean("flowlolo_ui_v24_upgraded", true)
+        }
+    }
 }
 
 fun transferOldPinnedClips(context: Context) {
