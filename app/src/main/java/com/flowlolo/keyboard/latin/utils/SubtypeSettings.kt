@@ -15,6 +15,7 @@ import com.flowlolo.keyboard.keyboard.KeyboardSwitcher
 import com.flowlolo.keyboard.latin.RichInputMethodManager
 import com.flowlolo.keyboard.latin.common.Constants.Separators
 import com.flowlolo.keyboard.latin.common.LocaleUtils
+import com.flowlolo.keyboard.latin.common.LocaleUtils.constructLocale
 import com.flowlolo.keyboard.latin.define.DebugFlags
 import com.flowlolo.keyboard.latin.settings.Defaults
 import com.flowlolo.keyboard.latin.settings.Settings

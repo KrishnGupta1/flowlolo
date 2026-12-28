@@ -151,10 +151,11 @@ object SafeInputConnection {
             ic.finishComposingText()
             val before = ic.getTextBeforeCursor(4, 0)?.toString().orEmpty()
             val clean = text.trim()
+            val firstChar = clean.firstOrNull()
             val needsLeadingSpace = before.isNotEmpty() &&
                 !before.last().isWhitespace() &&
                 before.last() !in charArrayOf('(', '[', '{', '"', '\'', '\n') &&
-                clean.firstOrNull() !in charArrayOf('.', ',', '!', '?', ':', ';', ')', ']', '}')
+                (firstChar != null && firstChar !in charArrayOf('.', ',', '!', '?', ':', ';', ')', ']', '}'))
             val payload = if (needsLeadingSpace) " $clean" else clean
             ic.commitText(payload, 1)
             ic.endBatchEdit()

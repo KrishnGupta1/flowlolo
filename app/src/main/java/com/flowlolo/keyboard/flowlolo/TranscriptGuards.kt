@@ -145,7 +145,8 @@ object TranscriptGuards {
             'प' to "p", 'फ' to "ph", 'ब' to "b", 'भ' to "bh", 'म' to "m",
             'य' to "y", 'र' to "r", 'ल' to "l", 'व' to "v",
             'श' to "sh", 'ष' to "sh", 'स' to "s", 'ह' to "h",
-            'क़' to "q", 'ख़' to "kh", 'ग़' to "gh", 'ज़' to "z", 'ड़' to "r", 'ढ़' to "rh", 'फ़' to "f"
+            '\u0958' to "q", '\u0959' to "kh", '\u095A' to "gh", '\u095B' to "z",
+            '\u095C' to "r", '\u095D' to "rh", '\u095E' to "f"
         )
         val digits = mapOf(
             '०' to '0', '१' to '1', '२' to '2', '३' to '3', '४' to '4',
@@ -158,13 +159,14 @@ object TranscriptGuards {
             val ch = input[i]
             val next = input.getOrNull(i + 1)
             when {
+                ch == '\u093C' -> {} // skip combining nukta
                 ch == '।' -> sb.append('.')
                 ch in digits -> sb.append(digits[ch])
                 ch in vowels -> sb.append(vowels[ch])
                 ch in matras -> sb.append(matras[ch])
                 ch in consonants -> {
                     sb.append(consonants[ch])
-                    val nextIsMatraOrVirama = next != null && (next in matras || next == '्')
+                    val nextIsMatraOrVirama = next != null && (next in matras || next == '्' || next == '\u093C')
                     val atWordEnd = next == null || next.isWhitespace() || next == '।' || !next.isLetter()
                     if (!nextIsMatraOrVirama && !atWordEnd) {
                         sb.append('a')
