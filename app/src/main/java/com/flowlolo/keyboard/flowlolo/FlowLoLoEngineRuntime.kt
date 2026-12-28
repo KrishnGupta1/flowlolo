@@ -1004,7 +1004,7 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
 
     fun resolveEffectiveTtsProvider(settings: FlowLoLoSettings): FlowLoLoConfig.TtsProvider {
         if (settings.ttsProvider == FlowLoLoConfig.TtsProvider.MUTE) return FlowLoLoConfig.TtsProvider.MUTE
-        val hasOfflinePiper = ModelCatalog.findDownloadedModel(appContext, ModelCategory.PIPER_TTS) != null
+        val hasOfflinePiper = ModelCatalog.TTS_MODELS.any { ModelCatalog.isInstalled(appContext, it.id) }
         if (settings.offlineOnly) {
             return if (hasOfflinePiper) FlowLoLoConfig.TtsProvider.OFFLINE_PIPER else FlowLoLoConfig.TtsProvider.ANDROID_SYSTEM
         }
