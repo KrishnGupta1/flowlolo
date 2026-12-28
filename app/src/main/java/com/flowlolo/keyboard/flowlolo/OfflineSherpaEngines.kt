@@ -151,7 +151,12 @@ class OfflineSherpaSttEngine(
         current?.release()
         recognizer = null
 
-        val threads = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(2, 4)
+        val ramMb = ModelCatalog.deviceRamMb(appContext)
+        val threads = when {
+            ramMb <= 3300 -> 1
+            ramMb <= 4500 -> 2
+            else -> (Runtime.getRuntime().availableProcessors() / 2).coerceIn(2, 4)
+        }
         val modelConfig = when (spec.kind) {
             ModelKind.STT_WHISPER -> {
                 val paths = ModelCatalog.resolveWhisper(appContext, spec.id)

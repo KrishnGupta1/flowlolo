@@ -50,6 +50,7 @@ class ClipboardAdapter(
     ) : RecyclerView.ViewHolder(view), View.OnClickListener, View.OnTouchListener, View.OnLongClickListener {
 
         private val pinnedIconView: ImageView
+        private val deleteIconView: ImageView
         private val contentTextView: TextView
         private val contentImageView: ImageView
 
@@ -61,20 +62,32 @@ class ClipboardAdapter(
                 setBackgroundResource(itemBackgroundId)
                 isHapticFeedbackEnabled = false
             }
-            Settings.getValues().mColors.setBackground(view, ColorType.KEY_BACKGROUND)
+            val colors = Settings.getValues().mColors
+            colors.setBackground(view, ColorType.KEY_BACKGROUND)
             pinnedIconView = view.findViewById<ImageView>(R.id.clipboard_entry_pinned_icon).apply {
-                visibility = View.GONE
+                visibility = View.VISIBLE
                 setImageResource(pinnedIconResId)
+                setOnClickListener {
+                    val clipId = itemView.tag as? Long ?: return@setOnClickListener
+                    clipboardHistoryManager?.toggleClipPinned(clipId)
+                }
+            }
+            deleteIconView = view.findViewById<ImageView>(R.id.clipboard_entry_delete_icon).apply {
+                alpha = 0.6f
+                setOnClickListener {
+                    val clipId = itemView.tag as? Long ?: return@setOnClickListener
+                    clipboardHistoryManager?.removeEntryById(clipId)
+                }
             }
             contentTextView = view.findViewById<TextView>(R.id.clipboard_entry_text_content).apply {
                 typeface = itemTypeFace
                 setTextColor(itemTextColor)
-                setTextSize(TypedValue.COMPLEX_UNIT_PX, itemTextSize)
+                setTextSize(TypedValue.COMPLEX_UNIT_PX, itemTextSize * 0.90f)
             }
             contentImageView = view.findViewById(R.id.clipboard_entry_image_content)
             clipboardLayoutParams.setItemProperties(view)
-            val colors = Settings.getValues().mColors
             colors.setColor(pinnedIconView, ColorType.CLIPBOARD_PIN)
+            colors.setColor(deleteIconView, ColorType.KEY_TEXT)
         }
 
         fun setContent(historyEntry: ClipboardHistoryEntry?) {
@@ -85,7 +98,8 @@ class ClipboardAdapter(
             } else {
                 contentTextView.text = historyEntry.text?.take(1000) // truncate displayed text for performance reasons
             }
-            pinnedIconView.visibility = if (historyEntry.isPinned) View.VISIBLE else View.GONE
+            pinnedIconView.visibility = View.VISIBLE
+            pinnedIconView.alpha = if (historyEntry.isPinned) 1.0f else 0.34f
             contentImageView.visibility = if (historyEntry.filename != null) View.VISIBLE else View.GONE
             contentTextView.visibility = if (contentTextView.text.isNullOrEmpty()) View.GONE else View.VISIBLE
         }

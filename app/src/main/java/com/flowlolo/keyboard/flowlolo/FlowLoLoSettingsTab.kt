@@ -126,12 +126,12 @@ fun FlowLoLoSettingsTab(
                     Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                     Spacer(Modifier.width(8.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Dec 2026 Smart Model Hub", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        Text("AI Models & Presets", fontWeight = FontWeight.Bold, fontSize = 15.sp)
                         Text(liveCatalog.statusNote, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
                 Text(
-                    "Each section below controls ONE job: Voice -> Text (hearing), Text AI (grammar & translate), or Read Aloud (voice output). Recommended options work fastest on free keys.",
+                    "Pick your Voice Input, Text AI, and Read Aloud engines below.",
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -153,15 +153,15 @@ fun FlowLoLoSettingsTab(
                 ) {
                     Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(if (refreshingModels) "Updating Live Catalogs..." else "Refresh Latest Free Models Live", fontSize = 12.sp)
+                    Text(if (refreshingModels) "Updating models..." else "Refresh Models", fontSize = 12.sp)
                 }
             }
         }
 
         // 1) Voice Speech Recognition (Voice -> Raw Text)
         SettingsCard(
-            title = "1 · Speech-to-Text (Hearing Your Voice)",
-            subtitle = "Converts spoken Hindi, Hinglish & English into text. Falls back cleanly if unconfigured."
+            title = "1 · Voice Input",
+            subtitle = "Speech-to-text for Hindi, Hinglish & English"
         ) {
             Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FlowLoLoConfig.SpeechProvider.entries.forEach { sp ->
@@ -197,17 +197,17 @@ fun FlowLoLoSettingsTab(
                     onSelect = { m -> scope.launch { FlowLoLoPrefs.update(context) { it.copy(openRouterAudioModel = m) } } }
                 )
                 FlowLoLoConfig.SpeechProvider.OFFLINE_WHISPER -> Text(
-                    "Active offline pack: ${ModelCatalog.findById(settings.offlineWhisperId)?.displayName ?: settings.offlineWhisperId} (Manage downloads in Voice tab).",
+                    "Active offline pack: ${ModelCatalog.findById(settings.offlineWhisperId)?.displayName ?: settings.offlineWhisperId} (Manage in Voice tab)",
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 FlowLoLoConfig.SpeechProvider.ANDROID_SYSTEM -> Text(
-                    "Uses your phone's built-in Android voice recognizer — zero API keys or downloads needed.",
+                    "Built-in Android speech recognition (no API key needed)",
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 FlowLoLoConfig.SpeechProvider.CUSTOM_OPENAI -> Text(
-                    "Uses Custom Whisper endpoint configured in Section 4 below.",
+                    "Uses Custom Whisper endpoint from Section 4",
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -216,8 +216,8 @@ fun FlowLoLoSettingsTab(
 
         // 2) Text AI Engine (Grammar, Translate & Assistant)
         SettingsCard(
-            title = "2 · Text AI (Grammar Fix, Translate & Assistant)",
-            subtitle = "Polishes punctuation, translates Hinglish ↔ English ↔ Hindi & answers Assistant prompts."
+            title = "2 · Text AI & Translate",
+            subtitle = "Grammar cleanup, Hinglish translation & quick AI commands"
         ) {
             Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FlowLoLoConfig.LlmProvider.entries.forEach { lp ->
@@ -247,12 +247,12 @@ fun FlowLoLoSettingsTab(
                     onSelect = { m -> scope.launch { FlowLoLoPrefs.update(context) { it.copy(geminiModel = m) } } }
                 )
                 FlowLoLoConfig.LlmProvider.CUSTOM_OPENAI -> Text(
-                    "Uses your Custom LLM endpoint in Section 4.",
+                    "Uses Custom LLM endpoint from Section 4",
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 FlowLoLoConfig.LlmProvider.OFFLINE_PASSTHROUGH -> Text(
-                    "Runs 100% on-device regex grammar cleanup & Devanagari ↔ Hinglish conversion with zero network calls.",
+                    "On-device punctuation cleanup and Hinglish conversion (offline)",
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -261,8 +261,8 @@ fun FlowLoLoSettingsTab(
 
         // 3) Voice Readback (TTS)
         SettingsCard(
-            title = "3 · Voice Readback (Read Aloud)",
-            subtitle = "Speaks replies or selected messages clearly when you tap Read."
+            title = "3 · Read Aloud",
+            subtitle = "Voice playback when you tap Read"
         ) {
             Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FlowLoLoConfig.TtsProvider.entries.forEach { tp ->
@@ -296,8 +296,8 @@ fun FlowLoLoSettingsTab(
 
         // 4) API Keys & Custom Endpoints (Keystore AES-256 Encrypted)
         SettingsCard(
-            title = "4 · Free API Keys & Custom URLs (BYOK)",
-            subtitle = "Saved inside Android Keystore encryption on this device only. Get a free key in 30 seconds."
+            title = "4 · API Keys & Custom Servers",
+            subtitle = "Stored locally with Android Keystore encryption"
         ) {
             ApiKeyCard(
                 title = "Groq API Key (Free Ultra-Fast Whisper + GPT-OSS)",
@@ -416,7 +416,7 @@ fun FlowLoLoSettingsTab(
         // 5b) SwiftKey-Grade Typing, Word Predictions & Key Feedback
         SettingsCard(
             title = "5b · Typing, Predictions & Key Feedback",
-            subtitle = "Word & next-word predictions, Hinglish learning, number row, vibration and typing helpers."
+            subtitle = "Word suggestions, Hinglish learning, number row and haptics"
         ) {
             val prefs = remember(context) { context.prefs() }
             var showSuggestions by remember {
@@ -461,7 +461,7 @@ fun FlowLoLoSettingsTab(
 
             SettingToggleRow(
                 "Word & Next-Word Predictions",
-                "Shows 3 live English + Hinglish suggestions and next-word predictions above keys.",
+                "3 live English and Hinglish suggestions above keys",
                 showSuggestions && nextWordPred
             ) { enabled ->
                 showSuggestions = enabled
@@ -473,8 +473,8 @@ fun FlowLoLoSettingsTab(
                 KeyboardSwitcher.getInstance().setThemeNeedsReload()
             }
             SettingToggleRow(
-                "Show Predictions in Chat, Web & Search Apps",
-                "Keeps predictions active even in Chrome, WebViews, AI chats and search bars.",
+                "Predictions in Web & Search Apps",
+                "Keep suggestions active in Chrome, chats and search boxes",
                 alwaysShowStrip
             ) { enabled ->
                 alwaysShowStrip = enabled
@@ -486,7 +486,7 @@ fun FlowLoLoSettingsTab(
             }
             SettingToggleRow(
                 "Smart Auto-Correction",
-                "Automatically fixes obvious typos on Spacebar while protecting valid Hinglish words.",
+                "Fix obvious typos on Space while keeping Hinglish words",
                 autoCorrect
             ) { enabled ->
                 autoCorrect = enabled
@@ -495,15 +495,15 @@ fun FlowLoLoSettingsTab(
             }
             SettingToggleRow(
                 "Learn My Personal Words",
-                "Learns names and phrases you type cleanly (never learns in Incognito or Passwords).",
+                "Save names and phrases you type locally",
                 addPersonalDict
             ) { enabled ->
                 addPersonalDict = enabled
                 prefs.edit { putBoolean(Settings.PREF_ADD_TO_PERSONAL_DICTIONARY, enabled) }
             }
             SettingToggleRow(
-                "Show Number Row (1–0)",
-                "Dedicated 1–0 row on top of letters just like SwiftKey / Gboard.",
+                "Number Row (1–0)",
+                "Dedicated number row above letters",
                 showNumberRow
             ) { enabled ->
                 showNumberRow = enabled
@@ -512,7 +512,7 @@ fun FlowLoLoSettingsTab(
             }
             SettingToggleRow(
                 "Vibration on Keypress",
-                "Tactile haptic feedback when tapping keys.",
+                "Tactile haptic feedback while typing",
                 vibrateOn
             ) { enabled ->
                 vibrateOn = enabled
@@ -520,7 +520,7 @@ fun FlowLoLoSettingsTab(
             }
             SettingToggleRow(
                 "Sound on Keypress",
-                "Subtle tap click audio feedback on keypress.",
+                "Key click sound while typing",
                 soundOn
             ) { enabled ->
                 soundOn = enabled
@@ -528,7 +528,7 @@ fun FlowLoLoSettingsTab(
             }
             SettingToggleRow(
                 "Key Popup Preview",
-                "Shows zoomed letter bubble when pressing keys.",
+                "Show zoomed key bubble on tap",
                 popupOn
             ) { enabled ->
                 popupOn = enabled
@@ -537,7 +537,7 @@ fun FlowLoLoSettingsTab(
             }
             SettingToggleRow(
                 "Auto-Capitalization",
-                "Capitalizes the first letter of new sentences.",
+                "Capitalize first letter of sentences",
                 autoCap
             ) { enabled ->
                 autoCap = enabled
@@ -545,15 +545,15 @@ fun FlowLoLoSettingsTab(
             }
             SettingToggleRow(
                 "Double-Space Period ( . )",
-                "Tap Space twice quickly to insert a period and space.",
+                "Tap Space twice for a period",
                 doubleSpacePeriod
             ) { enabled ->
                 doubleSpacePeriod = enabled
                 prefs.edit { putBoolean(Settings.PREF_KEY_USE_DOUBLE_SPACE_PERIOD, enabled) }
             }
             SettingToggleRow(
-                "Swipe Spacebar to Move Cursor",
-                "Glide thumb left/right along Spacebar to position cursor precisely.",
+                "Spacebar Cursor Control",
+                "Swipe left or right on Space to move cursor",
                 spaceSwipeCursor
             ) { enabled ->
                 spaceSwipeCursor = enabled
@@ -569,39 +569,39 @@ fun FlowLoLoSettingsTab(
         // 6) Network Controls & Strictly READ-ONLY Privacy Policy
         SettingsCard(
             title = "6 · Privacy, Offline & Safety",
-            subtitle = "Zero telemetry. Official FlowLoLo privacy rules (read-only)."
+            subtitle = "Zero tracking · read-only privacy policy"
         ) {
             SettingToggleRow(
-                "Strict Offline Mode (Airplane-Safe)",
-                "ON = Blocks all cloud API requests; runs only On-Device Whisper / System Voice & Local cleanup.",
+                "Offline Only Mode",
+                "Block all cloud calls and run on-device",
                 settings.offlineOnly
             ) { v ->
                 scope.launch { FlowLoLoPrefs.update(context) { it.copy(offlineOnly = v) } }
             }
             SettingToggleRow(
-                "Download Offline Packs on Wi-Fi Only",
-                "ON = Saves mobile data by pausing large model downloads when not on Wi-Fi.",
+                "Download Packs on Wi-Fi Only",
+                "Pause large model downloads on mobile data",
                 settings.wifiOnlyDownloads
             ) { v ->
                 scope.launch { FlowLoLoPrefs.update(context) { it.copy(wifiOnlyDownloads = v) } }
             }
             SettingToggleRow(
-                "Auto-Fallback If Cloud Fails or Limits",
-                "ON = Switches automatically to on-device speech when internet drops or rate-limits hit.",
+                "Offline Fallback on Errors",
+                "Switch to local voice if cloud fails or hits limits",
                 settings.autoFallbackToOffline
             ) { v ->
                 scope.launch { FlowLoLoPrefs.update(context) { it.copy(autoFallbackToOffline = v) } }
             }
             SettingToggleRow(
-                "Save Local Dictation History",
-                "ON = Keeps recent dictations strictly inside your phone (never saved for passwords or incognito).",
+                "Save Dictation History",
+                "Keep recent voice runs on this phone only",
                 settings.saveRunHistory
             ) { v ->
                 scope.launch { FlowLoLoPrefs.update(context) { it.copy(saveRunHistory = v) } }
             }
             SettingToggleRow(
-                "Learn My Personal Word Fixes Automatically",
-                "ON = Remembers if you correct a name/brand after dictating so future typing matches your spelling.",
+                "Learn My Word Corrections",
+                "Remember manual spelling fixes after dictation",
                 settings.autoLearnCorrections
             ) { v ->
                 scope.launch { FlowLoLoPrefs.update(context) { it.copy(autoLearnCorrections = v) } }
@@ -611,7 +611,7 @@ fun FlowLoLoSettingsTab(
                 OutlinedButton(onClick = onRequestPermissions, modifier = Modifier.fillMaxWidth()) {
                     Icon(Icons.Rounded.Security, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Allow Mic & Download Status Notifications", fontSize = 12.sp)
+                    Text("Allow Mic & Download Notifications", fontSize = 12.sp)
                 }
             }
 
@@ -634,9 +634,9 @@ fun FlowLoLoSettingsTab(
                     Icon(Icons.Rounded.VerifiedUser, contentDescription = null, tint = Color(0xFF16A34A), modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("FlowLoLo Privacy Policy (Official · Read-Only)", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        Text("Privacy Policy (Read-Only)", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                         Text(
-                            if (privacyExpanded) "Tap to collapse" else "Tap to read privacy & password protection details",
+                            if (privacyExpanded) "Tap to collapse" else "Tap to view privacy & password safety terms",
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

@@ -15,24 +15,36 @@ import java.io.File;
 public final class DeviceProtectedUtils {
 
     static final String TAG = DeviceProtectedUtils.class.getSimpleName();
-    private static SharedPreferences prefs;
+    private static volatile SharedPreferences prefs;
 
     public static SharedPreferences getSharedPreferences(final Context context) {
-        if (prefs != null)
-            return prefs;
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
-            prefs = getDefaultSharedPreferences(context);
+        final SharedPreferences cached = prefs;
+        if (cached != null)
+            return cached;
+        synchronized (DeviceProtectedUtils.class) {
+            if (prefs != null)
+                return prefs;
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+                prefs = getDefaultSharedPreferences(context);
+                return prefs;
+            }
+            final Context deviceProtectedContext = getDeviceProtectedContext(context);
+            final SharedPreferences devicePrefs = getDefaultSharedPreferences(deviceProtectedContext);
+            try {
+                final java.util.Map<String, ?> all = devicePrefs.getAll();
+                if (all != null && all.isEmpty()) {
+                    Log.i(TAG, "Device encrypted storage is empty, copying values from credential encrypted storage");
+                    deviceProtectedContext.moveSharedPreferencesFrom(
+                            context,
+                            android.preference.PreferenceManager.getDefaultSharedPreferencesName(context)
+                    );
+                }
+            } catch (Throwable t) {
+                Log.w(TAG, "Skipping credential-encrypted prefs migration: " + t.getMessage());
+            }
+            prefs = devicePrefs;
             return prefs;
         }
-        final Context deviceProtectedContext = getDeviceProtectedContext(context);
-        prefs = getDefaultSharedPreferences(deviceProtectedContext);
-        if (prefs.getAll() == null)
-            return prefs; // happens for compose previews
-        if (prefs.getAll().isEmpty()) {
-            Log.i(TAG, "Device encrypted storage is empty, copying values from credential encrypted storage");
-            deviceProtectedContext.moveSharedPreferencesFrom(context, android.preference.PreferenceManager.getDefaultSharedPreferencesName(context));
-        }
-        return prefs;
     }
 
     // keep this private to avoid accidental use of device protected context anywhere in the app

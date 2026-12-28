@@ -119,20 +119,26 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
     private var lastDictationBaseBefore: String = ""
 
     init {
-        FlowLoLoSmartPredictor.syncPersonalVocabulary(vocabStore.state.value)
+        runCatching { FlowLoLoSmartPredictor.syncPersonalVocabulary(vocabStore.state.value) }
         if (!"robolectric".equals(android.os.Build.FINGERPRINT, ignoreCase = true)) {
-            FlowLoLoSmartPredictor.init(appContext)
             scope.launch(Dispatchers.IO) {
-                FlowLoLoPrefs.observe(appContext).collect { settings ->
-                    _uiState.value = _uiState.value.copy(
-                        activeSttLabel = resolveEffectiveSpeechProvider(settings).label,
-                        activeLlmLabel = resolveEffectiveLlmProvider(settings).label
-                    )
+                runCatching { FlowLoLoSmartPredictor.init(appContext) }
+            }
+            scope.launch(Dispatchers.IO) {
+                runCatching {
+                    FlowLoLoPrefs.observe(appContext).collect { settings ->
+                        _uiState.value = _uiState.value.copy(
+                            activeSttLabel = resolveEffectiveSpeechProvider(settings).label,
+                            activeLlmLabel = resolveEffectiveLlmProvider(settings).label
+                        )
+                    }
                 }
             }
             scope.launch(Dispatchers.IO) {
-                vocabStore.state.collect { vocab ->
-                    FlowLoLoSmartPredictor.syncPersonalVocabulary(vocab)
+                runCatching {
+                    vocabStore.state.collect { vocab ->
+                        FlowLoLoSmartPredictor.syncPersonalVocabulary(vocab)
+                    }
                 }
             }
         }

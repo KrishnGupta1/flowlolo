@@ -114,9 +114,14 @@ fun FlowLoLoHomeTab(
                     }
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("FlowLoLo v2.1", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 22.sp)
                         Text(
-                            "Speak naturally · Hindi, Hinglish & English in any app",
+                            "FlowLoLo ${com.flowlolo.keyboard.latin.BuildConfig.VERSION_NAME.substringBefore('-')}",
+                            color = Color.White,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 22.sp
+                        )
+                        Text(
+                            "Hindi, Hinglish & English voice + smart typing",
                             color = Color(0xFFE2E8F0),
                             fontSize = 12.sp
                         )
@@ -374,6 +379,8 @@ fun FlowLoLoHomeTab(
                 }
             }
         }
+
+        FlowLoLoClipboardCard()
 
         Spacer(Modifier.height(12.dp))
     }

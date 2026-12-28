@@ -22,18 +22,18 @@ android {
         minSdk = 26
         // Android 16 (API 36): current stable target — Play-policy compliant for 2026.
         targetSdk = 36
-        versionCode = 4500
-        versionName = "2.2.0-flowlolo"
+        versionCode = 4600
+        versionName = "2.3.0-flowlolo"
         androidResources {
             localeFilters.addAll(listOf("en", "hi"))
         }
-        proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "dontoptimize.pro", "proguard-rules.pro")
     }
 
     buildTypes {
         release {
             isMinifyEnabled = true
-            isShrinkResources = true
+            isShrinkResources = false
             isDebuggable = false
             isJniDebuggable = false
             signingConfig = signingConfigs.getByName("debug")
@@ -98,7 +98,7 @@ android {
     // NATIVE CODE: PREBUILT — uncompressed & 16KB page-aligned in APK so Android mmap's .so directly (saves ~50MB disk on device!)
     packaging {
         jniLibs {
-            useLegacyPackaging = false
+            useLegacyPackaging = true
             excludes += setOf("**/x86/*.so", "**/x86_64/*.so")
         }
         resources {

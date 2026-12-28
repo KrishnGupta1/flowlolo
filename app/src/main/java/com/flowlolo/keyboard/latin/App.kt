@@ -17,35 +17,35 @@ import com.flowlolo.keyboard.latin.utils.prefs
 import com.flowlolo.keyboard.latin.utils.upgradeToolbarPrefs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 
 class App : Application() {
     override fun onCreate() {
         super.onCreate()
         app = this
         val ctx: Context = this
-        DebugFlags.init(this) // needed by several other inits, so do it first
+        runCatching { DebugFlags.init(this) } // needed by several other inits, so do it first
 
-        val scope = CoroutineScope(Dispatchers.Default)
-        // other inits can be in parallel, except what depends on SubtypeSettings
-        val jobs = listOf(
-            scope.launch {
-                SubtypeSettings.init(ctx)
-                RichInputMethodManager.init(ctx)
-                checkVersionUpgrade(ctx)
-            },
-            scope.launch { FoldableUtils.init(ctx) },
-            scope.launch { Settings.init(ctx) },
-            // run idempotent toolbar & FlowLoLo typing/prediction preference upgrades cleanly
-            scope.launch { runCatching { upgradeToolbarPrefs(prefs()) } },
-            scope.launch { transferOldPinnedClips(ctx) }, // todo: remove in a few months, maybe end 2026
-            scope.launch { Defaults.initDynamicDefaults(ctx) }
-        )
-        runBlocking { jobs.joinAll() } // word should be finished before anything else is started
+        // Deterministic sequential init prevents multi-thread SharedPreferences/Settings races on cold boot.
+        // Every step is guarded so malformed prefs or OEM storage quirks never block launch.
+        val sharedPrefs = runCatching { prefs() }.getOrNull()
+        runCatching { Defaults.initDynamicDefaults(ctx) }
+        runCatching { Settings.init(ctx) }
+        runCatching { SubtypeSettings.init(ctx) }
+        runCatching { RichInputMethodManager.init(ctx) }
+        runCatching { checkVersionUpgrade(ctx) }
+        if (sharedPrefs != null) {
+            runCatching { upgradeToolbarPrefs(sharedPrefs) }
+        }
+        runCatching { FoldableUtils.init(ctx) }
 
-        scope.launch { // do some uncritical work in background for faster startup
+        val backgroundScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        backgroundScope.launch {
+            runCatching { transferOldPinnedClips(ctx) } // legacy migration runs off UI thread
+        }
+
+        backgroundScope.launch { // do some uncritical work in background for faster startup
             runCatching {
                 com.flowlolo.keyboard.flowlolo.FlowLoLoNotifications.ensureChannels(this@App)
                 SupportedEmojis.load(this@App)

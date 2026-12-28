@@ -49,11 +49,11 @@ class FlowLoLoHomeActivity : ComponentActivity() {
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
+        runCatching { enableEdgeToEdge() }
         super.onCreate(savedInstanceState)
 
         val runtime = FlowLoLoEngineRuntime.getInstance(this)
-        FlowLoLoNotifications.ensureChannels(this)
+        runCatching { FlowLoLoNotifications.ensureChannels(this) }
 
         val initialTab = tabIndexFromIntent(intent)
 
@@ -69,14 +69,17 @@ class FlowLoLoHomeActivity : ComponentActivity() {
 
             FlowLoLoTheme(darkTheme = darkTheme) {
                 var selectedTab by remember { mutableIntStateOf(initialTab) }
-                var setupState by remember { mutableStateOf(SetupStatus.readLive(this)) }
+                var setupState by remember {
+                    mutableStateOf(runCatching { SetupStatus.readLive(this) }.getOrDefault(SetupState()))
+                }
                 var showPaperStudio by remember { mutableStateOf(false) }
 
                 val lifecycleOwner = LocalLifecycleOwner.current
                 androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
                     val observer = LifecycleEventObserver { _, event ->
                         if (event == Lifecycle.Event.ON_RESUME) {
-                            setupState = SetupStatus.readLive(this@FlowLoLoHomeActivity)
+                            setupState = runCatching { SetupStatus.readLive(this@FlowLoLoHomeActivity) }
+                                .getOrDefault(setupState)
                         }
                     }
                     lifecycleOwner.lifecycle.addObserver(observer)

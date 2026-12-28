@@ -180,6 +180,15 @@ fun upgradeToolbarPrefs(prefs: SharedPreferences) {
             putBoolean("flowlolo_typing_v22_upgraded", true)
         }
     }
+    if (!prefs.getBoolean("flowlolo_clipboard_v23_upgraded", false)) {
+        prefs.edit {
+            putBoolean(Settings.PREF_ENABLE_CLIPBOARD_HISTORY, true)
+            putInt(Settings.PREF_CLIPBOARD_HISTORY_RETENTION_TIME, Defaults.PREF_CLIPBOARD_HISTORY_RETENTION_TIME)
+            putBoolean(Settings.PREF_CLIPBOARD_HISTORY_PINNED_FIRST, true)
+            putBoolean(Settings.PREF_SUGGEST_CLIPBOARD_CONTENT, true)
+            putBoolean("flowlolo_clipboard_v23_upgraded", true)
+        }
+    }
     upgradeToolbarPref(prefs, Settings.PREF_TOOLBAR_KEYS, defaultToolbarPref)
     upgradeToolbarPref(prefs, Settings.PREF_PINNED_TOOLBAR_KEYS, defaultPinnedToolbarPref)
     upgradeToolbarPref(prefs, Settings.PREF_CLIPBOARD_TOOLBAR_KEYS, defaultClipboardToolbarPref)

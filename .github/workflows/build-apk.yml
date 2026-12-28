@@ -224,9 +224,9 @@ jobs:
         run: |
           TAG="${GITHUB_REF_NAME}"
           if ! [[ "$TAG" == v* ]]; then
-            TAG="v2.2.0-latest"
+            TAG="v2.3.0-latest"
           fi
-          NOTES="FlowLoLo v2.2.0 native Kotlin + Jetpack Compose Voice AI Keyboard APKs (SwiftKey-style English/Hinglish/personal word predictions everywhere, Voice-Only password safety guard, effective AI cascades, and expanded keyboard settings)."
+          NOTES="FlowLoLo v2.3.0 APKs — Fixed release launch/packaging across Android 8–16 & low-RAM phones, compact 3-column multi-clip Clipboard with instant Pin/Delete + forever history, and tuned low-RAM ONNX threading. Guide: release-arm64-v8a.apk (most 4GB/8GB+ modern phones) | release-universal.apk (all 3GB/4GB/8GB+ phones) | release-armeabi-v7a.apk (older 32-bit 2GB–3GB phones)."
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist-apks/*.apk --clobber
           else
