@@ -70,7 +70,10 @@ class FlowLoLoHomeActivity : ComponentActivity() {
             FlowLoLoTheme(darkTheme = darkTheme) {
                 var selectedTab by remember { mutableIntStateOf(initialTab) }
                 var setupState by remember {
-                    mutableStateOf(runCatching { SetupStatus.readLive(this) }.getOrDefault(SetupState()))
+                    mutableStateOf(
+                        runCatching { SetupStatus.readLive(this) }
+                            .getOrDefault(SetupState(enabledInSystem = false, selectedAsCurrent = false))
+                    )
                 }
                 var showPaperStudio by remember { mutableStateOf(false) }
 
