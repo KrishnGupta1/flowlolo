@@ -303,11 +303,24 @@ class KeyboardSwitcher private constructor() {
     @Volatile
     private var isVoiceOnlyHidden = false
 
+    private fun shouldKeepKeysVisibleForEditor(): Boolean {
+        val ei = runCatching { latinIME.currentInputEditorInfo }.getOrNull() ?: return false
+        val sv = Settings.getValues()
+        if (com.flowlolo.keyboard.flowlolo.EditorClassifier.fromEditorInfo(ei, sv.mIncognitoModeEnabled).isPasswordOrRestricted) {
+            return true
+        }
+        val typeClass = ei.inputType and EditorInfo.TYPE_MASK_CLASS
+        return typeClass == EditorInfo.TYPE_CLASS_NUMBER ||
+            typeClass == EditorInfo.TYPE_CLASS_PHONE ||
+            typeClass == EditorInfo.TYPE_CLASS_DATETIME
+    }
+
     fun setVoiceOnlyKeyboardHidden(voiceOnly: Boolean) {
         isVoiceOnlyHidden = voiceOnly
         val inputView = inputView ?: return
+        val effectiveVoiceOnly = voiceOnly && !shouldKeepKeysVisibleForEditor()
         if (keyboardSwitchState == KeyboardSwitchState.OTHER) {
-            inputView.wrapperView.isGone = voiceOnly || Settings.getInstance().readShowToolbarOnly()
+            inputView.wrapperView.isGone = effectiveVoiceOnly || Settings.getInstance().readShowToolbarOnly()
         }
         updateSoftInputWindowLayoutParameters()
     }
@@ -322,7 +335,8 @@ class KeyboardSwitcher private constructor() {
         PointerTracker.switchTo(inputView.keyboardView)
         inputView.keyboardView.isGone = isGone
         inputView.keyboardFrame.isGone = isGone
-        inputView.wrapperView.isGone = (Settings.getInstance().readShowToolbarOnly() || isVoiceOnlyHidden) && toggleState == KeyboardSwitchState.OTHER
+        val effectiveVoiceOnly = isVoiceOnlyHidden && !shouldKeepKeysVisibleForEditor()
+        inputView.wrapperView.isGone = (Settings.getInstance().readShowToolbarOnly() || effectiveVoiceOnly) && toggleState == KeyboardSwitchState.OTHER
         emojiPalettes?.isGone = true
         emojiPalettes?.stopEmojiPalettes()
         inputView.emojiTabStrip.isGone = true

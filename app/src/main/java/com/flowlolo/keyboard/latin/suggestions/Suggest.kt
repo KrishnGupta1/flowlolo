@@ -35,6 +35,8 @@ import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
 
+import com.flowlolo.keyboard.flowlolo.FlowLoLoSuggestionBridge
+
 /**
  * This class loads a dictionary and provides a list of suggestions for a given sequence of
  * characters. This includes corrections and completions.
@@ -68,8 +70,9 @@ class Suggest(private val mDictionaryFacilitator: DictionaryFacilitator) {
             getSuggestedWordsForBatchInput(wordComposer, ngramContext, keyboard, settingsValuesForSuggestion,
                 inputStyle, isCorrectionEnabled, sequenceNumber)
         } else {
-            getSuggestedWordsForNonBatchInput(wordComposer, textAtCursor, ngramContext, keyboard, settingsValuesForSuggestion,
+            val base = getSuggestedWordsForNonBatchInput(wordComposer, textAtCursor, ngramContext, keyboard, settingsValuesForSuggestion,
                 inputStyle, isCorrectionEnabled, sequenceNumber)
+            FlowLoLoSuggestionBridge.enhanceSuggestedWords(base, wordComposer.typedWord, ngramContext, sequenceNumber)
         }
 
     // Retrieves suggestions for non-batch input (typing, recorrection, predictions...)

@@ -134,12 +134,15 @@ object SafeInputConnection {
         val selected = readSelectedText(ic)
         if (!selected.isNullOrBlank()) return selected
         return runCatching {
+            val before = ic.getTextBeforeCursor(maxChars, 0)?.toString().orEmpty()
+            val after = ic.getTextAfterCursor(120, 0)?.toString().orEmpty()
+            if (before.isNotBlank() && after.isBlank()) {
+                return@runCatching before.trim()
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && editorInfo != null) {
                 val sur = ic.getSurroundingText(maxChars, 120, 0)
                 if (sur != null) return@runCatching sur.text.toString().trim()
             }
-            val before = ic.getTextBeforeCursor(maxChars, 0)?.toString().orEmpty()
-            val after = ic.getTextAfterCursor(120, 0)?.toString().orEmpty()
             (before + after).trim()
         }.getOrDefault("")
     }
@@ -175,13 +178,25 @@ object SafeInputConnection {
             if (!selected.isNullOrEmpty()) {
                 ic.commitText(replacement, 1)
             } else {
-                val before = ic.getTextBeforeCursor(targetOriginal.length.coerceAtLeast(1) + 40, 0)?.toString().orEmpty()
+                val lookupLen = targetOriginal.length.coerceAtLeast(1) + 120
+                val before = ic.getTextBeforeCursor(lookupLen, 0)?.toString().orEmpty()
                 val idx = before.lastIndexOf(targetOriginal)
                 if (idx >= 0) {
                     val tailChars = before.length - idx
                     ic.deleteSurroundingText(tailChars, 0)
                     ic.commitText(replacement, 1)
                 } else {
+                    val after = ic.getTextAfterCursor(160, 0)?.toString().orEmpty()
+                    val combined = before + after
+                    val combinedIdx = combined.lastIndexOf(targetOriginal)
+                    if (combinedIdx >= 0) {
+                        val endInCombined = combinedIdx + targetOriginal.length
+                        val beforeDelete = (before.length - combinedIdx).coerceAtLeast(0)
+                        val afterDelete = (endInCombined - before.length).coerceAtLeast(0)
+                        if (beforeDelete > 0 || afterDelete > 0) {
+                            ic.deleteSurroundingText(beforeDelete, afterDelete)
+                        }
+                    }
                     ic.commitText(replacement, 1)
                 }
             }

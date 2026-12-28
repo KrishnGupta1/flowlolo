@@ -113,7 +113,7 @@ fun FlowLoLoImeOverlay(
         modifier = Modifier
             .fillMaxWidth()
             .background(bgPanel)
-            .padding(horizontal = 8.dp, vertical = 5.dp)
+            .padding(horizontal = 8.dp, vertical = 4.dp)
     ) {
         // 1) Password / Mic Permission Banner
         if (ui.isPasswordRestricted) {
@@ -397,10 +397,10 @@ fun FlowLoLoImeOverlay(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(44.dp)
-                .clip(RoundedCornerShape(14.dp))
+                .height(42.dp)
+                .clip(RoundedCornerShape(12.dp))
                 .background(surfaceCard)
-                .border(1.dp, borderCol, RoundedCornerShape(14.dp))
+                .border(1.dp, borderCol, RoundedCornerShape(12.dp))
                 .padding(horizontal = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(3.dp)

@@ -73,6 +73,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.edit
 import com.flowlolo.keyboard.keyboard.KeyboardSwitcher
 import com.flowlolo.keyboard.keyboard.KeyboardTheme
+import com.flowlolo.keyboard.latin.settings.Defaults
 import com.flowlolo.keyboard.latin.settings.Settings
 import com.flowlolo.keyboard.latin.settings.createPrefKeyForBooleanSettings
 import com.flowlolo.keyboard.latin.utils.prefs
@@ -409,6 +410,159 @@ fun FlowLoLoSettingsTab(
                 Icon(Icons.Rounded.Palette, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Text("Open Full Layouts, Gestures & Dictionaries")
+            }
+        }
+
+        // 5b) SwiftKey-Grade Typing, Word Predictions & Key Feedback
+        SettingsCard(
+            title = "5b · Typing, Predictions & Key Feedback",
+            subtitle = "Word & next-word predictions, Hinglish learning, number row, vibration and typing helpers."
+        ) {
+            val prefs = remember(context) { context.prefs() }
+            var showSuggestions by remember {
+                mutableStateOf(prefs.getBoolean(Settings.PREF_SHOW_SUGGESTIONS, Defaults.PREF_SHOW_SUGGESTIONS))
+            }
+            var nextWordPred by remember {
+                mutableStateOf(prefs.getBoolean(Settings.PREF_BIGRAM_PREDICTIONS, Defaults.PREF_BIGRAM_PREDICTIONS))
+            }
+            var alwaysShowStrip by remember {
+                mutableStateOf(prefs.getBoolean(Settings.PREF_ALWAYS_SHOW_SUGGESTIONS, Defaults.PREF_ALWAYS_SHOW_SUGGESTIONS))
+            }
+            var autoCorrect by remember {
+                mutableStateOf(prefs.getBoolean(Settings.PREF_AUTO_CORRECTION, Defaults.PREF_AUTO_CORRECTION))
+            }
+            var addPersonalDict by remember {
+                mutableStateOf(prefs.getBoolean(Settings.PREF_ADD_TO_PERSONAL_DICTIONARY, Defaults.PREF_ADD_TO_PERSONAL_DICTIONARY))
+            }
+            var showNumberRow by remember {
+                mutableStateOf(prefs.getBoolean(Settings.PREF_SHOW_NUMBER_ROW, Defaults.PREF_SHOW_NUMBER_ROW))
+            }
+            var vibrateOn by remember {
+                mutableStateOf(prefs.getBoolean(Settings.PREF_VIBRATE_ON, Defaults.PREF_VIBRATE_ON))
+            }
+            var soundOn by remember {
+                mutableStateOf(prefs.getBoolean(Settings.PREF_SOUND_ON, Defaults.PREF_SOUND_ON))
+            }
+            var popupOn by remember {
+                mutableStateOf(prefs.getBoolean(Settings.PREF_POPUP_ON, Defaults.PREF_POPUP_ON))
+            }
+            var autoCap by remember {
+                mutableStateOf(prefs.getBoolean(Settings.PREF_AUTO_CAP, Defaults.PREF_AUTO_CAP))
+            }
+            var doubleSpacePeriod by remember {
+                mutableStateOf(prefs.getBoolean(Settings.PREF_KEY_USE_DOUBLE_SPACE_PERIOD, Defaults.PREF_KEY_USE_DOUBLE_SPACE_PERIOD))
+            }
+            var spaceSwipeCursor by remember {
+                mutableStateOf(
+                    prefs.getString(Settings.PREF_SPACE_HORIZONTAL_SWIPE, Defaults.PREF_SPACE_HORIZONTAL_SWIPE) ==
+                        com.flowlolo.keyboard.keyboard.KeyboardActionListener.SwipeAction.MOVE_CURSOR.name
+                )
+            }
+
+            SettingToggleRow(
+                "Word & Next-Word Predictions",
+                "Shows 3 live English + Hinglish suggestions and next-word predictions above keys.",
+                showSuggestions && nextWordPred
+            ) { enabled ->
+                showSuggestions = enabled
+                nextWordPred = enabled
+                prefs.edit {
+                    putBoolean(Settings.PREF_SHOW_SUGGESTIONS, enabled)
+                    putBoolean(Settings.PREF_BIGRAM_PREDICTIONS, enabled)
+                }
+                KeyboardSwitcher.getInstance().setThemeNeedsReload()
+            }
+            SettingToggleRow(
+                "Show Predictions in Chat, Web & Search Apps",
+                "Keeps predictions active even in Chrome, WebViews, AI chats and search bars.",
+                alwaysShowStrip
+            ) { enabled ->
+                alwaysShowStrip = enabled
+                prefs.edit {
+                    putBoolean(Settings.PREF_ALWAYS_SHOW_SUGGESTIONS, enabled)
+                    putBoolean(Settings.PREF_ALWAYS_SHOW_SUGGESTIONS_EXCEPT_WEB_TEXT, !enabled)
+                }
+                KeyboardSwitcher.getInstance().setThemeNeedsReload()
+            }
+            SettingToggleRow(
+                "Smart Auto-Correction",
+                "Automatically fixes obvious typos on Spacebar while protecting valid Hinglish words.",
+                autoCorrect
+            ) { enabled ->
+                autoCorrect = enabled
+                prefs.edit { putBoolean(Settings.PREF_AUTO_CORRECTION, enabled) }
+                KeyboardSwitcher.getInstance().setThemeNeedsReload()
+            }
+            SettingToggleRow(
+                "Learn My Personal Words",
+                "Learns names and phrases you type cleanly (never learns in Incognito or Passwords).",
+                addPersonalDict
+            ) { enabled ->
+                addPersonalDict = enabled
+                prefs.edit { putBoolean(Settings.PREF_ADD_TO_PERSONAL_DICTIONARY, enabled) }
+            }
+            SettingToggleRow(
+                "Show Number Row (1–0)",
+                "Dedicated 1–0 row on top of letters just like SwiftKey / Gboard.",
+                showNumberRow
+            ) { enabled ->
+                showNumberRow = enabled
+                prefs.edit { putBoolean(Settings.PREF_SHOW_NUMBER_ROW, enabled) }
+                KeyboardSwitcher.getInstance().setThemeNeedsReload()
+            }
+            SettingToggleRow(
+                "Vibration on Keypress",
+                "Tactile haptic feedback when tapping keys.",
+                vibrateOn
+            ) { enabled ->
+                vibrateOn = enabled
+                prefs.edit { putBoolean(Settings.PREF_VIBRATE_ON, enabled) }
+            }
+            SettingToggleRow(
+                "Sound on Keypress",
+                "Subtle tap click audio feedback on keypress.",
+                soundOn
+            ) { enabled ->
+                soundOn = enabled
+                prefs.edit { putBoolean(Settings.PREF_SOUND_ON, enabled) }
+            }
+            SettingToggleRow(
+                "Key Popup Preview",
+                "Shows zoomed letter bubble when pressing keys.",
+                popupOn
+            ) { enabled ->
+                popupOn = enabled
+                prefs.edit { putBoolean(Settings.PREF_POPUP_ON, enabled) }
+                KeyboardSwitcher.getInstance().setThemeNeedsReload()
+            }
+            SettingToggleRow(
+                "Auto-Capitalization",
+                "Capitalizes the first letter of new sentences.",
+                autoCap
+            ) { enabled ->
+                autoCap = enabled
+                prefs.edit { putBoolean(Settings.PREF_AUTO_CAP, enabled) }
+            }
+            SettingToggleRow(
+                "Double-Space Period ( . )",
+                "Tap Space twice quickly to insert a period and space.",
+                doubleSpacePeriod
+            ) { enabled ->
+                doubleSpacePeriod = enabled
+                prefs.edit { putBoolean(Settings.PREF_KEY_USE_DOUBLE_SPACE_PERIOD, enabled) }
+            }
+            SettingToggleRow(
+                "Swipe Spacebar to Move Cursor",
+                "Glide thumb left/right along Spacebar to position cursor precisely.",
+                spaceSwipeCursor
+            ) { enabled ->
+                spaceSwipeCursor = enabled
+                val action = if (enabled) {
+                    com.flowlolo.keyboard.keyboard.KeyboardActionListener.SwipeAction.MOVE_CURSOR.name
+                } else {
+                    com.flowlolo.keyboard.keyboard.KeyboardActionListener.SwipeAction.NONE.name
+                }
+                prefs.edit { putString(Settings.PREF_SPACE_HORIZONTAL_SWIPE, action) }
             }
         }
 

@@ -69,8 +69,14 @@ object DictionaryFactory {
                     return@forEach // dictionary is already extracted (can't be old because of cleanup on upgrade)
                 val bestMatch = LocaleUtils.getBestMatch(locale, dicts) {
                     DictionaryInfoUtils.extractLocaleFromAssetsDictionaryFile(it)
-                } ?: return@forEach
-                nonExtractedDicts.add(bestMatch)
+                } ?: if (dictType == Dictionary.TYPE_MAIN && (locale.language == "en" || (locale.language == "hi" && locale.script == "Latn"))) {
+                    LocaleUtils.getBestMatch(Locale.US, dicts) {
+                        DictionaryInfoUtils.extractLocaleFromAssetsDictionaryFile(it)
+                    }
+                } else null
+                if (bestMatch != null) {
+                    nonExtractedDicts.add(bestMatch)
+                }
             }
         return cachedDicts to nonExtractedDicts
     }

@@ -22,8 +22,8 @@ android {
         minSdk = 26
         // Android 16 (API 36): current stable target — Play-policy compliant for 2026.
         targetSdk = 36
-        versionCode = 4400
-        versionName = "2.1.0-flowlolo"
+        versionCode = 4500
+        versionName = "2.2.0-flowlolo"
         androidResources {
             localeFilters.addAll(listOf("en", "hi"))
         }

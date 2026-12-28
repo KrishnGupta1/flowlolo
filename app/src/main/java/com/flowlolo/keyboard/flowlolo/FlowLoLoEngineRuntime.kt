@@ -119,13 +119,20 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
     private var lastDictationBaseBefore: String = ""
 
     init {
+        FlowLoLoSmartPredictor.syncPersonalVocabulary(vocabStore.state.value)
         if (!"robolectric".equals(android.os.Build.FINGERPRINT, ignoreCase = true)) {
+            FlowLoLoSmartPredictor.init(appContext)
             scope.launch(Dispatchers.IO) {
                 FlowLoLoPrefs.observe(appContext).collect { settings ->
                     _uiState.value = _uiState.value.copy(
-                        activeSttLabel = settings.speechProvider.label,
-                        activeLlmLabel = settings.llmProvider.label
+                        activeSttLabel = resolveEffectiveSpeechProvider(settings).label,
+                        activeLlmLabel = resolveEffectiveLlmProvider(settings).label
                     )
+                }
+            }
+            scope.launch(Dispatchers.IO) {
+                vocabStore.state.collect { vocab ->
+                    FlowLoLoSmartPredictor.syncPersonalVocabulary(vocab)
                 }
             }
         }
@@ -973,8 +980,54 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
         return settings.speechProvider
     }
 
+    fun resolveEffectiveLlmProvider(settings: FlowLoLoSettings): FlowLoLoConfig.LlmProvider {
+        if (settings.offlineOnly) return FlowLoLoConfig.LlmProvider.OFFLINE_PASSTHROUGH
+        val hasGroq = securePrefs.hasApiKey(SecurePrefs.PROVIDER_GROQ)
+        val hasGemini = securePrefs.hasApiKey(SecurePrefs.PROVIDER_GEMINI)
+        val hasOpenRouter = securePrefs.hasApiKey(SecurePrefs.PROVIDER_OPENROUTER)
+        val hasCustomLlm = securePrefs.hasApiKey(SecurePrefs.PROVIDER_CUSTOM_LLM) ||
+            !securePrefs.getEndpoint(SecurePrefs.PROVIDER_CUSTOM_LLM).isNullOrBlank()
+        val chosenReady = when (settings.llmProvider) {
+            FlowLoLoConfig.LlmProvider.GROQ -> hasGroq
+            FlowLoLoConfig.LlmProvider.GEMINI -> hasGemini
+            FlowLoLoConfig.LlmProvider.OPENROUTER -> hasOpenRouter
+            FlowLoLoConfig.LlmProvider.CUSTOM_OPENAI -> hasCustomLlm
+            FlowLoLoConfig.LlmProvider.OFFLINE_PASSTHROUGH -> true
+        }
+        if (chosenReady) return settings.llmProvider
+        if (hasGroq) return FlowLoLoConfig.LlmProvider.GROQ
+        if (hasGemini) return FlowLoLoConfig.LlmProvider.GEMINI
+        if (hasOpenRouter) return FlowLoLoConfig.LlmProvider.OPENROUTER
+        if (hasCustomLlm) return FlowLoLoConfig.LlmProvider.CUSTOM_OPENAI
+        return FlowLoLoConfig.LlmProvider.OFFLINE_PASSTHROUGH
+    }
+
+    fun resolveEffectiveTtsProvider(settings: FlowLoLoSettings): FlowLoLoConfig.TtsProvider {
+        if (settings.ttsProvider == FlowLoLoConfig.TtsProvider.MUTE) return FlowLoLoConfig.TtsProvider.MUTE
+        val hasOfflinePiper = ModelCatalog.findDownloadedModel(appContext, ModelCategory.PIPER_TTS) != null
+        if (settings.offlineOnly) {
+            return if (hasOfflinePiper) FlowLoLoConfig.TtsProvider.OFFLINE_PIPER else FlowLoLoConfig.TtsProvider.ANDROID_SYSTEM
+        }
+        val hasGroq = securePrefs.hasApiKey(SecurePrefs.PROVIDER_GROQ)
+        val hasGemini = securePrefs.hasApiKey(SecurePrefs.PROVIDER_GEMINI)
+        val hasOpenRouter = securePrefs.hasApiKey(SecurePrefs.PROVIDER_OPENROUTER)
+        val chosenReady = when (settings.ttsProvider) {
+            FlowLoLoConfig.TtsProvider.GROQ_ORPHEUS -> hasGroq
+            FlowLoLoConfig.TtsProvider.GEMINI_TTS -> hasGemini
+            FlowLoLoConfig.TtsProvider.OPENROUTER_TTS -> hasOpenRouter
+            FlowLoLoConfig.TtsProvider.OFFLINE_PIPER -> hasOfflinePiper
+            FlowLoLoConfig.TtsProvider.ANDROID_SYSTEM -> true
+            FlowLoLoConfig.TtsProvider.MUTE -> true
+        }
+        if (chosenReady) return settings.ttsProvider
+        if (hasOfflinePiper) return FlowLoLoConfig.TtsProvider.OFFLINE_PIPER
+        return FlowLoLoConfig.TtsProvider.ANDROID_SYSTEM
+    }
+
     fun buildRouter(settings: FlowLoLoSettings): EngineRouter {
         val effectiveSpeech = resolveEffectiveSpeechProvider(settings)
+        val effectiveLlm = resolveEffectiveLlmProvider(settings)
+        val effectiveTts = resolveEffectiveTtsProvider(settings)
         val stt: SttEngine = when (effectiveSpeech) {
             FlowLoLoConfig.SpeechProvider.GROQ -> groqStt
             FlowLoLoConfig.SpeechProvider.GEMINI_REST,
@@ -984,14 +1037,14 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
             FlowLoLoConfig.SpeechProvider.OFFLINE_WHISPER -> offlineSherpaStt
             FlowLoLoConfig.SpeechProvider.ANDROID_SYSTEM -> offlineSherpaStt
         }
-        val llm: LlmEngine = when (settings.llmProvider) {
+        val llm: LlmEngine = when (effectiveLlm) {
             FlowLoLoConfig.LlmProvider.GROQ -> groqLlm
             FlowLoLoConfig.LlmProvider.OPENROUTER -> openRouterLlm
             FlowLoLoConfig.LlmProvider.GEMINI -> geminiLlm
             FlowLoLoConfig.LlmProvider.CUSTOM_OPENAI -> customLlm
             FlowLoLoConfig.LlmProvider.OFFLINE_PASSTHROUGH -> localLlm
         }
-        val tts: TtsEngine = when (settings.ttsProvider) {
+        val tts: TtsEngine = when (effectiveTts) {
             FlowLoLoConfig.TtsProvider.OFFLINE_PIPER -> offlinePiperTts
             FlowLoLoConfig.TtsProvider.ANDROID_SYSTEM -> systemTts
             FlowLoLoConfig.TtsProvider.GROQ_ORPHEUS -> groqTts
@@ -1019,6 +1072,7 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
         latency: Long
     ) {
         if (currentEditor.isIncognito || currentEditor.isPasswordOrRestricted) return
+        FlowLoLoSmartPredictor.learnSentence(finalOut, isIncognito = false)
         val words = finalOut.trim().split(Regex("\\s+")).count { it.isNotBlank() }
         runLogRepo.record(
             RunLogEntry(

@@ -38,8 +38,8 @@ class App : Application() {
             },
             scope.launch { FoldableUtils.init(ctx) },
             scope.launch { Settings.init(ctx) },
-            // upgrade toolbar on every debug apk start because we may work on adding a new toolbar key
-            scope.launch { if (BuildConfig.DEBUG) upgradeToolbarPrefs(prefs()) },
+            // run idempotent toolbar & FlowLoLo typing/prediction preference upgrades cleanly
+            scope.launch { upgradeToolbarPrefs(prefs()) },
             scope.launch { transferOldPinnedClips(ctx) }, // todo: remove in a few months, maybe end 2026
             scope.launch { Defaults.initDynamicDefaults(ctx) }
         )
@@ -52,6 +52,17 @@ class App : Application() {
                 ExpandableDictionaryUtils.initUpToDateDicts(this@App)
                 LayoutUtilsCustom.removeMissingLayouts(this@App)
                 val packageInfo = packageManager.getPackageInfo(packageName, 0)
+                val lastUpdateMs = packageInfo.lastUpdateTime
+                listOfNotNull(
+                    getExternalFilesDir(null),
+                    com.flowlolo.keyboard.latin.utils.DeviceProtectedUtils.getFilesDir(this@App)
+                ).forEach { dir ->
+                    dir.listFiles { f -> f.name.startsWith("crash_report") }?.forEach { file ->
+                        if (file.lastModified() < lastUpdateMs) {
+                            runCatching { file.delete() }
+                        }
+                    }
+                }
                 @Suppress("DEPRECATION")
                 Log.i(
                     "startup", "Starting ${applicationInfo.processName} version ${packageInfo.versionName} (${

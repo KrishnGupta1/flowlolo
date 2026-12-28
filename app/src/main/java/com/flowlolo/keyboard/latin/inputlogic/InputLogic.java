@@ -2418,6 +2418,17 @@ public final class InputLogic {
         }
         // Add the word to the user history dictionary
         performAdditionToUserHistoryDictionary(settingsValues, chosenWord, ngramContext);
+        if (!settingsValues.mIncognitoModeEnabled
+                && !settingsValues.mInputAttributes.mIsPasswordField
+                && !settingsValues.mInputAttributes.mNoLearning) {
+            final CharSequence prevSeq = ngramContext.getNthPrevWord(1);
+            com.flowlolo.keyboard.flowlolo.FlowLoLoSmartPredictor.INSTANCE.learnWord(
+                    chosenWord,
+                    prevSeq != null ? prevSeq.toString() : null,
+                    ngramContext.isBeginningOfSentenceContext(),
+                    false
+            );
+        }
         if (DebugFlags.DEBUG_ENABLED) {
             long runTimeMillis = SystemClock.elapsedRealtime() - startTimeMillis;
             Log.d(TAG, "commitChosenWord() : " + runTimeMillis + " ms to run "

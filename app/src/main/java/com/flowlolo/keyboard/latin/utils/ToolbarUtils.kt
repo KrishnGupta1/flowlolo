@@ -167,6 +167,19 @@ fun upgradeToolbarPrefs(prefs: SharedPreferences) {
             putBoolean("flowlolo_toolbar_v21_cleaned", true)
         }
     }
+    if (!prefs.getBoolean("flowlolo_typing_v22_upgraded", false)) {
+        prefs.edit {
+            putBoolean(Settings.PREF_SHOW_SUGGESTIONS, true)
+            putBoolean(Settings.PREF_ALWAYS_SHOW_SUGGESTIONS, true)
+            putBoolean(Settings.PREF_ALWAYS_SHOW_SUGGESTIONS_EXCEPT_WEB_TEXT, false)
+            putBoolean(Settings.PREF_BIGRAM_PREDICTIONS, true)
+            putBoolean(Settings.PREF_ADD_TO_PERSONAL_DICTIONARY, true)
+            if (!prefs.contains(Settings.PREF_SHOW_NUMBER_ROW)) {
+                putBoolean(Settings.PREF_SHOW_NUMBER_ROW, true)
+            }
+            putBoolean("flowlolo_typing_v22_upgraded", true)
+        }
+    }
     upgradeToolbarPref(prefs, Settings.PREF_TOOLBAR_KEYS, defaultToolbarPref)
     upgradeToolbarPref(prefs, Settings.PREF_PINNED_TOOLBAR_KEYS, defaultPinnedToolbarPref)
     upgradeToolbarPref(prefs, Settings.PREF_CLIPBOARD_TOOLBAR_KEYS, defaultClipboardToolbarPref)

@@ -1381,9 +1381,10 @@ public class LatinIME extends InputMethodService implements
                 mSuggestionStripView.setToolbarVisibility(false);
             return;
         }
-        final SuggestedWords neutralSuggestions = currentSettings.mSuggestPunctuation
-                ? currentSettings.mPunctuationSuggestions
-                : SuggestedWords.getEmptyInstance();
+        final NgramContext ngramContext = mInputLogic.mConnection.getNgramContextFromNthPreviousWord(
+                currentSettings.mSpacingAndPunctuations, 1);
+        final SuggestedWords neutralSuggestions = com.flowlolo.keyboard.flowlolo.FlowLoLoSuggestionBridge
+                .buildNeutralOrStarterSuggestions(currentSettings, ngramContext);
         setSuggestedWords(neutralSuggestions);
         if (hasSuggestionStripView() && currentSettings.mAutoShowToolbar) {
             final int codePointBeforeCursor = mInputLogic.mConnection.getCodePointBeforeCursor();
