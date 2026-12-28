@@ -1,6 +1,7 @@
 package com.flowlolo.keyboard.flowlolo
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -22,7 +23,9 @@ class FlowLoLoTest {
     @Test
     fun rkProfileDefaultHasContact() {
         val p = BusinessProfile.defaultRk()
-        assertTrue(p.signature.contains("6205557860"))
+        assertFalse(p.signature.contains("6205557860"))
+        assertTrue(p.signature.contains("rkinfluventamedia.com"))
+        assertTrue(p.signature.contains("rkinfluventamedia@gmail.com"))
         assertTrue(p.llm_system_prompt_short.contains("RK INFLUVENTA MEDIA"))
     }
 

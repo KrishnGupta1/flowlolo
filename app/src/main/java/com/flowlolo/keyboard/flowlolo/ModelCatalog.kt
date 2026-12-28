@@ -8,7 +8,13 @@ import java.io.File
 
 enum class ModelKind { VAD, STT_WHISPER, STT_MOONSHINE, STT_DOLPHIN, TTS_PIPER }
 
-enum class ArchiveFormat { SINGLE_FILE, TAR_BZ2 }
+enum class ArchiveFormat { SINGLE_FILE, TAR_BZ2, MULTI_FILE }
+
+data class DirectModelFile(
+    val fileName: String,
+    val url: String,
+    val sizeBytes: Long
+)
 
 data class SpeechModelSpec(
     val id: String,
@@ -20,7 +26,9 @@ data class SpeechModelSpec(
     val description: String,
     val languages: String,
     val minDeviceRamMb: Int,
-    val recommended: Boolean = false
+    val recommended: Boolean = false,
+    val directFiles: List<DirectModelFile> = emptyList(),
+    val fallbackUrl: String? = null
 ) {
     val sizeMb: Int get() = ((expectedSizeBytes + 524_288L) / 1_048_576L).toInt().coerceAtLeast(1)
 }
@@ -77,15 +85,33 @@ object ModelCatalog {
     val STT_MODELS: List<SpeechModelSpec> = listOf(
         SpeechModelSpec(
             id = "whisper_tiny",
-            displayName = "Whisper Tiny (Hindi + English)",
+            displayName = "Whisper Tiny int8 (Hindi + English)",
             kind = ModelKind.STT_WHISPER,
-            format = ArchiveFormat.TAR_BZ2,
+            format = ArchiveFormat.MULTI_FILE,
             downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-tiny.tar.bz2",
-            expectedSizeBytes = 116_204_861L,
-            description = "Fast offline Hindi, Hinglish & English dictation on any Android phone.",
-            languages = "Hindi, English, 95+ languages",
+            expectedSizeBytes = 103_640_000L,
+            description = "Fast offline Hindi, Hinglish & English dictation (direct quantized int8 download — zero unpack wait).",
+            languages = "Hindi, English, Hinglish",
             minDeviceRamMb = 2048,
-            recommended = true
+            recommended = true,
+            directFiles = listOf(
+                DirectModelFile(
+                    fileName = "tiny-encoder.int8.onnx",
+                    url = "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-tiny/resolve/main/tiny-encoder.int8.onnx",
+                    sizeBytes = 12_920_000L
+                ),
+                DirectModelFile(
+                    fileName = "tiny-decoder.int8.onnx",
+                    url = "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-tiny/resolve/main/tiny-decoder.int8.onnx",
+                    sizeBytes = 89_900_000L
+                ),
+                DirectModelFile(
+                    fileName = "tiny-tokens.txt",
+                    url = "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-tiny/resolve/main/tiny-tokens.txt",
+                    sizeBytes = 820_000L
+                )
+            ),
+            fallbackUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-tiny.tar.bz2"
         ),
         SpeechModelSpec(
             id = "moonshine_tiny_en",
@@ -94,7 +120,7 @@ object ModelCatalog {
             format = ArchiveFormat.TAR_BZ2,
             downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-moonshine-tiny-en-quantized-2026-02-27.tar.bz2",
             expectedSizeBytes = 29_858_559L,
-            description = "Tiny quantized English ASR (~30 MB), near-instant on mid-range chips.",
+            description = "Ultra-light quantized English ASR (~30 MB), near-instant on mid-range chips.",
             languages = "English",
             minDeviceRamMb = 1536
         ),
@@ -111,14 +137,32 @@ object ModelCatalog {
         ),
         SpeechModelSpec(
             id = "whisper_base",
-            displayName = "Whisper Base (Higher Accuracy)",
+            displayName = "Whisper Base int8 (Higher Accuracy)",
             kind = ModelKind.STT_WHISPER,
-            format = ArchiveFormat.TAR_BZ2,
+            format = ArchiveFormat.MULTI_FILE,
             downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-base.tar.bz2",
-            expectedSizeBytes = 207_557_382L,
-            description = "Balanced Hindi + Hinglish accuracy on 4 GB+ RAM devices.",
-            languages = "Hindi, English, 95+ languages",
-            minDeviceRamMb = 3500
+            expectedSizeBytes = 160_900_000L,
+            description = "Balanced Hindi + Hinglish accuracy (direct int8 CDN files for 4 GB+ RAM phones).",
+            languages = "Hindi, English, Hinglish",
+            minDeviceRamMb = 3500,
+            directFiles = listOf(
+                DirectModelFile(
+                    fileName = "base-encoder.int8.onnx",
+                    url = "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-base/resolve/main/base-encoder.int8.onnx",
+                    sizeBytes = 29_100_000L
+                ),
+                DirectModelFile(
+                    fileName = "base-decoder.int8.onnx",
+                    url = "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-base/resolve/main/base-decoder.int8.onnx",
+                    sizeBytes = 131_000_000L
+                ),
+                DirectModelFile(
+                    fileName = "base-tokens.txt",
+                    url = "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-base/resolve/main/base-tokens.txt",
+                    sizeBytes = 820_000L
+                )
+            ),
+            fallbackUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-base.tar.bz2"
         ),
         SpeechModelSpec(
             id = "whisper_turbo",

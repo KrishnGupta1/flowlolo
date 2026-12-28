@@ -107,10 +107,10 @@ object FlowLoLoNotifications {
         subtitle: String
     ): Notification {
         ensureChannels(context)
-        val stopIntent = PendingIntent.getService(
+        val stopIntent = PendingIntent.getBroadcast(
             context,
             202,
-            Intent(context, VoiceCaptureForegroundService::class.java).apply {
+            Intent(context, FlowLoLoStopMicReceiver::class.java).apply {
                 action = VoiceCaptureForegroundService.ACTION_STOP_CAPTURE
             },
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
@@ -124,6 +124,21 @@ object FlowLoLoNotifications {
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .addAction(android.R.drawable.ic_media_pause, "Stop Mic", stopIntent)
             .build()
+    }
+
+    fun showVoiceSessionNotification(context: Context, title: String, subtitle: String) {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        val notif = buildVoiceSessionNotification(context, title, subtitle)
+        try {
+            NotificationManagerCompat.from(context).notify(NOTIF_ID_VOICE_SESSION, notif)
+        } catch (_: SecurityException) {
+            // Permission revoked concurrently; ignore safely.
+        }
     }
 
     fun notifyAlert(

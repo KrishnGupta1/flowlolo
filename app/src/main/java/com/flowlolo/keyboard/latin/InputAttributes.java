@@ -56,7 +56,8 @@ public final class InputAttributes {
         mTargetApplicationPackageName = null != editorInfo ? editorInfo.packageName : null;
         mInputType = AppWorkarounds.INSTANCE.adjustInputType(null != editorInfo ? editorInfo.inputType : 0, mTargetApplicationPackageName);
         final int inputClass = mInputType & InputType.TYPE_MASK_CLASS;
-        mIsPasswordField = InputTypeUtils.isPasswordInputType(mInputType)
+        final boolean isMaskedPassword = InputTypeUtils.isPasswordInputType(mInputType);
+        mIsPasswordField = isMaskedPassword
                 || InputTypeUtils.isVisiblePasswordInputType(mInputType);
         if (inputClass != InputType.TYPE_CLASS_TEXT) {
             // If we are not looking at a TYPE_CLASS_TEXT field, the following strange
@@ -78,7 +79,7 @@ public final class InputAttributes {
             mInputTypeShouldAutoCorrect = false;
             mApplicationSpecifiedCompletionOn = false;
             mShouldInsertSpacesAutomatically = false;
-            mShouldShowVoiceInputKey = false;
+            mShouldShowVoiceInputKey = !isMaskedPassword;
             mDisableGestureFloatingPreviewText = false;
             mIsGeneralTextInput = false;
             mNoLearning = false;
@@ -98,8 +99,7 @@ public final class InputAttributes {
 
         mShouldInsertSpacesAutomatically = InputTypeUtils.isAutoSpaceFriendlyType(mInputType);
 
-        final boolean noMicrophone = mIsPasswordField
-                || hasNoMicrophoneKeyOption();
+        final boolean noMicrophone = isMaskedPassword || hasNoMicrophoneKeyOption();
         mShouldShowVoiceInputKey = !noMicrophone;
 
         mDisableGestureFloatingPreviewText = InputAttributes.inPrivateImeOptions(

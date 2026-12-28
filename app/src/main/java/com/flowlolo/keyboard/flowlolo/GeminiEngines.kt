@@ -258,8 +258,9 @@ object GeminiRestClient {
 
 /**
  * Real-time Bidirectional WebSocket client for Gemini Live (`BidiGenerateContent`:
- * `gemini-live-1`, `gemini-4-live`, `gemini-transcribe-live-1`).
- * Streams 16kHz PCM audio frames live and emits real-time input transcriptions / replies.
+ * `gemini-live-1`, `gemini-live-duplex-1`, `gemini-4-live-translate`, `gemini-transcribe-live-1`).
+ * Streams 16kHz PCM audio frames in 100ms chunks with a bounded pre-setup queue so opening words
+ * are never lost before `setupComplete`.
  */
 class GeminiLiveSession(
     private val apiKey: String,
@@ -268,14 +269,26 @@ class GeminiLiveSession(
     private val transcribeOnly: Boolean,
     private val onTranscriptUpdate: (String) -> Unit,
     private val onAssistantReplyText: (String) -> Unit,
-    private val onError: (String) -> Unit
+    private val onError: (String) -> Unit,
+    private val languageHint: String = "auto",
+    private val vocabHints: List<String> = emptyList()
 ) {
     private val jsonParser = Json { ignoreUnknownKeys = true }
     @Volatile
     private var webSocket: WebSocket? = null
     @Volatile
     private var setupComplete = false
-    private val transcriptBuffer = StringBuilder()
+    @Volatile
+    private var closed = false
+
+    private val committedBuffer = StringBuilder()
+    @Volatile
+    private var interimSegment = ""
+    private val assistantBuffer = StringBuilder()
+    private val preSetupQueue = java.util.ArrayDeque<ByteArray>()
+    private val pcmAccumulator = java.io.ByteArrayOutputStream()
+    private val lock = Any()
+    private val completionDeferred = kotlinx.coroutines.CompletableDeferred<String>()
 
     fun connect(): Boolean {
         if (apiKey.isBlank()) {
@@ -285,7 +298,10 @@ class GeminiLiveSession(
         val url = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=$apiKey"
         val req = Request.Builder().url(url).build()
         setupComplete = false
-        transcriptBuffer.setLength(0)
+        closed = false
+        synchronized(committedBuffer) { committedBuffer.setLength(0) }
+        interimSegment = ""
+        synchronized(assistantBuffer) { assistantBuffer.setLength(0) }
 
         webSocket = SharedHttpClients.wsClient.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(ws: WebSocket, response: Response) {
@@ -296,11 +312,25 @@ class GeminiLiveSession(
                         put("generationConfig", buildJsonObject {
                             put("responseModalities", buildJsonArray { add(JsonPrimitive("TEXT")) })
                         })
-                        put("inputAudioTranscription", buildJsonObject {})
-                        if (systemPrompt.isNotBlank()) {
+                        put("inputAudioTranscription", buildJsonObject {
+                            if (languageHint != "auto" && languageHint.isNotBlank()) {
+                                put("languageCode", JsonPrimitive(languageHint))
+                            }
+                            if (model.contains("transcribe-live") && vocabHints.isNotEmpty()) {
+                                put("customVocabulary", buildJsonArray {
+                                    vocabHints.take(40).forEach { add(JsonPrimitive(it)) }
+                                })
+                            }
+                        })
+                        val effectiveSysPrompt = when {
+                            !transcribeOnly && systemPrompt.isNotBlank() -> systemPrompt
+                            transcribeOnly -> "Transcribe spoken audio accurately in Hindi, Hinglish (Roman script for everyday spoken Hinglish unless Devanagari explicitly spoken), or English."
+                            else -> ""
+                        }
+                        if (effectiveSysPrompt.isNotBlank()) {
                             put("systemInstruction", buildJsonObject {
                                 put("parts", buildJsonArray {
-                                    add(buildJsonObject { put("text", JsonPrimitive(systemPrompt)) })
+                                    add(buildJsonObject { put("text", JsonPrimitive(effectiveSysPrompt)) })
                                 })
                             })
                         }
@@ -312,34 +342,110 @@ class GeminiLiveSession(
             override fun onMessage(ws: WebSocket, text: String) {
                 val root = runCatching { jsonParser.parseToJsonElement(text).jsonObject }.getOrNull() ?: return
                 if (root.containsKey("setupComplete")) {
-                    setupComplete = true
-                }
-                val sc = root["serverContent"] as? JsonObject ?: return
-                val inTrans = (sc["inputTranscription"] as? JsonObject)?.get("text")?.jsonPrimitive?.content
-                if (!inTrans.isNullOrEmpty()) {
-                    synchronized(transcriptBuffer) {
-                        transcriptBuffer.append(inTrans)
-                        onTranscriptUpdate(transcriptBuffer.toString().trim())
+                    val pending = mutableListOf<ByteArray>()
+                    synchronized(lock) {
+                        setupComplete = true
+                        while (preSetupQueue.isNotEmpty()) {
+                            pending += preSetupQueue.removeFirst()
+                        }
+                    }
+                    for (chunk in pending) {
+                        sendPcmChunkInternal(ws, chunk)
                     }
                 }
+                val sc = root["serverContent"] as? JsonObject ?: return
+
+                val interim = (sc["interimInputTranscription"] as? JsonObject)?.get("text")?.jsonPrimitive?.content
+                if (!interim.isNullOrBlank()) {
+                    interimSegment = interim
+                    onTranscriptUpdate(currentTranscript())
+                }
+
+                val inTrans = (sc["inputTranscription"] as? JsonObject)?.get("text")?.jsonPrimitive?.content
+                if (!inTrans.isNullOrBlank()) {
+                    synchronized(committedBuffer) {
+                        if (committedBuffer.isNotEmpty() && !committedBuffer.endsWith(" ")) {
+                            committedBuffer.append(' ')
+                        }
+                        committedBuffer.append(inTrans.trim())
+                    }
+                    interimSegment = ""
+                    onTranscriptUpdate(currentTranscript())
+                }
+
+                val outTrans = (sc["outputTranscription"] as? JsonObject)?.get("text")?.jsonPrimitive?.content
+                if (!outTrans.isNullOrBlank() && transcribeOnly) {
+                    synchronized(committedBuffer) {
+                        if (committedBuffer.isNotEmpty() && !committedBuffer.endsWith(" ")) {
+                            committedBuffer.append(' ')
+                        }
+                        committedBuffer.append(outTrans.trim())
+                    }
+                    onTranscriptUpdate(currentTranscript())
+                }
+
                 val modelParts = (sc["modelTurn"] as? JsonObject)?.get("parts") as? JsonArray
                 if (modelParts != null && !transcribeOnly) {
                     val reply = modelParts.mapNotNull { it.jsonObject["text"]?.jsonPrimitive?.content }.joinToString("")
-                    if (reply.isNotBlank()) onAssistantReplyText(reply)
+                    if (reply.isNotBlank()) {
+                        synchronized(assistantBuffer) { assistantBuffer.append(reply) }
+                        onAssistantReplyText(synchronized(assistantBuffer) { assistantBuffer.toString().trim() })
+                    }
+                }
+
+                val done = (sc["turnComplete"]?.jsonPrimitive?.content == "true") ||
+                    (sc["generationComplete"]?.jsonPrimitive?.content == "true")
+                if (done) {
+                    val snap = currentTranscript()
+                    if (snap.isNotBlank() && !completionDeferred.isCompleted) {
+                        completionDeferred.complete(snap)
+                    }
                 }
             }
 
             override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
                 Log.w("GeminiLive", "WebSocket error: ${t.message}")
-                onError(t.message ?: "Gemini Live WebSocket closed")
+                if (!closed) onError(t.message ?: "Gemini Live WebSocket closed")
+                if (!completionDeferred.isCompleted) completionDeferred.complete(currentTranscript())
+            }
+
+            override fun onClosed(ws: WebSocket, code: Int, reason: String) {
+                if (!completionDeferred.isCompleted) completionDeferred.complete(currentTranscript())
             }
         })
         return true
     }
 
+    /** Accumulates raw 16kHz PCM16LE frames and dispatches crisp ~100ms (3200-byte) chunks. */
     fun sendPcmChunk(pcm16Le: ByteArray) {
-        val ws = webSocket ?: return
-        if (!setupComplete || pcm16Le.isEmpty()) return
+        if (closed || pcm16Le.isEmpty()) return
+        var batch: ByteArray? = null
+        synchronized(lock) {
+            pcmAccumulator.write(pcm16Le)
+            if (pcmAccumulator.size() >= 3200) {
+                batch = pcmAccumulator.toByteArray()
+                pcmAccumulator.reset()
+            }
+        }
+        val ready = batch ?: return
+        dispatchOrQueueChunk(ready)
+    }
+
+    private fun dispatchOrQueueChunk(chunk: ByteArray) {
+        val ws = webSocket
+        val canSendNow: Boolean
+        synchronized(lock) {
+            canSendNow = setupComplete && ws != null && !closed
+            if (!canSendNow) {
+                if (preSetupQueue.size >= 40) preSetupQueue.removeFirst()
+                preSetupQueue.addLast(chunk)
+                return
+            }
+        }
+        sendPcmChunkInternal(ws!!, chunk)
+    }
+
+    private fun sendPcmChunkInternal(ws: WebSocket, pcm16Le: ByteArray) {
         val b64 = Base64.encodeToString(pcm16Le, Base64.NO_WRAP)
         val msg = buildJsonObject {
             put("realtimeInput", buildJsonObject {
@@ -354,13 +460,42 @@ class GeminiLiveSession(
         ws.send(msg)
     }
 
-    fun currentTranscript(): String = synchronized(transcriptBuffer) { transcriptBuffer.toString().trim() }
+    fun currentTranscript(): String {
+        val committed = synchronized(committedBuffer) { committedBuffer.toString().trim() }
+        val interim = interimSegment.trim()
+        return listOf(committed, interim).filter { it.isNotBlank() }.joinToString(" ").trim()
+    }
+
+    suspend fun finishAndAwaitTranscript(timeoutMs: Long = 900L): String {
+        if (closed) return currentTranscript()
+        var tail: ByteArray? = null
+        synchronized(lock) {
+            if (pcmAccumulator.size() > 0) {
+                tail = pcmAccumulator.toByteArray()
+                pcmAccumulator.reset()
+            }
+        }
+        tail?.let { dispatchOrQueueChunk(it) }
+        val ws = webSocket
+        if (ws != null && setupComplete) {
+            runCatching { ws.send("""{"realtimeInput":{"audioStreamEnd":true}}""") }
+            kotlinx.coroutines.withTimeoutOrNull(timeoutMs) {
+                completionDeferred.await()
+            }
+        }
+        finishAndClose()
+        return currentTranscript()
+    }
 
     fun finishAndClose() {
+        closed = true
         runCatching {
             webSocket?.close(1000, "capture_done")
         }
         webSocket = null
         setupComplete = false
+        if (!completionDeferred.isCompleted) {
+            completionDeferred.complete(currentTranscript())
+        }
     }
 }

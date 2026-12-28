@@ -22,14 +22,8 @@ android {
         minSdk = 26
         // Android 16 (API 36): current stable target — Play-policy compliant for 2026.
         targetSdk = 36
-        versionCode = 4300
-        versionName = "2.0.0-flowlolo"
-        ndk {
-            abiFilters.clear()
-            // PACKAGED native libs: arm64 (64-bit) + armv7 (32-bit) — dono real-phone ABIs.
-            // .so files are PREBUILT in jniLibs (no NDK needed at build time).
-            abiFilters.addAll(listOf("arm64-v8a", "armeabi-v7a"))
-        }
+        versionCode = 4400
+        versionName = "2.1.0-flowlolo"
         androidResources {
             localeFilters.addAll(listOf("en", "hi"))
         }
@@ -39,14 +33,14 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = true
-            isShrinkResources = false
+            isShrinkResources = true
             isDebuggable = false
             isJniDebuggable = false
             signingConfig = signingConfigs.getByName("debug")
         }
         create("nouserlib") { // same as release, but does not allow the user to provide a library
             isMinifyEnabled = true
-            isShrinkResources = false
+            isShrinkResources = true
             isDebuggable = false
             isJniDebuggable = false
             signingConfig = signingConfigs.getByName("debug")
@@ -77,9 +71,21 @@ android {
             }
             variant.outputs.forEach { output ->
                 if (output is com.android.build.api.variant.impl.VariantOutputImpl) {
-                    output.outputFileName = "FlowLoLo_${defaultConfig.versionName}-${variant.buildType}.apk"
+                    val abiTag = output.filters
+                        .firstOrNull { it.filterType == com.android.build.api.variant.FilterConfiguration.FilterType.ABI }
+                        ?.identifier ?: "universal"
+                    output.outputFileName = "FlowLoLo_${defaultConfig.versionName}-${variant.buildType}-${abiTag}.apk"
                 }
             }
+        }
+    }
+
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a")
+            isUniversalApk = true
         }
     }
 
@@ -89,11 +95,10 @@ android {
         compose = true
     }
 
-    // NATIVE CODE: PREBUILT (no NDK needed on the build machine!)
+    // NATIVE CODE: PREBUILT — uncompressed & 16KB page-aligned in APK so Android mmap's .so directly (saves ~50MB disk on device!)
     packaging {
         jniLibs {
-            // shrinks APK by 3 MB, zipped size unchanged
-            useLegacyPackaging = true
+            useLegacyPackaging = false
         }
         resources {
             excludes += setOf("/META-INF/{AL2.0,LGPL2.1}", "META-INF/INDEX.LIST", "META-INF/DEPENDENCIES")

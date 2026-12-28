@@ -13,7 +13,7 @@ import com.flowlolo.keyboard.latin.R
 import kotlinx.coroutines.flow.MutableStateFlow
 
 /**
- * Clean Java-callable bridge connecting LatinIME (Java) & KeyboardSwitcher (Kotlin)
+ * Crash-safe Java-callable bridge connecting LatinIME (Java) & KeyboardSwitcher (Kotlin)
  * to FlowLoLoEngineRuntime and FlowLoLoImeOverlay Compose host.
  */
 object FlowLoLoImeBridge {
@@ -30,32 +30,39 @@ object FlowLoLoImeBridge {
     fun attachOverlay(ime: LatinIME, rootView: View) {
         if ("robolectric".equals(Build.FINGERPRINT, ignoreCase = true)) return
         val composeView = rootView.findViewById<ComposeView>(R.id.flowlolo_compose_overlay) ?: return
-        val owner = ImeComposeLifecycleOwner()
-        lifecycleOwner?.onDestroy()
-        lifecycleOwner = owner
 
+        val owner = lifecycleOwner ?: ImeComposeLifecycleOwner().also { lifecycleOwner = it }
         val decorView = ime.window?.window?.decorView
-        owner.attachTo(decorView, composeView)
+        owner.attachTo(decorView, rootView, composeView)
+        if (ime.isInputViewShown) {
+            owner.onWindowShown()
+        }
 
         val runtime = FlowLoLoEngineRuntime.getInstance(ime)
-        val isDark = (ime.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-            Configuration.UI_MODE_NIGHT_YES
-        val themePreset = FlowLoLoPrefs.snapshot.value.themePreset
-        val useDarkSurface = when (themePreset) {
-            FlowLoLoConfig.KeyboardThemePreset.MINT_GLASS -> false
-            FlowLoLoConfig.KeyboardThemePreset.DEEP_INDIGO -> true
-            FlowLoLoConfig.KeyboardThemePreset.AUTO -> isDark
-        }
 
         composeView.setContent {
             val showingEmoji by isEmojiPanelOpen.collectAsState()
+            val settings by FlowLoLoPrefs.snapshot.collectAsState()
+            val isSystemDark = (ime.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+                Configuration.UI_MODE_NIGHT_YES
+            val useDarkSurface = when (settings.themePreset) {
+                FlowLoLoConfig.KeyboardThemePreset.MINT_GLASS -> false
+                FlowLoLoConfig.KeyboardThemePreset.DEEP_INDIGO -> true
+                FlowLoLoConfig.KeyboardThemePreset.AUTO -> isSystemDark
+            }
             FlowLoLoImeOverlay(
                 runtime = runtime,
                 isDarkSurface = useDarkSurface,
                 isShowingEmojiView = showingEmoji,
-                onInsertEmoji = { emoji -> ime.onTextInput(emoji) },
+                onInsertEmoji = { emoji -> runCatching { ime.onTextInput(emoji) } },
                 onSwitchVoiceOnlyUi = { voiceOnly ->
-                    KeyboardSwitcher.getInstance().setVoiceOnlyKeyboardHidden(voiceOnly)
+                    runCatching { KeyboardSwitcher.getInstance().setVoiceOnlyKeyboardHidden(voiceOnly) }
+                },
+                onOpenClipboard = {
+                    runCatching { KeyboardSwitcher.getInstance().onToggleKeyboard(KeyboardSwitcher.KeyboardSwitchState.CLIPBOARD) }
+                },
+                onOpenEmoji = {
+                    runCatching { KeyboardSwitcher.getInstance().onToggleKeyboard(KeyboardSwitcher.KeyboardSwitchState.EMOJI) }
                 }
             )
         }
@@ -71,7 +78,7 @@ object FlowLoLoImeBridge {
             editorInfoProvider = { ime.currentInputEditorInfo }
         )
         val isVoiceOnly = FlowLoLoPrefs.snapshot.value.voiceMode == FlowLoLoConfig.VoiceEngineMode.VOICE_ONLY
-        KeyboardSwitcher.getInstance().setVoiceOnlyKeyboardHidden(isVoiceOnly)
+        runCatching { KeyboardSwitcher.getInstance().setVoiceOnlyKeyboardHidden(isVoiceOnly) }
     }
 
     @JvmStatic

@@ -168,11 +168,11 @@ fun FlowLoLoHelpTab(
                     FilledTonalButton(
                         onClick = {
                             runCatching {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/916205557860")))
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(FlowLoLoConfig.RK_WHATSAPP_GROUP_URL)))
                             }
                         },
                         modifier = Modifier.weight(1f)
-                    ) { Text("WhatsApp Support") }
+                    ) { Text("WhatsApp Community") }
                     OutlinedButton(
                         onClick = {
                             runCatching {

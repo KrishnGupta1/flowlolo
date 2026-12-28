@@ -125,6 +125,13 @@ SPDX-License-Identifier: Apache-2.0 AND GPL-3.0-only
             android:theme="@style/TransparentActivityTheme" android:excludeFromRecents="true" android:noHistory="true"
             android:windowSoftInputMode="adjustResize|stateAlwaysVisible" android:configChanges="orientation|screenSize"/>
 
+        <receiver android:name="com.flowlolo.keyboard.flowlolo.FlowLoLoStopMicReceiver"
+                android:exported="false">
+            <intent-filter>
+                <action android:name="com.flowlolo.keyboard.action.STOP_VOICE_FGS" />
+            </intent-filter>
+        </receiver>
+
         <!-- Broadcast receivers -->
         <receiver android:name="SystemBroadcastReceiver"
                 android:exported="true">
@@ -166,6 +173,17 @@ SPDX-License-Identifier: Apache-2.0 AND GPL-3.0-only
             <!-- changed to * as it's supposed to help with finding other keyboard apps, see https://github.com/HeliBorg/HeliBoard/issues/1340 -->
             <!--<action android:name="android.view.InputMethod" />-->
             <action android:name="*" />
+        </intent>
+
+        <!-- Android 11-16 package visibility for built-in SpeechRecognizer and TextToSpeech -->
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+        <intent>
+            <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>
 
         <!-- To detect names of installed apps -->

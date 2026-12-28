@@ -38,6 +38,25 @@ class EditorClassifierAndRouterTest {
         val chrome = EditorClassifier.classify("com.android.chrome", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT, 0, null, false)
         assertEquals(EditorCategory.BROWSER_SEARCH, chrome.category)
         assertTrue(chrome.isWebViewOrBrowser)
+
+        val ytSearch = EditorClassifier.classify(
+            packageName = "com.google.android.youtube",
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
+            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH,
+            privateImeOptions = "custom_flag=nm_search",
+            globalIncognito = false
+        )
+        assertFalse(ytSearch.noMicAllowed)
+        assertEquals(EditorCategory.BROWSER_SEARCH, ytSearch.category)
+
+        val launcherSearch = EditorClassifier.classify(
+            packageName = "com.android.launcher3",
+            inputType = InputType.TYPE_NULL,
+            imeOptions = 0,
+            privateImeOptions = null,
+            globalIncognito = false
+        )
+        assertFalse(launcherSearch.noMicAllowed)
     }
 
     @Test

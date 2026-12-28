@@ -2,6 +2,7 @@ package com.flowlolo.keyboard.flowlolo
 
 import android.app.ForegroundServiceStartNotAllowedException
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -11,9 +12,21 @@ import androidx.core.app.ServiceCompat
 import com.flowlolo.keyboard.latin.utils.Log
 
 /**
- * Android 14/15/16 compliant microphone foreground service (foregroundServiceType="microphone").
- * Used during Live Voice / Hands-Free dictation sessions so capture keeps working seamlessly
- * and gives the user an immediate one-tap Stop notification control.
+ * Safe notification Stop-Mic action receiver usable without starting a ForegroundService
+ * from inside an InputMethodService (avoids Android 14/15/16 ForegroundServiceDidNotStartInTimeException).
+ */
+class FlowLoLoStopMicReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent?) {
+        Log.i("FlowLoLoStopMic", "Stop Mic requested via notification")
+        VoiceCaptureForegroundService.onStopRequested?.invoke()
+        FlowLoLoNotifications.cancel(context, FlowLoLoNotifications.NOTIF_ID_VOICE_SESSION)
+        VoiceCaptureForegroundService.stopSafely(context)
+    }
+}
+
+/**
+ * Android 14/15/16 compliant microphone foreground service (kept strictly safe if invoked from Activity;
+ * inside active IME windows, AudioRecord runs directly without risking background FGS crashes).
  */
 class VoiceCaptureForegroundService : Service() {
 
@@ -46,12 +59,25 @@ class VoiceCaptureForegroundService : Service() {
                     isRunning = true
                 } catch (e: Exception) {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && e is ForegroundServiceStartNotAllowedException) {
-                        Log.w(TAG, "Foreground service start not allowed in background", e)
+                        Log.w(TAG, "Microphone FGS blocked in background", e)
                     } else {
-                        Log.w(TAG, "Unable to enter microphone FGS", e)
+                        Log.w(TAG, "Microphone FGS failed; falling back to notification only", e)
+                    }
+                    // On Android O+, must call startForeground before stopSelf if started via startForegroundService
+                    // to prevent ForegroundServiceDidNotStartInTimeException killing the IME process!
+                    runCatching {
+                        val fallbackType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                        } else 0
+                        ServiceCompat.startForeground(
+                            this,
+                            FlowLoLoNotifications.NOTIF_ID_VOICE_SESSION,
+                            notification,
+                            fallbackType
+                        )
                     }
                     isRunning = false
-                    stopSelf()
+                    stopSelfSafely()
                 }
             }
         }
@@ -83,6 +109,15 @@ class VoiceCaptureForegroundService : Service() {
         @Volatile
         var onStopRequested: (() -> Unit)? = null
 
+        fun showActiveMicNotificationSafely(context: Context, title: String, subtitle: String) {
+            FlowLoLoNotifications.showVoiceSessionNotification(context, title, subtitle)
+        }
+
+        fun dismissActiveMicNotificationSafely(context: Context) {
+            FlowLoLoNotifications.cancel(context, FlowLoLoNotifications.NOTIF_ID_VOICE_SESSION)
+            stopSafely(context)
+        }
+
         fun startSafely(context: Context, title: String, subtitle: String): Boolean {
             return runCatching {
                 val intent = Intent(context, VoiceCaptureForegroundService::class.java).apply {
@@ -103,6 +138,7 @@ class VoiceCaptureForegroundService : Service() {
         }
 
         fun stopSafely(context: Context) {
+            dismissActiveMicNotificationSafely(context)
             runCatching {
                 context.stopService(Intent(context, VoiceCaptureForegroundService::class.java))
             }

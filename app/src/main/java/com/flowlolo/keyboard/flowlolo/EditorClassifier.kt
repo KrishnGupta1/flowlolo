@@ -59,27 +59,27 @@ object EditorClassifier {
         val inputClass = inputType and InputType.TYPE_MASK_CLASS
         val variation = inputType and InputType.TYPE_MASK_VARIATION
 
-        val isPassword = when (inputClass) {
+        val isMaskedPassword = when (inputClass) {
             InputType.TYPE_CLASS_TEXT -> variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
-                variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD ||
-                variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
             InputType.TYPE_CLASS_NUMBER -> variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD
             else -> false
         }
 
-        val noMicPrivate = privateImeOptions?.contains("nm") == true ||
-            privateImeOptions?.contains("noMicrophoneKey") == true
-        val noMicAllowed = isPassword || noMicPrivate || inputType == InputType.TYPE_NULL
+        val noMicAllowed = isMaskedPassword
 
         val noLearningFlag = (imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0
-        val isIncognito = globalIncognito || noLearningFlag || isPassword
+        val isIncognito = globalIncognito || noLearningFlag || isMaskedPassword
+
+        val isSearchLike = (imeOptions and EditorInfo.IME_MASK_ACTION) == EditorInfo.IME_ACTION_SEARCH ||
+            variation == InputType.TYPE_TEXT_VARIATION_FILTER ||
+            variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
 
         val category = when {
             pkg in CHAT_PACKAGES -> EditorCategory.MESSAGING
             pkg in EMAIL_PACKAGES || variation == InputType.TYPE_TEXT_VARIATION_EMAIL_SUBJECT ||
                 variation == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS -> EditorCategory.EMAIL_WORK
-            pkg in BROWSER_PACKAGES || variation == InputType.TYPE_TEXT_VARIATION_URI ||
-                variation == InputType.TYPE_TEXT_VARIATION_FILTER -> EditorCategory.BROWSER_SEARCH
+            pkg in BROWSER_PACKAGES || isSearchLike || variation == InputType.TYPE_TEXT_VARIATION_URI -> EditorCategory.BROWSER_SEARCH
             pkg in NOTES_PACKAGES -> EditorCategory.NOTES_DOCS
             else -> EditorCategory.GENERAL
         }
@@ -89,7 +89,7 @@ object EditorClassifier {
 
         return EditorClassification(
             packageName = pkg,
-            isPasswordOrRestricted = isPassword,
+            isPasswordOrRestricted = isMaskedPassword,
             isIncognito = isIncognito,
             noMicAllowed = noMicAllowed,
             isWebViewOrBrowser = isWebView,

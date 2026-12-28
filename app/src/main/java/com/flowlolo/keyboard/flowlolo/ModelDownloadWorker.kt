@@ -107,14 +107,112 @@ class ModelDownloadWorker(
 
     private suspend fun downloadAndInstallModel(spec: SpeechModelSpec, root: File, notify: Boolean) {
         val downloadsDir = File(root, "_downloads").apply { mkdirs() }
-        val partFile = File(downloadsDir, "${spec.id}.part")
         val tmpDir = File(root, "${spec.id}.tmp")
         val targetDir = File(root, spec.id)
 
+        var totalBytesUsed = spec.expectedSizeBytes
+        var usedTarBz2Fallback = false
+
+        if (spec.format == ArchiveFormat.MULTI_FILE && spec.directFiles.isNotEmpty()) {
+            val directRes = runCatching {
+                if (tmpDir.exists()) tmpDir.deleteRecursively()
+                tmpDir.mkdirs()
+                val grandTotal = spec.directFiles.sumOf { it.sizeBytes }.coerceAtLeast(spec.expectedSizeBytes)
+                var baseDownloaded = 0L
+                for (df in spec.directFiles) {
+                    val partFile = File(downloadsDir, "${spec.id}_${df.fileName}.part")
+                    downloadUrlToFileWithResume(
+                        url = df.url,
+                        partFile = partFile,
+                        expectedFileBytes = df.sizeBytes,
+                        baseBytes = baseDownloaded,
+                        grandTotalBytes = grandTotal,
+                        spec = spec,
+                        notify = notify
+                    )
+                    val dest = File(tmpDir, df.fileName)
+                    if (!partFile.renameTo(dest)) {
+                        partFile.copyTo(dest, overwrite = true)
+                        partFile.delete()
+                    }
+                    baseDownloaded += dest.length()
+                }
+                totalBytesUsed = baseDownloaded
+            }
+            if (directRes.isFailure) {
+                val err = directRes.exceptionOrNull()
+                if (spec.fallbackUrl.isNullOrBlank()) throw err ?: IllegalStateException("Direct download failed")
+                android.util.Log.w("ModelDownloadWorker", "Direct HF download failed, using mirror fallback", err)
+                if (tmpDir.exists()) tmpDir.deleteRecursively()
+                usedTarBz2Fallback = true
+            }
+        }
+
+        if (spec.format != ArchiveFormat.MULTI_FILE || usedTarBz2Fallback) {
+            val archiveUrl = if (usedTarBz2Fallback) spec.fallbackUrl!! else spec.downloadUrl
+            val partFile = File(downloadsDir, "${spec.id}.part")
+            downloadUrlToFileWithResume(
+                url = archiveUrl,
+                partFile = partFile,
+                expectedFileBytes = spec.expectedSizeBytes,
+                baseBytes = 0L,
+                grandTotalBytes = spec.expectedSizeBytes,
+                spec = spec,
+                notify = notify
+            )
+            if (isStopped) throw InterruptedException("Cancelled")
+            if (tmpDir.exists()) tmpDir.deleteRecursively()
+            tmpDir.mkdirs()
+
+            if (notify) {
+                setForegroundSafely("Verifying ${spec.displayName}", "Unpacking speech model...", 94, true)
+            }
+
+            when {
+                spec.format == ArchiveFormat.SINGLE_FILE -> {
+                    val outFile = File(tmpDir, "silero_vad.int8.onnx")
+                    partFile.copyTo(outFile, overwrite = true)
+                }
+                else -> {
+                    extractTarBz2Safely(partFile, tmpDir)
+                }
+            }
+            totalBytesUsed = partFile.length()
+            partFile.delete()
+        }
+
+        if (notify) {
+            setForegroundSafely("Verifying ${spec.displayName}", "Finalizing weights...", 97, true)
+        }
+
+        if (!ModelCatalog.isDirectoryValid(spec, tmpDir)) {
+            tmpDir.deleteRecursively()
+            throw IllegalStateException("Model files failed verification for ${spec.displayName}")
+        }
+
+        val sha = sha256OfPrimaryOnnx(tmpDir)
+        File(tmpDir, ModelCatalog.VERIFIED_MARKER).writeText("id=${spec.id}\nsha256=$sha\nsize=$totalBytesUsed\n")
+
+        if (targetDir.exists()) targetDir.deleteRecursively()
+        if (!tmpDir.renameTo(targetDir)) {
+            tmpDir.copyRecursively(targetDir, overwrite = true)
+            tmpDir.deleteRecursively()
+        }
+    }
+
+    private suspend fun downloadUrlToFileWithResume(
+        url: String,
+        partFile: File,
+        expectedFileBytes: Long,
+        baseBytes: Long,
+        grandTotalBytes: Long,
+        spec: SpeechModelSpec,
+        notify: Boolean
+    ) {
         val existingBytes = if (partFile.exists()) partFile.length() else 0L
         val reqBuilder = Request.Builder()
-            .url(spec.downloadUrl)
-            .header("User-Agent", "FlowLoLo-Android/2.0")
+            .url(url)
+            .header("User-Agent", "FlowLoLo-Android/2.1")
         if (existingBytes > 0L) {
             reqBuilder.header("Range", "bytes=$existingBytes-")
         }
@@ -125,105 +223,73 @@ class ModelDownloadWorker(
                 throw IllegalStateException("Server returned HTTP $code for ${spec.displayName}")
             }
 
-            if (code == 416 && existingBytes >= spec.expectedSizeBytes) {
-                // Already fully downloaded
+            if (code == 416 && existingBytes >= expectedFileBytes) {
+                return
+            }
+            val append = (code == 206)
+            val body = resp.body ?: throw IllegalStateException("Empty download body")
+            val fileTotal = if (append) {
+                existingBytes + body.contentLength().coerceAtLeast(0L)
             } else {
-                val append = (code == 206)
-                val body = resp.body ?: throw IllegalStateException("Empty download body")
-                val expectedTotal = if (append) {
-                    existingBytes + body.contentLength().coerceAtLeast(0L)
-                } else {
-                    body.contentLength().takeIf { it > 0L } ?: spec.expectedSizeBytes
-                }
+                body.contentLength().takeIf { it > 0L } ?: expectedFileBytes
+            }
+            val expectedGrandTotal = maxOf(grandTotalBytes, baseBytes + fileTotal)
 
-                if (!append && partFile.exists()) partFile.delete()
+            if (!append && partFile.exists()) partFile.delete()
 
-                var downloaded = if (append) existingBytes else 0L
-                var lastReportMs = 0L
+            var downloaded = if (append) existingBytes else 0L
+            var lastReportMs = 0L
 
-                body.byteStream().use { input ->
-                    FileOutputStream(partFile, append).use { output ->
-                        val buffer = ByteArray(64 * 1024)
-                        while (true) {
-                            if (isStopped) throw InterruptedException("Cancelled")
-                            val read = input.read(buffer)
-                            if (read < 0) break
-                            output.write(buffer, 0, read)
-                            downloaded += read
+            body.byteStream().use { input ->
+                java.io.BufferedOutputStream(FileOutputStream(partFile, append), 256 * 1024).use { output ->
+                    val buffer = ByteArray(256 * 1024)
+                    while (true) {
+                        if (isStopped) throw InterruptedException("Cancelled")
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        output.write(buffer, 0, read)
+                        downloaded += read
 
-                            val now = System.currentTimeMillis()
-                            if (notify && now - lastReportMs >= 400L) {
-                                lastReportMs = now
-                                val pct = if (expectedTotal > 0L) {
-                                    ((downloaded * 90L) / expectedTotal).toInt().coerceIn(0, 90)
-                                } else {
-                                    0
-                                }
-                                val dlMb = (downloaded / 1_048_576L).toInt()
-                                val totMb = (expectedTotal / 1_048_576L).toInt().coerceAtLeast(1)
-                                setProgressAsync(
-                                    Data.Builder()
-                                        .putString(KEY_MODEL_ID, spec.id)
-                                        .putInt(KEY_PERCENT, pct)
-                                        .putInt(KEY_DL_MB, dlMb)
-                                        .putInt(KEY_TOTAL_MB, totMb)
-                                        .build()
-                                )
-                                setForegroundSafely(
-                                    "Downloading ${spec.displayName}",
-                                    "$dlMb / $totMb MB ($pct%)",
-                                    pct,
-                                    false
-                                )
+                        val now = System.currentTimeMillis()
+                        if (notify && now - lastReportMs >= 1_200L) {
+                            lastReportMs = now
+                            val combined = baseBytes + downloaded
+                            val pct = if (expectedGrandTotal > 0L) {
+                                ((combined * 92L) / expectedGrandTotal).toInt().coerceIn(0, 92)
+                            } else {
+                                0
                             }
+                            val dlMb = (combined / 1_048_576L).toInt()
+                            val totMb = (expectedGrandTotal / 1_048_576L).toInt().coerceAtLeast(1)
+                            setProgressAsync(
+                                Data.Builder()
+                                    .putString(KEY_MODEL_ID, spec.id)
+                                    .putInt(KEY_PERCENT, pct)
+                                    .putInt(KEY_DL_MB, dlMb)
+                                    .putInt(KEY_TOTAL_MB, totMb)
+                                    .build()
+                            )
+                            setForegroundSafely(
+                                "Downloading ${spec.displayName}",
+                                "$dlMb / $totMb MB ($pct%)",
+                                pct,
+                                false
+                            )
                         }
                     }
+                    output.flush()
                 }
             }
         }
-
-        if (isStopped) throw InterruptedException("Cancelled")
-        if (tmpDir.exists()) tmpDir.deleteRecursively()
-        tmpDir.mkdirs()
-
-        if (notify) {
-            setForegroundSafely("Verifying ${spec.displayName}", "Unpacking speech model...", 94, true)
-        }
-
-        when (spec.format) {
-            ArchiveFormat.SINGLE_FILE -> {
-                val outFile = File(tmpDir, "silero_vad.int8.onnx")
-                partFile.copyTo(outFile, overwrite = true)
-            }
-            ArchiveFormat.TAR_BZ2 -> {
-                extractTarBz2Safely(partFile, tmpDir)
-            }
-        }
-
-        if (!ModelCatalog.isDirectoryValid(spec, tmpDir)) {
-            tmpDir.deleteRecursively()
-            partFile.delete()
-            throw IllegalStateException("Extracted model files failed verification for ${spec.displayName}")
-        }
-
-        val sha = sha256OfPrimaryOnnx(tmpDir)
-        File(tmpDir, ModelCatalog.VERIFIED_MARKER).writeText("id=${spec.id}\nsha256=$sha\nsize=${partFile.length()}\n")
-
-        if (targetDir.exists()) targetDir.deleteRecursively()
-        if (!tmpDir.renameTo(targetDir)) {
-            tmpDir.copyRecursively(targetDir, overwrite = true)
-            tmpDir.deleteRecursively()
-        }
-        partFile.delete()
     }
 
     private fun extractTarBz2Safely(archive: File, destDir: File) {
         val canonicalRoot = destDir.canonicalPath + File.separator
         FileInputStream(archive).use { fis ->
-            BufferedInputStream(fis, 64 * 1024).use { bis ->
-                BZip2CompressorInputStream(bis).use { bzIn ->
+            BufferedInputStream(fis, 256 * 1024).use { bis ->
+                BZip2CompressorInputStream(bis, true).use { bzIn ->
                     TarArchiveInputStream(bzIn).use { tarIn ->
-                        val buf = ByteArray(64 * 1024)
+                        val buf = ByteArray(256 * 1024)
                         while (true) {
                             if (isStopped) throw InterruptedException("Cancelled")
                             val entry = tarIn.nextEntry ?: break
@@ -292,8 +358,10 @@ class ModelDownloadWorker(
 
         private val httpClient: OkHttpClient by lazy {
             OkHttpClient.Builder()
-                .connectTimeout(25, TimeUnit.SECONDS)
-                .readTimeout(60, TimeUnit.SECONDS)
+                .connectTimeout(20, TimeUnit.SECONDS)
+                .readTimeout(45, TimeUnit.SECONDS)
+                .retryOnConnectionFailure(true)
+                .connectionPool(okhttp3.ConnectionPool(6, 3, TimeUnit.MINUTES))
                 .followRedirects(true)
                 .build()
         }

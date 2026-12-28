@@ -16,38 +16,49 @@ import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 
 /**
- * Rock-solid Android 14/15/16 InputMethodService Lifecycle/SavedState/ViewModel host for ComposeView.
- * Attaches all ViewTree owners onto both the IME Window decorView and ComposeView,
- * strictly performs SavedStateRegistry attach+restore in INITIALIZED state, and toggles cleanly between
- * CREATED <-> RESUMED so background animation frame clocks consume zero battery when hidden.
+ * Persistent InputMethodService Lifecycle/SavedState/ViewModel host for ComposeView.
+ *
+ * Crucial stability fix: Android's InputMethodService reuses the same Window `decorView` across
+ * theme switches, orientation changes, and `setInputView` rebuilds, and Compose attaches a
+ * `WindowRecomposer` directly onto `decorView`. Destroying or nulling the `LifecycleOwner` during
+ * view rebuilds cancels `WindowRecomposer` permanently and crashes the IME on subsequent opens.
+ * Therefore we keep ONE persistent owner attached across the service lifetime, transition cleanly
+ * between CREATED <-> RESUMED on window show/hide, dispose each ComposeView independently via
+ * DisposeOnDetachedFromWindow, and only transition to DESTROYED inside LatinIME.onDestroy().
  */
 class ImeComposeLifecycleOwner : LifecycleOwner, ViewModelStoreOwner, SavedStateRegistryOwner {
 
     private val lifecycleRegistry = LifecycleRegistry(this)
     private val savedStateController = SavedStateRegistryController.create(this)
     private val store = ViewModelStore()
-    private var attachedDecorView: View? = null
 
     override val lifecycle: Lifecycle get() = lifecycleRegistry
     override val viewModelStore: ViewModelStore get() = store
     override val savedStateRegistry: SavedStateRegistry get() = savedStateController.savedStateRegistry
 
-    fun attachTo(decorView: View?, composeView: ComposeView) {
+    fun attachTo(decorView: View?, rootView: View?, composeView: ComposeView) {
+        if (lifecycleRegistry.currentState == Lifecycle.State.DESTROYED) {
+            return
+        }
         if (lifecycleRegistry.currentState == Lifecycle.State.INITIALIZED) {
             savedStateController.performAttach()
             savedStateController.performRestore(null)
             lifecycleRegistry.currentState = Lifecycle.State.CREATED
         }
         decorView?.let { dv ->
-            attachedDecorView = dv
             dv.setViewTreeLifecycleOwner(this)
             dv.setViewTreeViewModelStoreOwner(this)
             dv.setViewTreeSavedStateRegistryOwner(this)
         }
+        rootView?.let { rv ->
+            rv.setViewTreeLifecycleOwner(this)
+            rv.setViewTreeViewModelStoreOwner(this)
+            rv.setViewTreeSavedStateRegistryOwner(this)
+        }
         composeView.setViewTreeLifecycleOwner(this)
         composeView.setViewTreeViewModelStoreOwner(this)
         composeView.setViewTreeSavedStateRegistryOwner(this)
-        composeView.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool)
+        composeView.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
     }
 
     fun onWindowShown() {
@@ -65,14 +76,12 @@ class ImeComposeLifecycleOwner : LifecycleOwner, ViewModelStoreOwner, SavedState
     }
 
     fun onDestroy() {
-        attachedDecorView?.let { dv ->
-            dv.setViewTreeLifecycleOwner(null)
-            dv.setViewTreeViewModelStoreOwner(null)
-            dv.setViewTreeSavedStateRegistryOwner(null)
-        }
-        attachedDecorView = null
-        if (lifecycleRegistry.currentState != Lifecycle.State.DESTROYED) {
-            lifecycleRegistry.currentState = Lifecycle.State.DESTROYED
+        runCatching {
+            if (lifecycleRegistry.currentState != Lifecycle.State.DESTROYED &&
+                lifecycleRegistry.currentState != Lifecycle.State.INITIALIZED
+            ) {
+                lifecycleRegistry.currentState = Lifecycle.State.DESTROYED
+            }
         }
         store.clear()
     }

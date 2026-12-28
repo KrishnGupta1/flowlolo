@@ -47,6 +47,7 @@ data class FlowLoLoSettings(
     val groqTtsVoice: String = "troy",
 
     val geminiModel: String = "gemini-3.5-flash-lite",
+    val geminiSttModel: String = "gemini-transcribe-1",
     val geminiLiveModel: String = "gemini-live-1",
     val geminiTtsModel: String = "gemini-3.8-flash-lite-tts",
 
@@ -109,6 +110,7 @@ object FlowLoLoPrefs {
         val GROQ_TTS_VOICE = stringPreferencesKey("groq_tts_voice")
 
         val GEMINI_MODEL = stringPreferencesKey("gemini_model")
+        val GEMINI_STT_MODEL = stringPreferencesKey("gemini_stt_model")
         val GEMINI_LIVE_MODEL = stringPreferencesKey("gemini_live_model")
         val GEMINI_TTS_MODEL = stringPreferencesKey("gemini_tts_model")
 
@@ -206,12 +208,17 @@ object FlowLoLoPrefs {
             ttsProvider = parseEnum(p[Keys.TTS_PROVIDER], TtsProvider.entries.toTypedArray(), TtsProvider.ANDROID_SYSTEM),
 
             groqSttModel = p[Keys.GROQ_STT_MODEL] ?: "whisper-large-v3-turbo",
-            groqLlmModel = p[Keys.GROQ_LLM_MODEL] ?: "openai/gpt-oss-20b",
+            groqLlmModel = p[Keys.GROQ_LLM_MODEL]?.takeUnless {
+                it == "llama-3.1-8b-instant" || it == "llama-3.3-70b-versatile"
+            } ?: "openai/gpt-oss-20b",
             groqTtsModel = p[Keys.GROQ_TTS_MODEL] ?: "canopylabs/orpheus-v1-english",
             groqTtsVoice = p[Keys.GROQ_TTS_VOICE] ?: "troy",
 
-            geminiModel = p[Keys.GEMINI_MODEL] ?: "gemini-3.5-flash-lite",
-            geminiLiveModel = p[Keys.GEMINI_LIVE_MODEL] ?: "gemini-live-1",
+            geminiModel = p[Keys.GEMINI_MODEL]?.takeUnless { it.contains("2.5") || it.contains("1.5") } ?: "gemini-3.5-flash-lite",
+            geminiSttModel = p[Keys.GEMINI_STT_MODEL] ?: "gemini-transcribe-1",
+            geminiLiveModel = p[Keys.GEMINI_LIVE_MODEL]?.let {
+                if (it == "gemini-4-live") "gemini-live-1" else it
+            } ?: "gemini-live-1",
             geminiTtsModel = p[Keys.GEMINI_TTS_MODEL] ?: "gemini-3.8-flash-lite-tts",
 
             openRouterModel = p[Keys.OPENROUTER_MODEL] ?: "openrouter/free",
@@ -239,7 +246,7 @@ object FlowLoLoPrefs {
             autoFallbackToOffline = p[Keys.AUTO_FALLBACK] ?: true,
             saveRunHistory = p[Keys.SAVE_RUN_HISTORY] ?: true,
             autoLearnCorrections = p[Keys.AUTO_LEARN] ?: true,
-            privacyPolicyMarkdown = p[Keys.PRIVACY_POLICY] ?: FlowLoLoConfig.DEFAULT_PRIVACY_POLICY,
+            privacyPolicyMarkdown = FlowLoLoConfig.DEFAULT_PRIVACY_POLICY,
 
             themePreset = parseEnum(p[Keys.THEME_PRESET], KeyboardThemePreset.entries.toTypedArray(), KeyboardThemePreset.MINT_GLASS),
             heightPreset = parseEnum(p[Keys.HEIGHT_PRESET], KeyboardHeightPreset.entries.toTypedArray(), KeyboardHeightPreset.NORMAL),
@@ -260,6 +267,7 @@ object FlowLoLoPrefs {
         mutable[Keys.GROQ_TTS_VOICE] = s.groqTtsVoice
 
         mutable[Keys.GEMINI_MODEL] = s.geminiModel
+        mutable[Keys.GEMINI_STT_MODEL] = s.geminiSttModel
         mutable[Keys.GEMINI_LIVE_MODEL] = s.geminiLiveModel
         mutable[Keys.GEMINI_TTS_MODEL] = s.geminiTtsModel
 

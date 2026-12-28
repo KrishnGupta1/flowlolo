@@ -21,7 +21,7 @@ object RkTemplatesData {
             """Hi [Brand Name] team, I'm Krishn from RK Influventa Media, Ranka. We match AI/tech brands with Instagram micro-creators who can demo your product in Hindi/Hinglish/English.
 We handle sourcing, approvals and reporting — one written brief, no post before your written approval.
 Can I share a short brief format to understand your audience and deliverables? No commitment needed.
-— Team RK Influventa Media | +91 6205557860"""
+— Team RK Influventa Media | rkinfluventamedia.com"""
         ),
         RkTemplate(
             "creator_outreach_dm", 2, "Creator Outreach DM", "\"creator DM likho\"",
@@ -42,7 +42,7 @@ Let me know what works for you.
 Included: creator shortlist with reasons, one written brief, approvals trail, delivery report.
 Not included: scripting/production/paid ads. We don't promise views or sales.
 Fees depend on scope, usage rights and timing — shared in writing before work starts.
-— Krishn Gupta, Founder & CEO | +91 6205557860"""
+— Krishn Gupta, Founder & CEO | rkinfluventamedia.com"""
         ),
         RkTemplate(
             "campaign_brief", 5, "Campaign Brief", "\"brief banao\"",

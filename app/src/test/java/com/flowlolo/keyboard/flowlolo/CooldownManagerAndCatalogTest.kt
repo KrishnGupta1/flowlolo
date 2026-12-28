@@ -66,11 +66,72 @@ class CooldownManagerAndCatalogTest {
 
     @Test
     fun aiCatalogUsesLatestDec2026ModelsOnly() {
-        val allGeminiIds = (AiCatalog.GEMINI_LLM_MODELS + AiCatalog.GEMINI_LIVE_MODELS + AiCatalog.GEMINI_TTS_MODELS)
-            .map { it.id }
+        val allGeminiIds = (
+            AiCatalog.GEMINI_STT_MODELS +
+                AiCatalog.GEMINI_LLM_MODELS +
+                AiCatalog.GEMINI_LIVE_MODELS +
+                AiCatalog.GEMINI_TTS_MODELS
+            ).map { it.id }
         assertFalse(allGeminiIds.any { it.contains("2.5") })
+        assertTrue(AiCatalog.GEMINI_STT_MODELS.any { it.id == "gemini-transcribe-1" })
+        assertTrue(AiCatalog.GEMINI_LIVE_MODELS.any { it.id == "gemini-live-duplex-1" })
+
+        val groqLlmIds = AiCatalog.GROQ_LLM_MODELS.map { it.id }
+        assertFalse(groqLlmIds.any { it.contains("llama-3.1") || it.contains("llama-3.3") })
+        assertTrue(groqLlmIds.contains("openai/gpt-oss-20b"))
+        assertTrue(groqLlmIds.contains("qwen/qwen3.8-27b"))
+
         assertTrue(AiCatalog.GROQ_STT_MODELS.any { it.id == "whisper-large-v3-turbo" })
         assertTrue(AiCatalog.OPENROUTER_LLM_MODELS.any { it.id == "openrouter/free" })
         assertTrue(AiCatalog.OPENROUTER_AUDIO_MODELS.any { it.id.contains("nemotron-3-nano-omni") })
+    }
+
+    @Test
+    fun modelCatalogConfiguresDirectHuggingFaceCdnForWhisper() {
+        val tiny = ModelCatalog.findById("whisper_tiny")!!
+        assertEquals(ArchiveFormat.MULTI_FILE, tiny.format)
+        assertEquals(3, tiny.directFiles.size)
+        assertTrue(tiny.directFiles.all { it.url.startsWith("https://huggingface.co/") })
+        assertTrue(tiny.fallbackUrl?.contains("github.com") == true)
+    }
+
+    @Test
+    fun liveModelRegistryCategorizesFreeOpenRouterGroqAndGeminiModels() {
+        val orJson = """
+            {"data":[
+              {"id":"openrouter/free","name":"Auto Free","architecture":{"input_modalities":["text"]}},
+              {"id":"nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free","name":"Nemotron Omni","architecture":{"input_modalities":["audio","text"]}},
+              {"id":"anthropic/claude-paid","name":"Paid","architecture":{"input_modalities":["text"]}}
+            ]}
+        """.trimIndent()
+        val (orLlm, orAudio) = LiveModelRegistry.parseOpenRouterModelsJson(orJson)
+        assertEquals(1, orLlm.size)
+        assertEquals(1, orAudio.size)
+
+        val groqJson = """
+            {"data":[
+              {"id":"whisper-large-v3-turbo","active":true},
+              {"id":"llama-3.1-8b-instant","active":true},
+              {"id":"openai/gpt-oss-20b","active":true}
+            ]}
+        """.trimIndent()
+        val (groqStt, groqLlm) = LiveModelRegistry.parseGroqModelsJson(groqJson)
+        assertTrue(groqStt.any { it.id == "whisper-large-v3-turbo" })
+        assertTrue(groqLlm.any { it.id == "openai/gpt-oss-20b" })
+        assertFalse(groqLlm.any { it.id.contains("llama-3.1") })
+
+        val gemJson = """
+            {"models":[
+              {"name":"models/gemini-live-1","displayName":"Gemini Live 1","supportedGenerationMethods":["bidiGenerateContent"]},
+              {"name":"models/gemini-transcribe-1","displayName":"Gemini Transcribe 1","supportedGenerationMethods":["generateContent"]},
+              {"name":"models/gemini-2.5-flash","displayName":"Old Flash","supportedGenerationMethods":["generateContent"]},
+              {"name":"models/gemini-3.8-flash-lite-tts","displayName":"Flash TTS","supportedGenerationMethods":["generateContent"]}
+            ]}
+        """.trimIndent()
+        val gem = LiveModelRegistry.parseGeminiModelsJson(gemJson)
+        assertTrue(gem.live.any { it.id == "gemini-live-1" })
+        assertTrue(gem.stt.any { it.id == "gemini-transcribe-1" })
+        assertTrue(gem.tts.any { it.id == "gemini-3.8-flash-lite-tts" })
+        assertFalse(gem.llm.any { it.id.contains("2.5") })
     }
 }

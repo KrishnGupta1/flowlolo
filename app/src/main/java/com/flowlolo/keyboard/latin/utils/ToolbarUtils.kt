@@ -131,7 +131,7 @@ enum class ToolbarMode {
 val toolbarKeyStrings = entries.associateWithTo(EnumMap(ToolbarKey::class.java)) { it.toString().lowercase(Locale.US) }
 
 val defaultToolbarPref by lazy {
-    val default = listOf(SETTINGS, VOICE, CLIPBOARD, UNDO, REDO, SELECT_WORD, COPY, PASTE, LEFT, RIGHT)
+    val default = listOf(SETTINGS, CLIPBOARD, UNDO, REDO, SELECT_WORD, COPY, PASTE, LEFT, RIGHT)
     val others = entries.filterNot { it in default || it == CLOSE_HISTORY }
     default.joinToString(Separators.ENTRY) { it.name + Separators.KV + true } + Separators.ENTRY +
             others.joinToString(Separators.ENTRY) { it.name + Separators.KV + false }
@@ -148,8 +148,25 @@ val defaultClipboardToolbarPref by lazy {
             others.joinToString(Separators.ENTRY) { it.name + Separators.KV + false }
 }
 
-/** add missing keys, typically because a new key has been added */
 fun upgradeToolbarPrefs(prefs: SharedPreferences) {
+    if (!prefs.getBoolean("flowlolo_toolbar_v21_cleaned", false)) {
+        val currentMode = prefs.getString(Settings.PREF_TOOLBAR_MODE, null)
+        prefs.edit {
+            if (currentMode == "EXPANDABLE") {
+                putString(Settings.PREF_TOOLBAR_MODE, Defaults.PREF_TOOLBAR_MODE)
+            }
+            for (prefKey in listOf(Settings.PREF_TOOLBAR_KEYS, Settings.PREF_PINNED_TOOLBAR_KEYS)) {
+                val existing = prefs.getString(prefKey, null) ?: continue
+                val cleaned = existing.split(Separators.ENTRY).joinToString(Separators.ENTRY) { entry ->
+                    if (entry.startsWith("${ToolbarKey.VOICE.name}${Separators.KV}")) {
+                        "${ToolbarKey.VOICE.name}${Separators.KV}false"
+                    } else entry
+                }
+                putString(prefKey, cleaned)
+            }
+            putBoolean("flowlolo_toolbar_v21_cleaned", true)
+        }
+    }
     upgradeToolbarPref(prefs, Settings.PREF_TOOLBAR_KEYS, defaultToolbarPref)
     upgradeToolbarPref(prefs, Settings.PREF_PINNED_TOOLBAR_KEYS, defaultPinnedToolbarPref)
     upgradeToolbarPref(prefs, Settings.PREF_CLIPBOARD_TOOLBAR_KEYS, defaultClipboardToolbarPref)

@@ -2,14 +2,14 @@ package com.flowlolo.keyboard.flowlolo
 
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.sp
 
+/**
+ * FlowLoLo Design Tokens — Modern 2026 Material 3 Frosted Mint + Obsidian Indigo Palette.
+ */
 object FlowLoLoColors {
     val Indigo = Color(FlowLoLoConfig.COLOR_INDIGO)
     val Violet = Color(FlowLoLoConfig.COLOR_VIOLET)
@@ -26,43 +26,41 @@ fun mintContainer(): Color = MaterialTheme.colorScheme.secondaryContainer
 fun readyColor(): Color = FlowLoLoColors.Green
 
 private val LightColors = lightColorScheme(
-    primary = Color(0xFF7C3AED),
+    primary = FlowLoLoColors.Violet,
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFF5F3FF),
-    onPrimaryContainer = Color(0xFF3B0764),
-    secondary = Color(0xFF46745D),
+    primaryContainer = Color(0xFFEDE9FE),
+    onPrimaryContainer = Color(0xFF2E1065),
+    secondary = Color(0xFF16A34A),
     onSecondary = Color.White,
-    secondaryContainer = Color(0xFFE5EEE6),
-    onSecondaryContainer = Color(0xFF143625),
-    background = Color(0xFFF7FAF7),
+    secondaryContainer = Color(0xFFDDF3E6),
+    onSecondaryContainer = Color(0xFF064E3B),
+    tertiary = Color(0xFF0284C7),
+    background = Color(0xFFF3F7F4),
     onBackground = Color(0xFF0F172A),
     surface = Color(0xFFFFFFFF),
     onSurface = Color(0xFF0F172A),
-    surfaceVariant = Color(0xFFE5EEE6),
-    onSurfaceVariant = Color(0xFF475569),
-    outline = Color(0xFFD0DDD3),
-    error = Color(0xFFDC2626),
-    onError = Color.White
+    surfaceVariant = Color(0xFFE5EEE8),
+    onSurfaceVariant = Color(0xFF334155),
+    outline = Color(0xFFCDE0D4)
 )
 
 private val DarkColors = darkColorScheme(
-    primary = Color(0xFFA78BFA),
+    primary = FlowLoLoColors.Lavender,
     onPrimary = Color(0xFF1E1B4B),
-    primaryContainer = Color(0xFF3B0764),
-    onPrimaryContainer = Color(0xFFF5F3FF),
-    secondary = Color(0xFF6EE7B7),
-    onSecondary = Color(0xFF064E3B),
-    secondaryContainer = Color(0xFF28245E),
-    onSecondaryContainer = Color(0xFFE5EEE6),
-    background = Color(0xFF121030),
-    onBackground = Color(0xFFF5F3FF),
-    surface = Color(0xFF1E1B4B),
-    onSurface = Color(0xFFF5F3FF),
-    surfaceVariant = Color(0xFF28245E),
-    onSurfaceVariant = Color(0xFFC4B5FD),
-    outline = Color(0xFF443D92),
-    error = Color(0xFFF87171),
-    onError = Color(0xFF450A0A)
+    primaryContainer = Color(0xFF3B2F80),
+    onPrimaryContainer = Color(0xFFEDE9FE),
+    secondary = Color(0xFF34D399),
+    onSecondary = Color(0xFF022C22),
+    secondaryContainer = Color(0xFF1E3A32),
+    onSecondaryContainer = Color(0xFFA7F3D0),
+    tertiary = Color(0xFF38BDF8),
+    background = Color(0xFF0E1120),
+    onBackground = Color(0xFFF8FAFC),
+    surface = Color(0xFF171B30),
+    onSurface = Color(0xFFF8FAFC),
+    surfaceVariant = Color(0xFF222744),
+    onSurfaceVariant = Color(0xFFCBD5E1),
+    outline = Color(0xFF333B63)
 )
 
 @Composable
@@ -72,15 +70,6 @@ fun FlowLoLoTheme(
 ) {
     MaterialTheme(
         colorScheme = if (darkTheme) DarkColors else LightColors,
-        typography = Typography(
-            headlineSmall = MaterialTheme.typography.headlineSmall.copy(
-                fontWeight = FontWeight.Bold,
-                letterSpacing = (-0.3).sp
-            ),
-            titleMedium = MaterialTheme.typography.titleMedium.copy(
-                fontWeight = FontWeight.SemiBold
-            )
-        ),
         content = content
     )
 }

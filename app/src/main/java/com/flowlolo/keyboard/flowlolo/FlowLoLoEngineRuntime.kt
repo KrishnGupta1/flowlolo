@@ -90,6 +90,12 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
     private val _uiState = MutableStateFlow(FlowLoLoRuntimeUiState())
     val uiState: StateFlow<FlowLoLoRuntimeUiState> = _uiState.asStateFlow()
 
+    private val _audioLevelFlow = MutableStateFlow(0f)
+    val audioLevelFlow: StateFlow<Float> = _audioLevelFlow.asStateFlow()
+
+    private val _elapsedSecondsFlow = MutableStateFlow(0)
+    val elapsedSecondsFlow: StateFlow<Int> = _elapsedSecondsFlow.asStateFlow()
+
     // Active IME callback hooks
     @Volatile
     private var currentEditor: EditorClassification = EditorClassification("", false, false, false, false, EditorCategory.GENERAL, "")
@@ -220,32 +226,37 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
         }
     }
 
+    @Volatile
+    private var usingAndroidSystemThisSession = false
+
     fun startCapture() {
         val settings = FlowLoLoPrefs.snapshot.value
         AudioPlaybackHelper.stopAll()
         systemTts.stop()
+        systemStt.destroyNow()
+        usingAndroidSystemThisSession = false
         aheadChunkJobs.clear()
         aheadTempFiles.forEach { AudioCaptureController.deleteQuietly(it) }
         aheadTempFiles.clear()
 
-        if (settings.speechProvider == FlowLoLoConfig.SpeechProvider.ANDROID_SYSTEM &&
-            !settings.offlineOnly &&
-            settings.voiceMode != FlowLoLoConfig.VoiceEngineMode.ASSISTANT
-        ) {
+        val effectiveSpeech = resolveEffectiveSpeechProvider(settings)
+        if (effectiveSpeech == FlowLoLoConfig.SpeechProvider.ANDROID_SYSTEM) {
             startAndroidSystemSpeech(settings)
             return
         }
 
-        val isGeminiLive = settings.speechProvider == FlowLoLoConfig.SpeechProvider.GEMINI_LIVE &&
+        val isGeminiLive = effectiveSpeech == FlowLoLoConfig.SpeechProvider.GEMINI_LIVE &&
             !settings.offlineOnly &&
             !securePrefs.getApiKey(SecurePrefs.PROVIDER_GEMINI).isNullOrBlank()
 
         if (settings.handsFreeFgsMode || isGeminiLive) {
-            VoiceCaptureForegroundService.startSafely(
+            VoiceCaptureForegroundService.showActiveMicNotificationSafely(
                 appContext,
                 "FlowLoLo Listening",
-                if (isGeminiLive) "Gemini Live WebSocket active · Tap Stop" else "Hands-Free Mic active · Tap Stop"
+                "${effectiveSpeech.shortLabel} active · Tap Stop or Mic when done"
             )
+        } else {
+            VoiceCaptureForegroundService.dismissActiveMicNotificationSafely(appContext)
         }
 
         if (isGeminiLive) {
@@ -257,6 +268,8 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
                     "You are FlowLoLo Live Assistant. Keep answers crisp and mobile-friendly."
                 } else "",
                 transcribeOnly = settings.voiceMode != FlowLoLoConfig.VoiceEngineMode.ASSISTANT,
+                languageHint = settings.speakIn.langCode,
+                vocabHints = (vocabStore.state.value.boostWords + vocabStore.state.value.mappings.map { it.preferred }).distinct(),
                 onTranscriptUpdate = { partial ->
                     scope.launch {
                         _uiState.value = _uiState.value.copy(livePartialText = partial)
@@ -271,6 +284,7 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
                 },
                 onError = { msg ->
                     scope.launch {
+                        Log.w(TAG, "Gemini Live warning (WAV fallback ready): $msg")
                         _uiState.value = _uiState.value.copy(statusBanner = msg)
                     }
                 }
@@ -281,10 +295,13 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
 
         val started = audioCapture.start(
             onLevel = { lvl ->
-                _uiState.value = _uiState.value.copy(audioLevel = lvl)
+                _audioLevelFlow.value = lvl
             },
             onElapsedMs = { ms ->
-                _uiState.value = _uiState.value.copy(elapsedMs = ms)
+                val sec = (ms / 1000L).toInt()
+                if (_elapsedSecondsFlow.value != sec) {
+                    _elapsedSecondsFlow.value = sec
+                }
             },
             onHardwareMuteWarning = {
                 _uiState.value = _uiState.value.copy(
@@ -309,9 +326,11 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
         )
 
         if (!started) {
-            VoiceCaptureForegroundService.stopSafely(appContext)
+            VoiceCaptureForegroundService.dismissActiveMicNotificationSafely(appContext)
             activeGeminiLive?.finishAndClose()
             activeGeminiLive = null
+            _audioLevelFlow.value = 0f
+            _elapsedSecondsFlow.value = 0
             _uiState.value = _uiState.value.copy(
                 phase = DictationUiPhase.ERROR,
                 errorBanner = "Unable to open microphone. Another app may be using it."
@@ -321,6 +340,8 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
         }
 
         TypewriterAudioCues.playStartChime(settings.typewriterSoundEnabled, settings.ambientVolumeLimit)
+        _audioLevelFlow.value = 0f
+        _elapsedSecondsFlow.value = 0
         _uiState.value = _uiState.value.copy(
             phase = DictationUiPhase.LISTENING,
             audioLevel = 0f,
@@ -328,7 +349,8 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
             livePartialText = "",
             errorBanner = null,
             statusBanner = null,
-            hardwareMuteDetected = false
+            hardwareMuteDetected = false,
+            activeSttLabel = effectiveSpeech.shortLabel
         )
     }
 
@@ -336,22 +358,36 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
         if (!systemStt.isAvailable()) {
             _uiState.value = _uiState.value.copy(
                 phase = DictationUiPhase.ERROR,
-                errorBanner = "System speech service not installed. Pick Groq Whisper or Offline Whisper."
+                errorBanner = "No offline/system speech ready yet. Open Voice tab to download Whisper Tiny or add a free Groq key."
             )
             return
         }
+        usingAndroidSystemThisSession = true
+        VoiceCaptureForegroundService.dismissActiveMicNotificationSafely(appContext)
+        _audioLevelFlow.value = 0.25f
+        _elapsedSecondsFlow.value = 0
         _uiState.value = _uiState.value.copy(
             phase = DictationUiPhase.LISTENING,
             livePartialText = "",
-            errorBanner = null
+            errorBanner = null,
+            statusBanner = null,
+            activeSttLabel = FlowLoLoConfig.SpeechProvider.ANDROID_SYSTEM.shortLabel
         )
         systemStt.startListening(
             languageTag = settings.speakIn.langCode,
-            onPartial = { p -> _uiState.value = _uiState.value.copy(livePartialText = p) },
+            onPartial = { p ->
+                if (_uiState.value.livePartialText != p) {
+                    _uiState.value = _uiState.value.copy(livePartialText = p)
+                }
+            },
             onFinal = { finalText ->
+                usingAndroidSystemThisSession = false
+                _audioLevelFlow.value = 0f
+                val partialFallback = _uiState.value.livePartialText
+                val textToUse = finalText.ifBlank { partialFallback }
                 scope.launch {
                     handleCompletedRawTranscript(
-                        rawTranscript = finalText,
+                        rawTranscript = textToUse,
                         sttName = "Android Speech",
                         elapsedCaptureMs = 0L,
                         settings = FlowLoLoPrefs.snapshot.value
@@ -359,35 +395,72 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
                 }
             },
             onError = { err ->
-                _uiState.value = _uiState.value.copy(
-                    phase = DictationUiPhase.ERROR,
-                    errorBanner = err
-                )
+                usingAndroidSystemThisSession = false
+                _audioLevelFlow.value = 0f
+                val partial = _uiState.value.livePartialText.trim()
+                if (partial.isNotBlank()) {
+                    scope.launch {
+                        handleCompletedRawTranscript(
+                            rawTranscript = partial,
+                            sttName = "Android Speech",
+                            elapsedCaptureMs = 0L,
+                            settings = FlowLoLoPrefs.snapshot.value
+                        )
+                    }
+                } else {
+                    _uiState.value = _uiState.value.copy(
+                        phase = DictationUiPhase.ERROR,
+                        errorBanner = err
+                    )
+                }
             }
         )
     }
 
     fun stopAndProcessCapture() {
         val settings = FlowLoLoPrefs.snapshot.value
-        if (settings.speechProvider == FlowLoLoConfig.SpeechProvider.ANDROID_SYSTEM &&
-            activeGeminiLive == null &&
-            !audioCapture.isRecording
+        if (usingAndroidSystemThisSession ||
+            (settings.speechProvider == FlowLoLoConfig.SpeechProvider.ANDROID_SYSTEM &&
+                activeGeminiLive == null &&
+                !audioCapture.isRecording)
         ) {
-            systemStt.stop()
-            _uiState.value = _uiState.value.copy(phase = DictationUiPhase.IDLE)
+            systemStt.finishListeningGracefully()
+            _audioLevelFlow.value = 0f
+            _uiState.value = _uiState.value.copy(phase = DictationUiPhase.PROCESSING)
+            activeJob?.cancel()
+            activeJob = scope.launch {
+                kotlinx.coroutines.delay(1_800L)
+                if (usingAndroidSystemThisSession && _uiState.value.phase == DictationUiPhase.PROCESSING) {
+                    usingAndroidSystemThisSession = false
+                    val partial = _uiState.value.livePartialText.trim()
+                    systemStt.destroyNow()
+                    if (partial.isNotBlank()) {
+                        handleCompletedRawTranscript(
+                            rawTranscript = partial,
+                            sttName = "Android Speech",
+                            elapsedCaptureMs = 0L,
+                            settings = FlowLoLoPrefs.snapshot.value
+                        )
+                    } else {
+                        _uiState.value = _uiState.value.copy(phase = DictationUiPhase.IDLE)
+                    }
+                }
+            }
             return
         }
 
         activeJob?.cancel()
         activeJob = scope.launch {
+            _audioLevelFlow.value = 0f
+            _elapsedSecondsFlow.value = 0
             _uiState.value = _uiState.value.copy(phase = DictationUiPhase.PROCESSING, audioLevel = 0f)
-            VoiceCaptureForegroundService.stopSafely(appContext)
+            VoiceCaptureForegroundService.dismissActiveMicNotificationSafely(appContext)
 
-            val liveTranscript = activeGeminiLive?.currentTranscript().orEmpty()
-            activeGeminiLive?.finishAndClose()
+            val liveSession = activeGeminiLive
             activeGeminiLive = null
-
             val outcome = audioCapture.stopAndExportWav()
+            val liveTranscript = liveSession?.finishAndAwaitTranscript(900L).orEmpty()
+
             if (liveTranscript.isNotBlank()) {
                 if (outcome is CaptureStopOutcome.Recorded) {
                     AudioCaptureController.deleteQuietly(outcome.wavFile)
@@ -819,11 +892,15 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
     fun cancelActiveWork() {
         activeJob?.cancel()
         activeJob = null
+        usingAndroidSystemThisSession = false
+        systemStt.destroyNow()
         activeGeminiLive?.finishAndClose()
         activeGeminiLive = null
         scope.launch { audioCapture.cancelCapture() }
-        VoiceCaptureForegroundService.stopSafely(appContext)
+        VoiceCaptureForegroundService.dismissActiveMicNotificationSafely(appContext)
         stopSpeech()
+        _audioLevelFlow.value = 0f
+        _elapsedSecondsFlow.value = 0
         _uiState.value = _uiState.value.copy(phase = DictationUiPhase.IDLE, audioLevel = 0f)
     }
 
@@ -866,14 +943,45 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
         }
     }
 
+    fun resolveEffectiveSpeechProvider(settings: FlowLoLoSettings): FlowLoLoConfig.SpeechProvider {
+        val hasGroq = !securePrefs.getApiKey(SecurePrefs.PROVIDER_GROQ).isNullOrBlank()
+        val hasGemini = !securePrefs.getApiKey(SecurePrefs.PROVIDER_GEMINI).isNullOrBlank()
+        val hasOpenRouter = !securePrefs.getApiKey(SecurePrefs.PROVIDER_OPENROUTER).isNullOrBlank()
+        val hasCustomStt = !securePrefs.getEndpoint(SecurePrefs.PROVIDER_CUSTOM_STT).isNullOrBlank()
+        val hasOfflineStt = ModelCatalog.isInstalled(appContext, settings.offlineWhisperId) ||
+            ModelCatalog.STT_MODELS.any { ModelCatalog.isInstalled(appContext, it.id) }
+        val hasSystemSpeech = systemStt.isAvailable()
+
+        val chosenReady = when (settings.speechProvider) {
+            FlowLoLoConfig.SpeechProvider.GROQ -> !settings.offlineOnly && hasGroq
+            FlowLoLoConfig.SpeechProvider.GEMINI_LIVE,
+            FlowLoLoConfig.SpeechProvider.GEMINI_REST -> !settings.offlineOnly && hasGemini
+            FlowLoLoConfig.SpeechProvider.OPENROUTER_OMNI -> !settings.offlineOnly && hasOpenRouter
+            FlowLoLoConfig.SpeechProvider.CUSTOM_OPENAI -> !settings.offlineOnly && hasCustomStt
+            FlowLoLoConfig.SpeechProvider.OFFLINE_WHISPER -> hasOfflineStt
+            FlowLoLoConfig.SpeechProvider.ANDROID_SYSTEM -> hasSystemSpeech
+        }
+        if (chosenReady) return settings.speechProvider
+
+        if (!settings.offlineOnly) {
+            if (hasGroq) return FlowLoLoConfig.SpeechProvider.GROQ
+            if (hasGemini) return FlowLoLoConfig.SpeechProvider.GEMINI_LIVE
+            if (hasOpenRouter) return FlowLoLoConfig.SpeechProvider.OPENROUTER_OMNI
+        }
+        if (hasOfflineStt) return FlowLoLoConfig.SpeechProvider.OFFLINE_WHISPER
+        if (hasSystemSpeech) return FlowLoLoConfig.SpeechProvider.ANDROID_SYSTEM
+        return settings.speechProvider
+    }
+
     fun buildRouter(settings: FlowLoLoSettings): EngineRouter {
-        val stt: SttEngine = when (settings.speechProvider) {
+        val effectiveSpeech = resolveEffectiveSpeechProvider(settings)
+        val stt: SttEngine = when (effectiveSpeech) {
             FlowLoLoConfig.SpeechProvider.GROQ -> groqStt
             FlowLoLoConfig.SpeechProvider.GEMINI_REST,
             FlowLoLoConfig.SpeechProvider.GEMINI_LIVE -> geminiStt
             FlowLoLoConfig.SpeechProvider.OPENROUTER_OMNI -> openRouterStt
             FlowLoLoConfig.SpeechProvider.CUSTOM_OPENAI -> customStt
-            FlowLoLoConfig.SpeechProvider.OFFLINE_WHISPER,
+            FlowLoLoConfig.SpeechProvider.OFFLINE_WHISPER -> offlineSherpaStt
             FlowLoLoConfig.SpeechProvider.ANDROID_SYSTEM -> offlineSherpaStt
         }
         val llm: LlmEngine = when (settings.llmProvider) {

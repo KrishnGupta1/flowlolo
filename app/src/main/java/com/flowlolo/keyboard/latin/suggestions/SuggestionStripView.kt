@@ -499,9 +499,8 @@ class SuggestionStripView(context: Context, attrs: AttributeSet?, defStyle: Int)
     }
 
     fun updateVoiceKey() {
-        val show = Settings.getValues().mShowsVoiceInputKey
-        toolbar.findViewWithTag<View>(ToolbarKey.VOICE)?.isVisible = show
-        pinnedKeys.findViewWithTag<View>(ToolbarKey.VOICE)?.isVisible = show
+        toolbar.findViewWithTag<View>(ToolbarKey.VOICE)?.isVisible = false
+        pinnedKeys.findViewWithTag<View>(ToolbarKey.VOICE)?.isVisible = false
     }
 
     private fun updateKeys() {

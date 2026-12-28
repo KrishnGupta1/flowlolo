@@ -301,7 +301,7 @@ class GeminiSttEngine(
 
     override suspend fun transcribe(audioPath: String, language: String): EngineResult<String> {
         val key = securePrefs.getApiKey(SecurePrefs.PROVIDER_GEMINI).orEmpty()
-        val model = settingsProvider().geminiModel
+        val model = settingsProvider().geminiSttModel
         val hint = PersonalVocabularyEngine.formatPromptHints(vocabProvider())
         return GeminiRestClient.transcribeAudio(
             apiKey = key,

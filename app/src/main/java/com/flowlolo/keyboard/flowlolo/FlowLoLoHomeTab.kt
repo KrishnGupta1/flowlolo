@@ -3,11 +3,12 @@ package com.flowlolo.keyboard.flowlolo
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.widget.Toast
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,10 +30,9 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.EditNote
-import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.WorkOutline
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -49,7 +49,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -57,6 +56,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -79,143 +79,94 @@ fun FlowLoLoHomeTab(
     val scope = rememberCoroutineScope()
     val runLogs by runtime.runLogRepo.entries.collectAsState()
     val stats = remember(runLogs) { runtime.runLogRepo.computeStats(runLogs) }
+    val effectiveSpeech = remember(settings) { runtime.resolveEffectiveSpeechProvider(settings) }
     var sandboxText by remember { mutableStateOf("") }
-    var tourStep by remember { mutableIntStateOf(0) }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Brand Hero Header
-        Card(
-            shape = RoundedCornerShape(20.dp),
-            colors = CardDefaults.cardColors(containerColor = Color(0xFF1E1B4B)),
-            modifier = Modifier.fillMaxWidth()
+        // 1) Modern Public-First Hero Banner
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(22.dp))
+                .background(
+                    Brush.linearGradient(
+                        listOf(Color(FlowLoLoConfig.COLOR_INDIGO), Color(FlowLoLoConfig.COLOR_VIOLET))
+                    )
+                )
+                .padding(18.dp)
         ) {
-            Column(modifier = Modifier.padding(18.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
                         modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(Color(FlowLoLoConfig.COLOR_VIOLET)),
+                            .size(46.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color.White.copy(alpha = 0.16f)),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Rounded.Mic, contentDescription = null, tint = Color.White)
+                        Icon(Icons.Rounded.Mic, contentDescription = null, tint = Color.White, modifier = Modifier.size(26.dp))
                     }
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
+                        Text("FlowLoLo v2.1", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 22.sp)
                         Text(
-                            "FlowLoLo",
-                            color = Color.White,
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            "Speak. It types. · English, Hindi & Hinglish AI Keyboard",
-                            color = Color(0xFFC4B5FD),
+                            "Speak naturally · Hindi, Hinglish & English in any app",
+                            color = Color(0xFFE2E8F0),
                             fontSize = 12.sp
                         )
                     }
                 }
-                Spacer(Modifier.height(12.dp))
+
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    HeroPill("Mic: ${effectiveSpeech.shortLabel}", Color(0xFF16A34A).copy(alpha = 0.35f), Color.White)
+                    HeroPill(
+                        if (setupState.voiceReady) "Keyboard Ready ✓" else "3-Step Setup Below",
+                        Color.White.copy(alpha = 0.16f),
+                        Color.White
+                    )
+                    HeroPill(
+                        if (settings.offlineOnly) "Offline Strict" else "Hybrid Smart",
+                        Color.White.copy(alpha = 0.16f),
+                        Color.White
+                    )
+                }
+
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    HeroPill(if (setupState.voiceReady) "Keyboard + Mic Ready" else "Setup Needed", Color(0xFF312E81), Color.White)
-                    HeroPill(settings.speechProvider.label, Color(0xFF3B0764), Color(0xFFF5F3FF))
-                }
-            }
-        }
-
-        // Gated 3-Step Setup Checklist (PDF Pages 12-13)
-        if (!setupState.allDone || !setupState.micGranted || !setupState.notificationsGranted) {
-            Card(
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("3-Step System Keyboard Setup", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                    Text(
-                        "Finish these three switches so FlowLoLo appears smoothly in WhatsApp, Instagram, Gmail, and Chrome.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 12.sp
-                    )
-
-                    SetupStepRow(
-                        number = 1,
-                        title = "Enable FlowLoLo Keyboard",
-                        subtitle = "Turn on FlowLoLo in Android Input Methods.",
-                        done = setupState.enabledInSystem,
-                        enabled = true,
-                        buttonLabel = if (setupState.enabledInSystem) "Enabled" else "Enable",
-                        onClick = { SetupStatus.openSystemKeyboardEnableSettings(context) }
-                    )
-
-                    SetupStepRow(
-                        number = 2,
-                        title = "Switch to FlowLoLo",
-                        subtitle = "Pick FlowLoLo as your active default keyboard.",
-                        done = setupState.selectedAsCurrent,
-                        enabled = setupState.enabledInSystem,
-                        buttonLabel = if (setupState.selectedAsCurrent) "Active" else "Switch Now",
-                        onClick = { SetupStatus.showSystemInputMethodPicker(context) }
-                    )
-
-                    SetupStepRow(
-                        number = 3,
-                        title = "Allow Mic & Notifications",
-                        subtitle = "Needed for voice typing, progress bar & Stop mic button.",
-                        done = setupState.micGranted && setupState.notificationsGranted,
-                        enabled = true,
-                        buttonLabel = if (setupState.micGranted && setupState.notificationsGranted) "Granted" else "Allow",
-                        onClick = onRequestPermissions
-                    )
-                }
-            }
-        }
-
-        // Optional 3-Card Quick Tour (First Run)
-        AnimatedVisibility(visible = !settings.quickTourCompleted) {
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val titles = listOf(
-                        "1/3 · One-Tap Violet Mic Everywhere",
-                        "2/3 · Hinglish, Hindi & Voice Edits",
-                        "3/3 · Free Cloud + 100% Offline Privacy"
-                    )
-                    val bodies = listOf(
-                        "Tap the violet mic in any app, speak naturally, and FlowLoLo cleans fillers & punctuation before typing.",
-                        "Select text in any app and tap Mic to rewrite it by voice, or toggle RK Business templates for instant agency drafts.",
-                        "Use Groq or OpenRouter Free keys for ultra-fast responses, or download Whisper & Piper to work completely offline."
-                    )
-                    Text(titles[tourStep], fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                    Text(bodies[tourStep], fontSize = 12.sp, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (tourStep < 2) {
-                            Button(onClick = { tourStep++ }) { Text("Next Tip") }
-                        } else {
-                            Button(onClick = {
-                                scope.launch { FlowLoLoPrefs.update(context) { it.copy(quickTourCompleted = true) } }
-                            }) { Text("Got It") }
-                        }
-                        OutlinedButton(onClick = {
-                            scope.launch { FlowLoLoPrefs.update(context) { it.copy(quickTourCompleted = true) } }
-                        }) { Text("Skip Tour") }
+                    Button(
+                        onClick = onOpenPaperStudio,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color.White,
+                            contentColor = Color(FlowLoLoConfig.COLOR_INDIGO)
+                        ),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Rounded.EditNote, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Paper Studio", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
+                    OutlinedButton(
+                        onClick = onOpenVoiceTab,
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Rounded.RecordVoiceOver, contentDescription = null, modifier = Modifier.size(17.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Voice & Packs", fontWeight = FontWeight.Bold, fontSize = 12.sp)
                     }
                 }
             }
         }
 
-        // Try FlowLoLo Right Here Sandbox (PDF Page 13)
+        // 2) 3-Step Guided Setup Card
         Card(
             shape = RoundedCornerShape(18.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -225,33 +176,78 @@ fun FlowLoLoHomeTab(
         ) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.Keyboard, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Icon(Icons.Rounded.VerifiedUser, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                     Spacer(Modifier.width(8.dp))
-                    Text("Try FlowLoLo Here", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    Text("Quick Phone Setup", fontWeight = FontWeight.Bold, fontSize = 16.sp)
                 }
+
+                SetupStepRow(
+                    number = 1,
+                    title = "Enable FlowLoLo Keyboard",
+                    subtitle = "Turn on FlowLoLo in Android On-Screen Keyboard settings",
+                    done = setupState.enabledInSystem,
+                    enabled = true,
+                    buttonLabel = if (setupState.enabledInSystem) "Done" else "Enable"
+                ) {
+                    SetupStatus.openSystemKeyboardEnableSettings(context)
+                }
+
+                SetupStepRow(
+                    number = 2,
+                    title = "Switch Input Method to FlowLoLo",
+                    subtitle = "Choose FlowLoLo as your active typing & voice keyboard",
+                    done = setupState.selectedAsCurrent,
+                    enabled = setupState.enabledInSystem,
+                    buttonLabel = if (setupState.selectedAsCurrent) "Active" else "Switch"
+                ) {
+                    SetupStatus.showSystemInputMethodPicker(context)
+                }
+
+                SetupStepRow(
+                    number = 3,
+                    title = "Allow Microphone & Status Alerts",
+                    subtitle = "Required so the Violet Mic captures your voice cleanly",
+                    done = setupState.micGranted,
+                    enabled = true,
+                    buttonLabel = if (setupState.micGranted) "Granted" else "Grant Mic"
+                ) {
+                    onRequestPermissions()
+                }
+            }
+        }
+
+        // 3) Instant Dictation Sandbox (Test keyboard & voice right here!)
+        Card(
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
+        ) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Try Voice & Typing Here", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                Text(
+                    "Tap inside -> tap the center Violet Mic -> say Hindi, Hinglish, or English.",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 OutlinedTextField(
                     value = sandboxText,
                     onValueChange = { sandboxText = it },
-                    placeholder = { Text("Tap here -> tap Violet Mic on FlowLoLo keyboard and speak Hindi/English...") },
-                    minLines = 3,
-                    maxLines = 5,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
+                    placeholder = { Text("Example: \"Aaj sham 5 baje meeting confirm kar dena\"...") },
+                    minLines = 2,
+                    maxLines = 4,
+                    modifier = Modifier.fillMaxWidth()
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilledTonalButton(onClick = onOpenPaperStudio, modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Rounded.EditNote, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Paper Studio")
-                    }
-                    OutlinedButton(onClick = { SetupStatus.showSystemInputMethodPicker(context) }) {
-                        Text("Switch IME")
+                if (sandboxText.isNotEmpty()) {
+                    Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
+                        FilledTonalButton(onClick = { sandboxText = "" }) { Text("Clear", fontSize = 12.sp) }
                     }
                 }
             }
         }
 
-        // Live Dictation Stats + Business Mode Quick Toggle
+        // 4) Dictation Stats + AI Engine Shortcuts + Optional Creator Toolkit
         Card(
             shape = RoundedCornerShape(18.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -260,13 +256,27 @@ fun FlowLoLoHomeTab(
                 .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
         ) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Your Voice Impact", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Text("Your Voice Activity", fontWeight = FontWeight.Bold, fontSize = 16.sp)
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     StatTile("Dictations", "${stats.totalDictations}", Modifier.weight(1f))
                     StatTile("Words", "${stats.totalWords}", Modifier.weight(1f))
                     StatTile("Saved", "${stats.estimatedMinutesSaved}m", Modifier.weight(1f))
-                    StatTile("Avg Speed", if (stats.avgLatencyMs > 0) "${stats.avgLatencyMs}ms" else "--", Modifier.weight(1f))
+                    StatTile("Speed", if (stats.avgLatencyMs > 0) "${stats.avgLatencyMs}ms" else "--", Modifier.weight(1f))
                 }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilledTonalButton(onClick = onOpenVoiceTab, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Rounded.RecordVoiceOver, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Offline Packs")
+                    }
+                    FilledTonalButton(onClick = onOpenSettingsTab, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("AI & API Keys")
+                    }
+                }
+
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -278,8 +288,12 @@ fun FlowLoLoHomeTab(
                     Icon(Icons.Rounded.WorkOutline, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
                     Spacer(Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("RK Influventa Media Business Mode", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                        Text("Voice-trigger 10 creator/brand agency drafts", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Creator & Brand Templates Mode (Optional)", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                        Text(
+                            "Adds RK Influventa outreach & agency voice templates. Browse anytime in Templates.",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                     Switch(
                         checked = settings.voiceMode == FlowLoLoConfig.VoiceEngineMode.BUSINESS_RK,
@@ -296,22 +310,18 @@ fun FlowLoLoHomeTab(
                     )
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilledTonalButton(onClick = onOpenVoiceTab, modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Rounded.RecordVoiceOver, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Models & Voice")
-                    }
-                    FilledTonalButton(onClick = onOpenSettingsTab, modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("API Keys & AI")
-                    }
+                OutlinedButton(
+                    onClick = {
+                        runCatching { context.startActivity(Intent(context, FlowLoLoTemplatesActivity::class.java)) }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Browse Creator & Outreach Templates", fontSize = 12.sp)
                 }
             }
         }
 
-        // Local Dictation History (Run Log)
+        // 5) Local Dictation History
         Card(
             shape = RoundedCornerShape(18.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -321,7 +331,7 @@ fun FlowLoLoHomeTab(
         ) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Recent Dictations", fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                    Text("Recent On-Device Dictations", fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.weight(1f))
                     if (runLogs.isNotEmpty()) {
                         IconButton(onClick = { runtime.runLogRepo.clearAll() }) {
                             Icon(Icons.Rounded.DeleteOutline, contentDescription = "Clear history")
@@ -330,7 +340,7 @@ fun FlowLoLoHomeTab(
                 }
                 if (runLogs.isEmpty()) {
                     Text(
-                        "No recent voice history yet (stays strictly on-device; passwords & incognito never recorded).",
+                        "No recent voice history yet. Stored strictly on your phone; passwords & incognito never saved.",
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

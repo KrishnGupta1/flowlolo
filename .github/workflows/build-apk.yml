@@ -179,11 +179,27 @@ jobs:
 
       - name: Verify APK outputs
         run: |
-          ls -lh app/build/outputs/apk/debug/*.apk
-          ls -lh app/build/outputs/apk/release/*.apk
           mkdir -p dist-apks
-          cp app/build/outputs/apk/debug/*.apk dist-apks/
-          cp app/build/outputs/apk/release/*.apk dist-apks/
+          find app/build/outputs/apk/debug app/build/outputs/apk/release -name '*.apk' -exec cp {} dist-apks/ \;
+          ls -lh dist-apks/*.apk
+          python3 - <<'PY'
+          import struct, zipfile, pathlib
+          for apk in sorted(pathlib.Path('dist-apks').glob('*release-arm64-v8a*.apk')):
+              with zipfile.ZipFile(apk) as zf:
+                  for name in zf.namelist():
+                      if name.startswith('lib/arm64-v8a/') and name.endswith('.so'):
+                          data = zf.read(name)
+                          e_phoff = struct.unpack_from('<Q', data, 32)[0]
+                          e_phentsize, e_phnum = struct.unpack_from('<HH', data, 54)
+                          for i in range(e_phnum):
+                              off = e_phoff + i * e_phentsize
+                              p_type = struct.unpack_from('<I', data, off)[0]
+                              if p_type == 1:
+                                  p_align = struct.unpack_from('<Q', data, off + 48)[0]
+                                  if p_align < 0x4000:
+                                      raise SystemExit(f"{apk.name} -> {name} PT_LOAD < 16KB ({hex(p_align)})")
+                          print(f"Verified 16KB align inside {apk.name}: {name}")
+          PY
 
       - name: Upload APK and report artifacts
         if: always()
@@ -208,9 +224,9 @@ jobs:
         run: |
           TAG="${GITHUB_REF_NAME}"
           if ! [[ "$TAG" == v* ]]; then
-            TAG="v2.0.0-latest"
+            TAG="v2.1.0-latest"
           fi
-          NOTES="FlowLoLo v2.0.0 native Kotlin + Jetpack Compose Voice AI Keyboard APK (Release + Debug builds)."
+          NOTES="FlowLoLo v2.1.0 native Kotlin + Jetpack Compose Voice AI Keyboard APKs (arm64-v8a split, armeabi-v7a split, and universal)."
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist-apks/*.apk --clobber
           else

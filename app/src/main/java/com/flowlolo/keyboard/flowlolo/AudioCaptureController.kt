@@ -370,6 +370,9 @@ class AudioCaptureController(context: Context) {
 object TypewriterAudioCues {
 
     private const val RATE = 22_050
+    private val cueExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "FlowLoLo-Cue").apply { isDaemon = true }
+    }
 
     fun playStartChime(enabled: Boolean, volumeLimit: Float) {
         if (!enabled) return
@@ -389,7 +392,7 @@ object TypewriterAudioCues {
     private fun playTone(freqHz: Double, durationMs: Int, gain: Float) {
         val sampleCount = (RATE * durationMs) / 1000
         if (sampleCount <= 0 || gain <= 0.01f) return
-        Thread {
+        cueExecutor.execute {
             runCatching {
                 val pcm = ShortArray(sampleCount)
                 for (i in 0 until sampleCount) {
@@ -420,10 +423,6 @@ object TypewriterAudioCues {
                 Thread.sleep(durationMs.toLong() + 30L)
                 track.release()
             }
-        }.apply {
-            isDaemon = true
-            name = "FlowLoLo-Cue"
-            start()
         }
     }
 }

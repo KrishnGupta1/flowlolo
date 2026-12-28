@@ -105,7 +105,18 @@ object FlowLoLoConfig {
         OPENROUTER_OMNI("OpenRouter Omni Free", true),
         CUSTOM_OPENAI("Custom / Sarvam / Local URL", true),
         OFFLINE_WHISPER("On-Device Whisper / Sherpa", false),
-        ANDROID_SYSTEM("Android Built-in Speech", false)
+        ANDROID_SYSTEM("Android Built-in Speech", false);
+
+        val shortLabel: String
+            get() = when (this) {
+                GROQ -> "Groq Whisper"
+                GEMINI_LIVE -> "Gemini Live"
+                GEMINI_REST -> "Gemini Audio"
+                OPENROUTER_OMNI -> "OpenRouter"
+                CUSTOM_OPENAI -> "Custom STT"
+                OFFLINE_WHISPER -> "Offline Voice"
+                ANDROID_SYSTEM -> "System Voice"
+            }
     }
 
     enum class LlmProvider(val label: String, val isOnline: Boolean) {
@@ -125,11 +136,11 @@ object FlowLoLoConfig {
         MUTE("Mute / Off", false)
     }
 
-    // Support & RK Identity (PRD Section 2 & PDF Page 15)
-    const val SUPPORT_EMAIL = "guptakrishn258@gmail.com"
-    const val RK_WHATSAPP = "+91 6205557860"
-    const val RK_EMAIL = "rk.influventa.media@gmail.com"
-    const val RK_WEBSITE = "https://rk-influventa-media.pages.dev/"
+    // Community, Creator Toolkit & Support Identity (no public personal phone numbers)
+    const val SUPPORT_EMAIL = "rkinfluventamedia@gmail.com"
+    const val RK_EMAIL = "rkinfluventamedia@gmail.com"
+    const val RK_WEBSITE = "https://rkinfluventamedia.com/"
+    const val RK_WHATSAPP_GROUP_URL = "https://chat.whatsapp.com/ISbg7Ma81I8GgkPM6Np7TM?s=cl&p=a&iam=2"
     const val RK_SOCIAL = "@rkinfluventamedia"
 
     const val GROQ_CONSOLE_URL = "https://console.groq.com/keys"
@@ -138,12 +149,11 @@ object FlowLoLoConfig {
 
     const val DEFAULT_PRIVACY_POLICY = """# FlowLoLo Privacy Policy
 
-**Speak. It types. Your words stay yours.**
+**Speak naturally. Your words stay yours.**
 
-1. **Zero Tracking & Zero Telemetry**: FlowLoLo contains no ad SDKs, no analytics trackers, and never uploads keystrokes, passwords, or private clipboard entries.
-2. **Password & Incognito Safety**: Whenever you focus a password, PIN, or incognito input field, FlowLoLo immediately hides microphone voice capture, stops AI processing, and pauses clipboard/vocabulary learning.
-3. **Offline Mode First**: Downloaded Whisper & Piper speech models run 100% locally inside private Credential-Encrypted storage on your phone with zero internet traffic.
-4. **Bring Your Own Key (BYOK)**: When online AI engines (Groq, OpenRouter, Gemini, or your Custom endpoint) are active, requests go straight from your device to the provider you choose using your own API key encrypted with Android Keystore (`EncryptedSharedPreferences`).
-5. **Local Corrections & Run Log**: Dictation stats and personal corrections stay strictly on-device and can be exported or wiped anytime from Settings.
-"""
+1. **Zero Tracking & Zero Telemetry**: FlowLoLo contains no ad SDKs, no analytics trackers, and never collects keystrokes, passwords, or private clipboard entries.
+2. **Password & Incognito Protection**: Whenever you tap a masked password, PIN, or incognito input field, FlowLoLo automatically disables voice recording, stops AI calls, and pauses clipboard or vocabulary learning. Regular search boxes (like YouTube or browser search) keep voice typing enabled cleanly.
+3. **100% On-Device Offline Mode**: Downloaded Whisper / Sherpa & Piper models run completely locally in your phone's encrypted private storage with zero internet traffic.
+4. **Direct Bring-Your-Own-Key (BYOK)**: When online AI providers (Groq, OpenRouter, Google Gemini, or a Custom URL) are selected, requests go straight from your device to that provider using your key stored in Android Keystore (`EncryptedSharedPreferences`).
+5. **Local History & User Control**: Voice stats and personal word corrections stay strictly on-device and can be cleared or exported anytime from Settings."""
 }

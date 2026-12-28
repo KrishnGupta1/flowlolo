@@ -176,11 +176,23 @@ class AndroidSystemSttController(private val context: Context) {
         sr.startListening(intent)
     }
 
-    fun stop() {
-        runCatching {
-            recognizer?.stopListening()
-            recognizer?.destroy()
+    fun finishListeningGracefully() {
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            runCatching { recognizer?.stopListening() }
         }
-        recognizer = null
+    }
+
+    fun destroyNow() {
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            runCatching {
+                recognizer?.cancel()
+                recognizer?.destroy()
+            }
+            recognizer = null
+        }
+    }
+
+    fun stop() {
+        destroyNow()
     }
 }
