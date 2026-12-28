@@ -3,6 +3,7 @@ package com.flowlolo.keyboard.flowlolo
 import android.content.Context
 import androidx.core.content.edit
 import com.flowlolo.keyboard.latin.BuildConfig
+import com.flowlolo.keyboard.latin.InputAttributes
 import com.flowlolo.keyboard.latin.R
 import com.flowlolo.keyboard.latin.checkVersionUpgrade
 import com.flowlolo.keyboard.latin.database.ClipboardDao
@@ -80,7 +81,11 @@ class FlowLoLoLaunchAndClipboardTest {
             putInt(Settings.PREF_CLIPBOARD_HISTORY_RETENTION_TIME, 121)
             putBoolean(Settings.PREF_CLIPBOARD_HISTORY_PINNED_FIRST, true)
         }
-        Settings.getInstance().loadSettings(ctx, ctx.resources.configuration.locales[0], null)
+        Settings.getInstance().loadSettings(
+            ctx,
+            ctx.resources.configuration.locales[0],
+            InputAttributes(null, false, ctx.packageName)
+        )
 
         val dao = ClipboardDao.getInstance(ctx)
         assertNotNull(dao)
