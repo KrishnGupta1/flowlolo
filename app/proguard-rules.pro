@@ -21,10 +21,13 @@
     @kotlinx.serialization.Serializable <fields>;
     kotlinx.serialization.KSerializer serializer(...);
 }
+-keep,includedescriptorclasses class com.flowlolo.keyboard.flowlolo.**$$serializer { *; }
 -dontwarn okhttp3.internal.platform.**
 -dontwarn org.conscrypt.**
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**
 -dontwarn org.apache.commons.compress.**
+-dontwarn com.google.errorprone.annotations.**
+-dontwarn javax.annotation.**
 
 -dontobfuscate
