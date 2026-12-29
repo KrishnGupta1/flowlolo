@@ -243,7 +243,7 @@ class FlowLoLoLaunchAndClipboardTest {
     @Test
     fun modelCatalog_hasValidModelFilesBeforeVerifiedMarker() {
         val ctx: Context = RuntimeEnvironment.getApplication()
-        val piperSpec = ModelCatalog.byId("piper_hi_priyamvada")!!
+        val piperSpec = ModelCatalog.TTS_MODELS.first { it.id == "piper_hi_priyamvada" }
         val tmpDir = java.io.File(ctx.cacheDir, "test_piper_verify_${System.currentTimeMillis()}").apply {
             deleteRecursively()
             mkdirs()
