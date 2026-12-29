@@ -18,6 +18,7 @@ import com.flowlolo.keyboard.flowlolo.FlowLoLoConfig.LlmProvider
 import com.flowlolo.keyboard.flowlolo.FlowLoLoConfig.SpeechProvider
 import com.flowlolo.keyboard.flowlolo.FlowLoLoConfig.SpeakIn
 import com.flowlolo.keyboard.flowlolo.FlowLoLoConfig.TtsProvider
+import com.flowlolo.keyboard.flowlolo.FlowLoLoConfig.TtsVoiceGender
 import com.flowlolo.keyboard.flowlolo.FlowLoLoConfig.VoiceEngineMode
 import com.flowlolo.keyboard.flowlolo.FlowLoLoConfig.VoiceStyle
 import com.flowlolo.keyboard.flowlolo.FlowLoLoConfig.WriteAs

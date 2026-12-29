@@ -283,7 +283,6 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
             KeyCode.SYMBOL,
             KeyCode.NUMPAD,
             KeyCode.SHIFT,
-            KeyCode.SHIFT_LOCK,
             KeyCode.CAPS_LOCK,
             KeyCode.VOICE_INPUT,
             KeyCode.SETTINGS,
