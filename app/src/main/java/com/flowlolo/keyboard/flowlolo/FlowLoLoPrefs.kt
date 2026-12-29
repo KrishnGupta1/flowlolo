@@ -56,7 +56,8 @@ data class FlowLoLoSettings(
     val openRouterTtsModel: String = "hexgrad/kokoro-82m",
 
     val offlineWhisperId: String = "whisper_tiny",
-    val offlinePiperId: String = "piper_hi_rohan",
+    val offlinePiperId: String = "piper_hi_priyamvada",
+    val ttsVoiceGender: TtsVoiceGender = TtsVoiceGender.FEMALE,
 
     // Voice & Writing behaviour
     val voiceMode: VoiceEngineMode = VoiceEngineMode.VOICE_TO_TEXT,
@@ -120,6 +121,7 @@ object FlowLoLoPrefs {
 
         val OFFLINE_WHISPER_ID = stringPreferencesKey("offline_whisper_id")
         val OFFLINE_PIPER_ID = stringPreferencesKey("offline_piper_id")
+        val TTS_VOICE_GENDER = stringPreferencesKey("tts_voice_gender")
 
         val VOICE_MODE = stringPreferencesKey("voice_mode")
         val SPEAK_IN = stringPreferencesKey("speak_in")
@@ -226,7 +228,13 @@ object FlowLoLoPrefs {
             openRouterTtsModel = p[Keys.OPENROUTER_TTS_MODEL] ?: "hexgrad/kokoro-82m",
 
             offlineWhisperId = p[Keys.OFFLINE_WHISPER_ID] ?: "whisper_tiny",
-            offlinePiperId = p[Keys.OFFLINE_PIPER_ID] ?: "piper_hi_rohan",
+            offlinePiperId = when (val rawPiper = p[Keys.OFFLINE_PIPER_ID]) {
+                "piper_en_lessac" -> "piper_en_lessac_high"
+                "piper_en_amy" -> "piper_en_kristin"
+                null -> "piper_hi_priyamvada"
+                else -> rawPiper
+            },
+            ttsVoiceGender = parseEnum(p[Keys.TTS_VOICE_GENDER], TtsVoiceGender.entries.toTypedArray(), TtsVoiceGender.FEMALE),
 
             voiceMode = parseEnum(p[Keys.VOICE_MODE], VoiceEngineMode.entries.toTypedArray(), VoiceEngineMode.VOICE_TO_TEXT),
             speakIn = parseEnum(p[Keys.SPEAK_IN], SpeakIn.entries.toTypedArray(), SpeakIn.AUTO),
@@ -277,6 +285,7 @@ object FlowLoLoPrefs {
 
         mutable[Keys.OFFLINE_WHISPER_ID] = s.offlineWhisperId
         mutable[Keys.OFFLINE_PIPER_ID] = s.offlinePiperId
+        mutable[Keys.TTS_VOICE_GENDER] = s.ttsVoiceGender.name
 
         mutable[Keys.VOICE_MODE] = s.voiceMode.name
         mutable[Keys.SPEAK_IN] = s.speakIn.name

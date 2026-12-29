@@ -215,18 +215,50 @@ final class DynamicGridKeyboard extends Keyboard {
         }
     }
 
+    private static int computeColumnSpan(final Key key, final int maxColumns) {
+        final String text = key.getLabel();
+        if (text == null) return 1;
+        int asciiCount = 0;
+        for (int i = 0; i < text.length(); i++) {
+            final char c = text.charAt(i);
+            if (c >= 0x21 && c <= 0x7E) asciiCount++;
+        }
+        if (asciiCount >= 10) return Math.min(3, Math.max(1, maxColumns));
+        if (asciiCount >= 3) return Math.min(2, Math.max(1, maxColumns));
+        return 1;
+    }
+
     private void updateCoordinates() {
+        final int maxCols = Math.max(1, mColumnsNum);
         int index = 0;
         for (GridKey gridKey : mGridKeys) {
-            while (mEmptyColumnIndices.contains(index % mColumnsNum)) {
-                index++;
+            final int span = computeColumnSpan(gridKey, Math.max(1, getOccupiedColumnCount()));
+            while (true) {
+                final int col = index % maxCols;
+                if (col + span > maxCols) {
+                    index += (maxCols - col);
+                    continue;
+                }
+                boolean hitsEmpty = false;
+                for (int c = col; c < col + span; c++) {
+                    if (mEmptyColumnIndices.contains(c)) {
+                        hitsEmpty = true;
+                        break;
+                    }
+                }
+                if (hitsEmpty) {
+                    index++;
+                    continue;
+                }
+                break;
             }
-            int keyX0 = getKeyX0(index);
-            int keyY0 = getKeyY0(index);
-            int keyX1 = getKeyX1(index);
-            int keyY1 = getKeyY1(index);
-            gridKey.updateCoordinates(keyX0, keyY0, keyX1, keyY1);
-            index++;
+            final int keyX0 = getKeyX0(index);
+            final int keyY0 = getKeyY0(index);
+            final int keyX1 = getKeyX1(index + span - 1);
+            final int keyY1 = getKeyY1(index);
+            final int customWidth = Math.max(1, (keyX1 - keyX0) - mHorizontalGap);
+            gridKey.updateCoordinates(keyX0, keyY0, keyX1, keyY1, customWidth);
+            index += span;
         }
     }
 
@@ -328,15 +360,17 @@ final class DynamicGridKeyboard extends Keyboard {
     static final class GridKey extends Key {
         private int mCurrentX;
         private int mCurrentY;
+        private int mCustomWidth = -1;
 
         public GridKey(@NonNull final Key originalKey, @Nullable final PopupKeySpec[] popupKeys,
              @Nullable final String labelHint, final int backgroundType) {
             super(originalKey, popupKeys, labelHint, backgroundType);
         }
 
-        public void updateCoordinates(final int x0, final int y0, final int x1, final int y1) {
+        public void updateCoordinates(final int x0, final int y0, final int x1, final int y1, final int keyWidth) {
             mCurrentX = x0;
             mCurrentY = y0;
+            mCustomWidth = keyWidth;
             getHitBox().set(x0, y0, x1, y1);
         }
 
@@ -348,6 +382,16 @@ final class DynamicGridKeyboard extends Keyboard {
         @Override
         public int getY() {
             return mCurrentY;
+        }
+
+        @Override
+        public int getWidth() {
+            return mCustomWidth > 0 ? mCustomWidth : super.getWidth();
+        }
+
+        @Override
+        public int getDrawWidth() {
+            return mCustomWidth > 0 ? mCustomWidth : super.getDrawWidth();
         }
 
         @Override

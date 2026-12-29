@@ -25,10 +25,10 @@ object AiCatalog {
     )
 
     val GROQ_TTS_VOICES = listOf(
-        ModelOption("troy", "Troy (Warm Male) ★", "Orpheus v1", "Clear, natural English readback."),
-        ModelOption("hannah", "Hannah (Crisp Female)", "Orpheus v1", "Warm conversational English voice."),
-        ModelOption("daniel", "Daniel (Studio)", "Orpheus v1", "Neutral editorial readback."),
-        ModelOption("diana", "Diana (Bright)", "Orpheus v1", "Expressive clear English voice.")
+        ModelOption("hannah", "Hannah (Warm Female) ★", "Orpheus v1", "Warm conversational studio female English voice."),
+        ModelOption("troy", "Troy (Natural Male) ★", "Orpheus v1", "Clear, natural male studio English readback."),
+        ModelOption("diana", "Diana (Expressive Female)", "Orpheus v1", "Bright expressive English voice."),
+        ModelOption("daniel", "Daniel (Studio Male)", "Orpheus v1", "Crisp neutral editorial male voice.")
     )
 
     val OPENROUTER_LLM_MODELS = listOf(
@@ -45,7 +45,7 @@ object AiCatalog {
     )
 
     val OPENROUTER_TTS_MODELS = listOf(
-        ModelOption("hexgrad/kokoro-82m", "Kokoro 82M (Natural) ★", "OPEN TTS", "Fast studio speech synthesis (`hf_alpha` Hindi / `af_heart` EN)."),
+        ModelOption("hexgrad/kokoro-82m", "Kokoro 82M (Female & Male) ★", "OPEN TTS", "Fast human voice (`hf_alpha`/`hm_omega` Hindi, `af_heart`/`am_adam` EN)."),
         ModelOption("google/gemini-3.8-flash-lite-tts", "Gemini 3.8 Flash Lite TTS", "EXPRESSIVE", "Multilingual expressive Hindi/Hinglish/English speech.")
     )
 
@@ -71,8 +71,15 @@ object AiCatalog {
     )
 
     val GEMINI_TTS_MODELS = listOf(
-        ModelOption("gemini-3.8-flash-lite-tts", "Gemini 3.8 Flash-Lite TTS ★", "HINDI+EN", "Natural native Hindi, Hinglish & English audio synthesis."),
-        ModelOption("gemini-3.8-flash-tts", "Gemini 3.8 Flash TTS", "STUDIO", "Richer expressive voice output.")
+        ModelOption("gemini-3.8-flash-lite-tts", "Gemini 3.8 Flash-Lite TTS ★", "HINDI+EN", "Natural native Hindi, Hinglish & English Female (Aoede) / Male (Charon) voices."),
+        ModelOption("gemini-3.8-flash-tts", "Gemini 3.8 Flash TTS", "STUDIO", "Richer expressive studio female & male voice output.")
+    )
+
+    val GEMINI_TTS_VOICES = listOf(
+        ModelOption("Aoede", "Aoede (Natural Female) ★", "GEMINI 3.8", "Warm, natural Hindi, Hinglish & English female voice."),
+        ModelOption("Kore", "Kore (Crisp Female)", "GEMINI 3.8", "Bright articulated female readback."),
+        ModelOption("Charon", "Charon (Rich Male) ★", "GEMINI 3.8", "Deep natural Hindi, Hinglish & English male voice."),
+        ModelOption("Puck", "Puck (Conversational Male)", "GEMINI 3.8", "Friendly everyday male speaker.")
     )
 
     data class CustomPreset(val name: String, val endpoint: String, val model: String, val notes: String)

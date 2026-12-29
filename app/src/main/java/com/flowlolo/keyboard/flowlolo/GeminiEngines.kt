@@ -165,7 +165,8 @@ object GeminiRestClient {
         model: String,
         text: String,
         volumeLimit: Float,
-        cooldowns: CooldownManager
+        cooldowns: CooldownManager,
+        voiceName: String = "Aoede"
     ): EngineResult<Unit> = withContext(Dispatchers.IO) {
         if (apiKey.isBlank()) return@withContext EngineResult.NotConfigured
         if (cooldowns.isCoolingDown("gemini_tts", model)) {
@@ -176,12 +177,21 @@ object GeminiRestClient {
             put("contents", buildJsonArray {
                 add(buildJsonObject {
                     put("parts", buildJsonArray {
-                        add(buildJsonObject { put("text", JsonPrimitive(text.take(1600))) })
+                        add(buildJsonObject {
+                            put("text", JsonPrimitive("Read aloud naturally with clear pronunciation and human pacing: ${text.take(1600)}"))
+                        })
                     })
                 })
             })
             put("generationConfig", buildJsonObject {
                 put("responseModalities", buildJsonArray { add(JsonPrimitive("AUDIO")) })
+                put("speechConfig", buildJsonObject {
+                    put("voiceConfig", buildJsonObject {
+                        put("prebuiltVoiceConfig", buildJsonObject {
+                            put("voiceName", JsonPrimitive(voiceName))
+                        })
+                    })
+                })
             })
         }.toString()
 

@@ -1,13 +1,16 @@
 package com.flowlolo.keyboard.flowlolo
 
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.speech.RecognitionListener
+import android.speech.RecognitionService
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -17,9 +20,61 @@ import java.util.Locale
 import java.util.UUID
 import kotlin.coroutines.resume
 
+internal object SpeechTextNormalizer {
+    private val urlRegex = Regex("""https?://\S+""")
+    private val markdownRegex = Regex("""[*_`#~|>]+""")
+    private val multiSpaceRegex = Regex("""\s+""")
+
+    fun normalizeForSpeech(raw: String): String {
+        val noUrls = urlRegex.replace(raw, " link ")
+        val noMd = markdownRegex.replace(noUrls, " ")
+        return noMd
+            .replace("\n", ". ")
+            .replace("•", ", ")
+            .replace("—", ", ")
+            .let { multiSpaceRegex.replace(it, " ").trim() }
+    }
+
+    fun splitForStreaming(raw: String, maxChunkChars: Int = 130): List<String> {
+        val normalized = normalizeForSpeech(raw).take(1800)
+        if (normalized.isBlank()) return emptyList()
+        val parts = normalized.split(Regex("""(?<=[.!?।])\s+"""))
+        val out = mutableListOf<String>()
+        val buf = StringBuilder()
+        for (p in parts) {
+            val trimmed = p.trim()
+            if (trimmed.isEmpty()) continue
+            if (buf.isNotEmpty() && buf.length + 1 + trimmed.length > maxChunkChars) {
+                out.add(buf.toString())
+                buf.clear()
+            }
+            if (trimmed.length > maxChunkChars) {
+                if (buf.isNotEmpty()) {
+                    out.add(buf.toString())
+                    buf.clear()
+                }
+                var idx = 0
+                while (idx < trimmed.length) {
+                    val end = (idx + maxChunkChars).coerceAtMost(trimmed.length)
+                    val cut = if (end < trimmed.length) {
+                        trimmed.lastIndexOf(' ', end).takeIf { it > idx + 30 } ?: end
+                    } else end
+                    out.add(trimmed.substring(idx, cut).trim())
+                    idx = cut
+                }
+            } else {
+                if (buf.isNotEmpty()) buf.append(' ')
+                buf.append(trimmed)
+            }
+        }
+        if (buf.isNotEmpty()) out.add(buf.toString())
+        return out
+    }
+}
+
 /**
  * Native Android TextToSpeech wrapper supporting Hindi (`hi-IN`) & Indian English (`en-IN` / `en-US`)
- * out of the box without downloading extra files.
+ * with pre-warming, best Female/Male voice matching, and normalized pronunciation.
  */
 class AndroidSystemTtsEngine(
     context: Context,
@@ -35,25 +90,81 @@ class AndroidSystemTtsEngine(
     override val kind: EngineKind = EngineKind.OFFLINE
     override val name: String = "Android System TTS"
 
+    fun warmUp() {
+        if (tts != null) return
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            if (tts == null && readyDeferred == null) {
+                val deferred = CompletableDeferred<Boolean>()
+                readyDeferred = deferred
+                runCatching {
+                    tts = TextToSpeech(appContext) { status ->
+                        deferred.complete(status == TextToSpeech.SUCCESS)
+                    }
+                }.onFailure {
+                    deferred.complete(false)
+                }
+            }
+        }
+    }
+
     private suspend fun ensureTtsReady(): Boolean = withContext(Dispatchers.Main) {
         readyDeferred?.let { def ->
-            if (def.isCompleted) return@withContext def.await()
+            if (def.isCompleted) {
+                if (def.await() && tts != null) return@withContext true
+            } else {
+                return@withContext withTimeoutOrNull(4000L) { def.await() } ?: false
+            }
         }
         val deferred = CompletableDeferred<Boolean>()
         readyDeferred = deferred
         tts = TextToSpeech(appContext) { status ->
             deferred.complete(status == TextToSpeech.SUCCESS)
         }
-        withTimeoutOrNull(5000L) { deferred.await() } ?: false
+        withTimeoutOrNull(4500L) { deferred.await() } ?: false
+    }
+
+    private fun selectBestVoice(
+        engine: TextToSpeech,
+        targetLocale: Locale,
+        gender: FlowLoLoConfig.TtsVoiceGender
+    ): Voice? {
+        val voices = runCatching { engine.voices }.getOrNull().orEmpty()
+        if (voices.isEmpty()) return null
+        val wantFemale = gender == FlowLoLoConfig.TtsVoiceGender.FEMALE
+        val langPrefix = targetLocale.language.lowercase(Locale.ROOT)
+        val matching = voices.filter { v ->
+            v.locale?.language?.equals(langPrefix, ignoreCase = true) == true
+        }.ifEmpty {
+            voices.filter { it.locale?.language?.equals("en", ignoreCase = true) == true }
+        }
+        if (matching.isEmpty()) return null
+
+        val femaleHints = listOf("female", "woman", "-hia", "-hic", "-ene", "-ena", "-sfb", "-sfg", "-sf")
+        val maleHints = listOf("male", "-hib", "-hid", "-hie", "-enb", "-end", "-iom", "-srm")
+
+        return matching.maxByOrNull { v ->
+            val lower = v.name.lowercase(Locale.ROOT)
+            var score = v.quality
+            if (!v.isNetworkConnectionRequired) score += 220
+            if (v.locale == targetLocale) score += 160
+            val matchesFemale = femaleHints.any { lower.contains(it) }
+            val matchesMale = maleHints.any { lower.contains(it) && !lower.contains("female") }
+            if (wantFemale && matchesFemale) score += 450
+            if (!wantFemale && matchesMale) score += 450
+            if (wantFemale && matchesMale) score -= 200
+            if (!wantFemale && matchesFemale) score -= 200
+            score
+        }
     }
 
     override suspend fun speak(text: String, language: String): EngineResult<Unit> {
-        val clean = text.trim()
+        val clean = SpeechTextNormalizer.normalizeForSpeech(text)
         if (clean.isEmpty()) return EngineResult.Success(Unit)
         if (!ensureTtsReady()) {
             return EngineResult.Failure("System Text-to-Speech unavailable on this device.")
         }
         val engine = tts ?: return EngineResult.Failure("System TTS not initialized")
+        val settings = settingsProvider()
 
         val hasDevanagari = clean.any { it in '\u0900'..'\u097F' }
         val targetLocale = when {
@@ -64,8 +175,27 @@ class AndroidSystemTtsEngine(
         if (langRes == TextToSpeech.LANG_MISSING_DATA || langRes == TextToSpeech.LANG_NOT_SUPPORTED) {
             engine.setLanguage(Locale.US)
         }
+        val chosenVoice = selectBestVoice(engine, targetLocale, settings.ttsVoiceGender)
+        var usedExplicitGenderVoice = false
+        if (chosenVoice != null) {
+            runCatching { engine.voice = chosenVoice }
+            val vLower = chosenVoice.name.lowercase(Locale.ROOT)
+            usedExplicitGenderVoice = if (settings.ttsVoiceGender == FlowLoLoConfig.TtsVoiceGender.FEMALE) {
+                listOf("female", "-hia", "-hic", "-ene", "-ena", "-sfb", "-sfg").any { vLower.contains(it) }
+            } else {
+                listOf("-hib", "-hid", "-hie", "-enb", "-end", "-iom").any { vLower.contains(it) } ||
+                    (vLower.contains("male") && !vLower.contains("female"))
+            }
+        }
+        runCatching {
+            engine.setSpeechRate(1.03f)
+            engine.setPitch(
+                if (usedExplicitGenderVoice) 1.0f
+                else if (settings.ttsVoiceGender == FlowLoLoConfig.TtsVoiceGender.MALE) 0.88f else 1.05f
+            )
+        }
 
-        val volume = settingsProvider().ambientVolumeLimit.coerceIn(0.1f, 1.0f)
+        val volume = settings.ambientVolumeLimit.coerceIn(0.1f, 1.0f)
         val utteranceId = UUID.randomUUID().toString()
 
         return withContext(Dispatchers.Main) {
@@ -119,24 +249,44 @@ class MuteTtsEngine : TtsEngine {
 }
 
 /**
- * Fallback live Android SpeechRecognizer when user picks built-in OS speech instead of Whisper/Groq.
+ * No-download Android live continuous SpeechRecognizer with explicit OEM service discovery
+ * and clean error signaling so live dictation works smoothly across Android 11-16 devices.
  */
 class AndroidSystemSttController(private val context: Context) {
     @Volatile
     private var recognizer: SpeechRecognizer? = null
+    @Volatile
+    private var userStopped = true
+    @Volatile
+    private var continuousEnabled = false
+    @Volatile
+    private var currentLangTag = "auto"
 
-    fun isAvailable(): Boolean = SpeechRecognizer.isRecognitionAvailable(context)
+    private var partialCallback: ((String) -> Unit)? = null
+    private var finalCallback: ((String) -> Unit)? = null
+    private var errorCallback: ((String) -> Unit)? = null
+
+    fun resolveRecognitionService(): ComponentName? {
+        return runCatching {
+            val intent = Intent(RecognitionService.SERVICE_INTERFACE)
+            val infos = context.packageManager.queryIntentServices(intent, 0)
+            val preferred = infos.firstOrNull {
+                it.serviceInfo.packageName.contains("google")
+            } ?: infos.firstOrNull()
+            preferred?.serviceInfo?.let { ComponentName(it.packageName, it.name) }
+        }.getOrNull()
+    }
+
+    fun isAvailable(): Boolean =
+        SpeechRecognizer.isRecognitionAvailable(context) || resolveRecognitionService() != null
 
     fun startListening(
         languageTag: String,
+        continuous: Boolean = false,
         onPartial: (String) -> Unit,
         onFinal: (String) -> Unit,
         onError: (String) -> Unit
     ) {
-        if (!isAvailable()) {
-            onError("Built-in Android Speech service unavailable. Pick Offline Whisper or Groq.")
-            return
-        }
         if (androidx.core.content.ContextCompat.checkSelfPermission(
                 context, android.Manifest.permission.RECORD_AUDIO
             ) != android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -144,18 +294,40 @@ class AndroidSystemSttController(private val context: Context) {
             onError("Allow Microphone permission to use Voice Typing.")
             return
         }
+        if (!isAvailable()) {
+            onError("Built-in live speech service not installed on this ROM.")
+            return
+        }
         if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
             android.os.Handler(android.os.Looper.getMainLooper()).post {
-                startListening(languageTag, onPartial, onFinal, onError)
+                startListening(languageTag, continuous, onPartial, onFinal, onError)
             }
             return
         }
-        stop()
+        destroyNow()
+        userStopped = false
+        continuousEnabled = continuous
+        currentLangTag = languageTag
+        partialCallback = onPartial
+        finalCallback = onFinal
+        errorCallback = onError
+        bindAndStart(languageTag)
+    }
+
+    private fun bindAndStart(languageTag: String) {
+        if (userStopped) return
         val sr = runCatching {
-            SpeechRecognizer.createSpeechRecognizer(context)
+            if (SpeechRecognizer.isRecognitionAvailable(context)) {
+                SpeechRecognizer.createSpeechRecognizer(context)
+            } else {
+                val cn = resolveRecognitionService()
+                    ?: throw IllegalStateException("No RecognitionService found")
+                SpeechRecognizer.createSpeechRecognizer(context, cn)
+            }
         }.getOrElse { error ->
             recognizer = null
-            onError("Android Speech unavailable (${error.message ?: "error"}). Switch to Offline Whisper or Groq.")
+            userStopped = true
+            errorCallback?.invoke("Live speech unavailable (${error.message ?: "error"}). Switching to capture.")
             return
         }
         recognizer = sr
@@ -165,22 +337,44 @@ class AndroidSystemSttController(private val context: Context) {
             override fun onRmsChanged(rmsdB: Float) {}
             override fun onBufferReceived(buffer: ByteArray?) {}
             override fun onEndOfSpeech() {}
+
             override fun onError(error: Int) {
-                onError("Android Speech error ($error)")
-                stop()
+                if (userStopped) return
+                val recoverableSilence = error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT ||
+                    error == SpeechRecognizer.ERROR_NO_MATCH
+                if (continuousEnabled && recoverableSilence) {
+                    destroyNowKeepCallbacks()
+                    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                        if (!userStopped) bindAndStart(currentLangTag)
+                    }, 120L)
+                    return
+                }
+                userStopped = true
+                errorCallback?.invoke("Android Speech error ($error)")
+                destroyNow()
             }
 
             override fun onResults(results: Bundle?) {
                 val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                 val best = matches?.firstOrNull().orEmpty().trim()
-                onFinal(best)
-                stop()
+                if (best.isNotBlank()) {
+                    finalCallback?.invoke(best)
+                }
+                if (continuousEnabled && !userStopped) {
+                    destroyNowKeepCallbacks()
+                    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                        if (!userStopped) bindAndStart(currentLangTag)
+                    }, 140L)
+                } else {
+                    userStopped = true
+                    destroyNow()
+                }
             }
 
             override fun onPartialResults(partialResults: Bundle?) {
                 val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     ?.firstOrNull().orEmpty()
-                if (partial.isNotBlank()) onPartial(partial)
+                if (partial.isNotBlank()) partialCallback?.invoke(partial)
             }
 
             override fun onEvent(eventType: Int, params: Bundle?) {}
@@ -188,6 +382,7 @@ class AndroidSystemSttController(private val context: Context) {
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
             if (languageTag != "auto" && languageTag.isNotBlank()) {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, languageTag)
             }
@@ -195,18 +390,21 @@ class AndroidSystemSttController(private val context: Context) {
         runCatching {
             sr.startListening(intent)
         }.onFailure { error ->
+            userStopped = true
             destroyNow()
-            onError("Voice service unavailable (${error.message ?: "error"}). Pick Offline Whisper or Groq.")
+            errorCallback?.invoke("Live speech unavailable (${error.message ?: "error"}). Switching to capture.")
         }
     }
 
     fun finishListeningGracefully() {
+        continuousEnabled = false
+        userStopped = true
         android.os.Handler(android.os.Looper.getMainLooper()).post {
             runCatching { recognizer?.stopListening() }
         }
     }
 
-    fun destroyNow() {
+    private fun destroyNowKeepCallbacks() {
         val target = recognizer ?: return
         recognizer = null
         val cleanup = {
@@ -221,6 +419,15 @@ class AndroidSystemSttController(private val context: Context) {
         } else {
             android.os.Handler(android.os.Looper.getMainLooper()).post { cleanup() }
         }
+    }
+
+    fun destroyNow() {
+        userStopped = true
+        continuousEnabled = false
+        partialCallback = null
+        finalCallback = null
+        errorCallback = null
+        destroyNowKeepCallbacks()
     }
 
     fun stop() {

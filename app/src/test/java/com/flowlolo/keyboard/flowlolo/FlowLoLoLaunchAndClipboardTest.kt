@@ -114,16 +114,17 @@ class FlowLoLoLaunchAndClipboardTest {
     }
 
     @Test
-    fun buildMetadataAndDefaults_matchV240() {
+    fun buildMetadataAndDefaults_matchV250() {
         val ctx: Context = RuntimeEnvironment.getApplication()
-        assertEquals(4700, BuildConfig.VERSION_CODE)
-        assertEquals("2.4.0-flowlolo", BuildConfig.VERSION_NAME)
+        assertEquals(4800, BuildConfig.VERSION_CODE)
+        assertEquals("2.5.0-flowlolo", BuildConfig.VERSION_NAME)
         assertEquals(121, Defaults.PREF_CLIPBOARD_HISTORY_RETENTION_TIME)
         assertEquals("FlowLoLo", Defaults.PREF_SPACE_BAR_TEXT)
         assertTrue(Defaults.PREF_SHOW_EMOJI_KEY)
         assertTrue(Defaults.PREF_ACCENT_SHIFTED_ICON)
         assertTrue(Defaults.PREF_SHOW_POPUP_HINTS)
         assertEquals(3, ctx.resources.getInteger(R.integer.config_clipboard_keyboard_col_count))
+        assertEquals(270, FlowLoLoConfig.HEIGHT_NORMAL_DP)
     }
 
     @Test
@@ -227,7 +228,58 @@ class FlowLoLoLaunchAndClipboardTest {
         val runtime = FlowLoLoEngineRuntime.getInstance(ctx)
         runtime.toggleWebSearch()
         assertTrue(runtime.searchUiState.value.visible)
+        assertTrue(runtime.handleInlineSearchKey('f'.code))
+        assertTrue(runtime.handleInlineSearchKey('l'.code))
+        assertTrue(runtime.handleInlineSearchKey(com.flowlolo.keyboard.latin.common.Constants.CODE_SPACE))
+        assertTrue(runtime.handleInlineSearchKey('a'.code))
+        assertTrue(runtime.handleInlineSearchKey(com.flowlolo.keyboard.keyboard.internal.keyboard_parser.floris.KeyCode.DELETE))
+        assertEquals("fl ", runtime.uiState.value.inlineSearchQuery)
+        assertFalse(runtime.handleInlineSearchKey(com.flowlolo.keyboard.keyboard.internal.keyboard_parser.floris.KeyCode.EMOJI))
         runtime.closeWebSearch()
         assertFalse(runtime.searchUiState.value.visible)
+        assertFalse(runtime.handleInlineSearchKey('x'.code))
+    }
+
+    @Test
+    fun modelCatalog_hasValidModelFilesBeforeVerifiedMarker() {
+        val ctx: Context = RuntimeEnvironment.getApplication()
+        val piperSpec = ModelCatalog.byId("piper_hi_priyamvada")!!
+        val tmpDir = java.io.File(ctx.cacheDir, "test_piper_verify_${System.currentTimeMillis()}").apply {
+            deleteRecursively()
+            mkdirs()
+        }
+        try {
+            java.io.File(tmpDir, "hi_IN-priyamvada-medium.onnx").apply { writeBytes(ByteArray(4096)) }
+            java.io.File(tmpDir, "tokens.txt").apply { writeText("a 0\n") }
+            assertTrue(ModelCatalog.hasValidModelFiles(piperSpec, tmpDir))
+            assertFalse(ModelCatalog.isDirectoryValid(piperSpec, tmpDir))
+            java.io.File(tmpDir, ModelCatalog.VERIFIED_MARKER).writeText("verified")
+            assertTrue(ModelCatalog.isDirectoryValid(piperSpec, tmpDir))
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun voiceCaptureService_dismissAndStop_doNotStackOverflow() {
+        val ctx: Context = RuntimeEnvironment.getApplication()
+        VoiceCaptureForegroundService.dismissActiveMicNotificationSafely(ctx)
+        VoiceCaptureForegroundService.stopSafely(ctx)
+        assertFalse(VoiceCaptureForegroundService.isRunning)
+    }
+
+    @Test
+    fun toolbarPinnedDefaults_andPrivacyAssets_cleanForV250() {
+        val ctx: Context = RuntimeEnvironment.getApplication()
+        val pinned = com.flowlolo.keyboard.latin.utils.defaultPinnedToolbarPref
+        assertTrue(pinned.contains("CLIPBOARD:true"))
+        assertTrue(pinned.contains("COPY:true"))
+        assertTrue(pinned.contains("PASTE:true"))
+
+        assertFalse(FlowLoLoConfig.DEFAULT_PRIVACY_POLICY.contains("@gmail.com"))
+        val profileJson = ctx.assets.open("agency_profile_rk.json").bufferedReader().use { it.readText() }
+        assertFalse(profileJson.contains("@gmail.com"))
+        assertFalse(profileJson.contains("6205557860"))
+        assertTrue(profileJson.contains("https://chat.whatsapp.com/"))
     }
 }

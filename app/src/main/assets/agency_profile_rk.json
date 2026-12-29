@@ -2,20 +2,17 @@
   "profile_name": "RK Influventa Media",
   "business_name": "RK INFLUVENTA MEDIA",
   "tagline": "We match brands with creators.",
-  "one_line": "Indian influencer marketing agency in Ranka, Jharkhand. We source Instagram micro-creators for AI and tech-tool brands, manage approvals and report what was delivered.",
-  "website": "https://rkinfluventamedia.com/",
-  "location": "Ranka, Jharkhand, India",
+  "one_line": "Indian creator-brand studio matching AI/tech tools with Hindi, Hinglish & English micro-creators.",
+  "location": "India",
   "team": {
     "founder_ceo": "Krishn Gupta",
     "co_founder": "Riya Gupta",
-    "note": "Krishn also owns RKApnaStore, a separate business."
+    "note": "Creator-first transparent briefs and approvals."
   },
   "contact": {
-    "whatsapp": "RK Community Group",
+    "whatsapp": "FlowLoLo WhatsApp Community",
     "whatsapp_link": "https://chat.whatsapp.com/ISbg7Ma81I8GgkPM6Np7TM?s=cl&p=a&iam=2",
-    "email": "rkinfluventamedia@gmail.com",
-    "social": "@rkinfluventamedia",
-    "support_email_flowlolo": "rkinfluventamedia@gmail.com"
+    "social": "@rkinfluventamedia"
   },
   "audience": ["AI / SaaS / tech-tool brands (any size, with a real brief)", "Instagram micro-creators (10K+ starting point, mainly Hindi, also Hinglish/English)"],
   "tone": "Professional-friendly, short, clear. Hinglish allowed when the other person uses Hinglish. Reply in the language of the incoming message.",
@@ -46,7 +43,7 @@
     "Never promise views, sales or income",
     "Never share client names or confidential campaign details without permission",
     "Never post before written final brand approval",
-    "Never guess a business contact address — use confirmed contact only",
+    "Never include private phone numbers or emails in public drafts",
     "Never claim editorial examples are clients or proof of results",
     "Never auto-send a message — user edits and sends"
   ],
@@ -55,8 +52,8 @@
     "first_year": "10-15 clients, 50-60 verified creators first milestone (towards 200 in private database)",
     "three_years": "India's #1 in AI & tech influencer marketing (ambition, not a current ranking)"
   },
-  "how_brand_starts": "Book a Campaign (local brief) OR official AI & Tech Brand Form. Pick one. Enquiry is not a signed booking.",
-  "signature": "Team RK Influventa Media\nRanka, Jharkhand\nrkinfluventamedia@gmail.com | https://rkinfluventamedia.com/\nCommunity: https://chat.whatsapp.com/ISbg7Ma81I8GgkPM6Np7TM?s=cl&p=a&iam=2",
+  "how_brand_starts": "Use the Creator Templates & WhatsApp Community group to share briefs. Enquiry is not a signed booking.",
+  "signature": "Community Group: https://chat.whatsapp.com/ISbg7Ma81I8GgkPM6Np7TM?s=cl&p=a&iam=2",
   "llm_system_prompt_short": "You write for RK INFLUVENTA MEDIA, an Indian influencer marketing agency in Ranka, Jharkhand that matches AI/SaaS/tech brands with Instagram micro-creators (mainly Hindi, also Hinglish/English). Services: creator sourcing, campaign management, delivery & reporting. Tone: professional-friendly, short. Reply in the language of the incoming message. Never promise views/sales/income. Never share client names. No post before written approval. Creator knows terms before saying yes. End with signature when sending a formal message. Never auto-send.",
   "privacy": {
     "redact_phone_email_before_sending": true,

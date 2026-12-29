@@ -123,6 +123,9 @@ sealed interface KeyData : AbstractKeyData {
                 return listOf(":", "…", ";", "∞", "π", "√", "°", "^")
             val raw = params.mLocaleKeyboardInfos.getPopupKeys("punctuation")?.toMutableList() ?: mutableListOf()
             val cleaned = raw.filterNot { it.isBlank() || it.startsWith(Key.POPUP_KEYS_AUTO_COLUMN_ORDER) }.toMutableList()
+            if (!params.mId.deviceLocked) {
+                cleaned.add(0, "!icon/voice|!code/key_voice_input")
+            }
             for (symbol in listOf("?", "!", ",", ":", ";", "'", "\"", "-", "/", "@", "#", "(", ")", "&", "…", "+", "*", "%")) {
                 if (symbol !in cleaned) cleaned.add(symbol)
             }

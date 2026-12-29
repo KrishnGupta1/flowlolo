@@ -262,12 +262,40 @@ fun FlowLoLoSettingsTab(
         // 3) Voice Readback (TTS)
         SettingsCard(
             title = "3 · Read Aloud",
-            subtitle = "Voice playback when you tap Read"
+            subtitle = "Choose engine + natural Female or Male voice"
         ) {
             Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FlowLoLoConfig.TtsProvider.entries.forEach { tp ->
                     SettingChoiceChip(tp.label, settings.ttsProvider == tp) {
                         scope.launch { FlowLoLoPrefs.update(context) { it.copy(ttsProvider = tp) } }
+                    }
+                }
+            }
+            Text("Voice Gender (Female / Male)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowLoLoConfig.TtsVoiceGender.entries.forEach { gender ->
+                    SettingChoiceChip(gender.label, settings.ttsVoiceGender == gender) {
+                        scope.launch {
+                            FlowLoLoPrefs.update(context) { s ->
+                                val nextPiper = when {
+                                    gender == FlowLoLoConfig.TtsVoiceGender.FEMALE && (s.offlinePiperId.contains("_rohan") || s.offlinePiperId.contains("_pratham")) -> "piper_hi_priyamvada"
+                                    gender == FlowLoLoConfig.TtsVoiceGender.FEMALE && s.offlinePiperId.contains("_lessac") -> "piper_en_cori_high"
+                                    gender == FlowLoLoConfig.TtsVoiceGender.MALE && s.offlinePiperId.contains("_priyamvada") -> "piper_hi_rohan"
+                                    gender == FlowLoLoConfig.TtsVoiceGender.MALE && (s.offlinePiperId.contains("_cori") || s.offlinePiperId.contains("_kristin")) -> "piper_en_lessac_high"
+                                    else -> s.offlinePiperId
+                                }
+                                val nextGroqVoice = when {
+                                    gender == FlowLoLoConfig.TtsVoiceGender.FEMALE && s.groqTtsVoice in listOf("troy", "daniel") -> "hannah"
+                                    gender == FlowLoLoConfig.TtsVoiceGender.MALE && s.groqTtsVoice in listOf("hannah", "diana") -> "troy"
+                                    else -> s.groqTtsVoice
+                                }
+                                s.copy(
+                                    ttsVoiceGender = gender,
+                                    offlinePiperId = nextPiper,
+                                    groqTtsVoice = nextGroqVoice
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -328,7 +356,7 @@ fun FlowLoLoSettingsTab(
                     baseUrl = "https://openrouter.ai/api/v1",
                     apiKey = key,
                     model = settings.openRouterModel,
-                    extraHeaders = mapOf("HTTP-Referer" to FlowLoLoConfig.RK_WEBSITE, "X-Title" to "FlowLoLo")
+                    extraHeaders = mapOf("HTTP-Referer" to FlowLoLoConfig.APP_REFERER_URL, "X-Title" to "FlowLoLo")
                 )
                 if (res is EngineResult.Success) {
                     LiveModelRegistry.refreshAll(secure.getApiKey(SecurePrefs.PROVIDER_GROQ), secure.getApiKey(SecurePrefs.PROVIDER_GEMINI), key)
@@ -356,7 +384,7 @@ fun FlowLoLoSettingsTab(
         // 5) Keyboard Theme, Height & System Layouts
         SettingsCard(
             title = "5 · Keyboard Style, Size & Layouts",
-            subtitle = "Applies live across the typing keyboard on all apps."
+            subtitle = "SwiftKey-balanced height · applies live on all apps."
         ) {
             Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FlowLoLoConfig.KeyboardThemePreset.entries.forEach { preset ->
@@ -386,7 +414,7 @@ fun FlowLoLoSettingsTab(
                     SettingChoiceChip("${h.label} (${h.heightDp}dp)", settings.heightPreset == h) {
                         scope.launch {
                             FlowLoLoPrefs.update(context) { it.copy(heightPreset = h) }
-                            val scale = h.heightDp.toFloat() / 300f
+                            val scale = h.heightDp.toFloat() / 270f
                             context.prefs().edit {
                                 putFloat(createPrefKeyForBooleanSettings(Settings.PREF_KEYBOARD_HEIGHT_SCALE_PREFIX, 0, 2), scale)
                                 putFloat(createPrefKeyForBooleanSettings(Settings.PREF_KEYBOARD_HEIGHT_SCALE_PREFIX, 2, 2), scale)
@@ -652,29 +680,17 @@ fun FlowLoLoSettingsTab(
                             lineHeight = 18.sp,
                             color = MaterialTheme.colorScheme.onSurface
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(
-                                onClick = {
-                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                    cm?.setPrimaryClip(ClipData.newPlainText("FlowLoLo Privacy Policy", FlowLoLoConfig.DEFAULT_PRIVACY_POLICY))
-                                    Toast.makeText(context, "Privacy policy copied", Toast.LENGTH_SHORT).show()
-                                },
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Copy", fontSize = 11.sp)
-                            }
-                            OutlinedButton(
-                                onClick = {
-                                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("${FlowLoLoConfig.RK_WEBSITE}privacy/"))) }
-                                },
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(Icons.Rounded.OpenInBrowser, contentDescription = null, modifier = Modifier.size(15.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Web Policy", fontSize = 11.sp)
-                            }
+                        OutlinedButton(
+                            onClick = {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                cm?.setPrimaryClip(ClipData.newPlainText("FlowLoLo Privacy Policy", FlowLoLoConfig.DEFAULT_PRIVACY_POLICY))
+                                Toast.makeText(context, "Privacy policy copied", Toast.LENGTH_SHORT).show()
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Copy Privacy Policy", fontSize = 12.sp)
                         }
                     }
                 }

@@ -112,6 +112,9 @@ internal class EmojiCategory(private val context: Context, private val layoutSet
 
     private fun computeCategoryPageCount(category: Category): Int {
         val keyboard = layoutSet.getKeyboard(category.element)
+        if (category == Category.EMOTICONS) {
+            return groupEmoticonsByPage(keyboard.sortedKeys).size
+        }
         return (keyboard.sortedKeys.size - 1) / computeMaxKeyCountPerPage() + 1
     }
 
@@ -145,7 +148,11 @@ internal class EmojiCategory(private val context: Context, private val layoutSet
 
             val keyboard = layoutSet.getKeyboard(category.element)
             val keyCountPerPage = computeMaxKeyCountPerPage()
-            val sortedKeysPages = sortKeysGrouped(keyboard.sortedKeys, keyCountPerPage)
+            val sortedKeysPages = if (category == Category.EMOTICONS) {
+                groupEmoticonsByPage(keyboard.sortedKeys)
+            } else {
+                sortKeysGrouped(keyboard.sortedKeys, keyCountPerPage)
+            }
             for (pageId in sortedKeysPages.indices) {
                 val tempKeyboard = DynamicGridKeyboard.ofKeyCount(prefs,
                     layoutSet.getKeyboard(KeyboardElement.EMOJI_RECENTS),
@@ -159,6 +166,45 @@ internal class EmojiCategory(private val context: Context, private val layoutSet
                 categoryKeyboardMap[getCategoryKeyboardMapKey(category, pageId)] = tempKeyboard
             }
             return categoryKeyboardMap[categoryKeyboardMapKey]!!
+        }
+    }
+
+    private fun groupEmoticonsByPage(inKeys: MutableList<Key>): Array<Array<Key?>> {
+        val tempKeyboard = DynamicGridKeyboard.ofKeyCount(
+            prefs,
+            layoutSet.getKeyboard(KeyboardElement.EMOJI_RECENTS),
+            0, true, ResourceUtils.getKeyboardWidth(context, Settings.getValues())
+        )
+        val cols = tempKeyboard.occupiedColumnCount.coerceAtLeast(3)
+        val keys = inKeys.sortedWith(compareBy({ it.hitBox.top }, { it.hitBox.left }, { it.code }))
+        val pages = ArrayList<List<Key>>()
+        var currentPage = ArrayList<Key>()
+        var rowIdx = 0
+        var colInRow = 0
+        for (k in keys) {
+            val asciiCount = k.label?.count { it.code in 0x21..0x7E } ?: 0
+            val span = when {
+                asciiCount >= 10 -> 3.coerceAtMost(cols)
+                asciiCount >= 3 -> 2.coerceAtMost(cols)
+                else -> 1
+            }
+            if (colInRow + span > cols) {
+                rowIdx++
+                colInRow = 0
+            }
+            if (rowIdx >= MAX_LINE_COUNT_PER_PAGE) {
+                if (currentPage.isNotEmpty()) pages.add(currentPage)
+                currentPage = ArrayList()
+                rowIdx = 0
+                colInRow = 0
+            }
+            currentPage.add(k)
+            colInRow += span
+        }
+        if (currentPage.isNotEmpty() || pages.isEmpty()) pages.add(currentPage)
+        return Array(pages.size) { pageIdx ->
+            val list = pages[pageIdx]
+            Array<Key?>(list.size) { i -> list[i] }
         }
     }
 

@@ -43,14 +43,22 @@ class EmojiParser(private val params: KeyboardParams, private val context: Conte
         val row = ArrayList<KeyParams>(emojis.size)
         var currentX = params.mLeftPadding.toFloat()
         val currentY = params.mTopPadding.toFloat() // no need to ever change, assignment to rows into rows is done in DynamicGridKeyboard
+        val isEmoticons = params.mId.element == KeyboardElement.EMOJI_EMOTICONS
 
         val (keyWidth, keyHeight) = getEmojiKeyDimensions(params, context)
 
         emojis.forEach { emoji ->
-            val keyParams = parseEmojiKeyNew(emoji) ?: return@forEach
+            val keyParams = parseEmojiKeyNew(emoji, isEmoticons) ?: return@forEach
+            val widthMult = if (isEmoticons) {
+                when {
+                    emoji.length >= 10 -> 3f
+                    emoji.length >= 3 -> 2f
+                    else -> 1f
+                }
+            } else 1f
             keyParams.xPos = currentX
             keyParams.yPos = currentY
-            keyParams.mAbsoluteWidth = keyWidth
+            keyParams.mAbsoluteWidth = keyWidth * widthMult
             keyParams.mAbsoluteHeight = keyHeight
             currentX += keyParams.mAbsoluteWidth
             row.add(keyParams)
@@ -58,14 +66,19 @@ class EmojiParser(private val params: KeyboardParams, private val context: Conte
         return arrayListOf(row)
     }
 
-    private fun parseEmojiKeyNew(emoji: String): KeyParams? {
+    private fun parseEmojiKeyNew(emoji: String, isEmoticon: Boolean): KeyParams? {
         if (SupportedEmojis.isUnsupported(emoji)) return null
+        val flags = if (isEmoticon) {
+            Key.LABEL_FLAGS_FONT_NORMAL or Key.LABEL_FLAGS_AUTO_X_SCALE
+        } else {
+            Key.LABEL_FLAGS_FONT_NORMAL
+        }
         return KeyParams(
             emoji,
             emoji.getCode(),
             if (emojiPopupSpecs[emoji] != null) EMOJI_HINT_LABEL else null,
             emojiPopupSpecs[emoji],
-            Key.LABEL_FLAGS_FONT_NORMAL,
+            flags,
             params
         )
     }

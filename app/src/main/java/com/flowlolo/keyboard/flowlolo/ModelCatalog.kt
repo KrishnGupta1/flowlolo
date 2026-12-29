@@ -179,49 +179,73 @@ object ModelCatalog {
 
     val TTS_MODELS: List<SpeechModelSpec> = listOf(
         SpeechModelSpec(
-            id = "piper_hi_rohan",
-            displayName = "Hindi Voice — Rohan (Natural)",
-            kind = ModelKind.TTS_PIPER,
-            format = ArchiveFormat.TAR_BZ2,
-            downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-hi_IN-rohan-medium-int8.tar.bz2",
-            expectedSizeBytes = 21_064_499L,
-            description = "Clear natural Indian Hindi male offline voice (~21 MB).",
-            languages = "hi-IN",
-            minDeviceRamMb = 1536,
-            recommended = true
-        ),
-        SpeechModelSpec(
             id = "piper_hi_priyamvada",
-            displayName = "Hindi Voice — Priyamvada",
+            displayName = "Hindi Female — Priyamvada",
             kind = ModelKind.TTS_PIPER,
             format = ArchiveFormat.TAR_BZ2,
             downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-hi_IN-priyamvada-medium-int8.tar.bz2",
             expectedSizeBytes = 21_097_319L,
-            description = "Warm natural Indian Hindi female offline voice (~21 MB).",
-            languages = "hi-IN",
-            minDeviceRamMb = 1536
-        ),
-        SpeechModelSpec(
-            id = "piper_en_lessac",
-            displayName = "English Voice — Lessac Clear",
-            kind = ModelKind.TTS_PIPER,
-            format = ArchiveFormat.TAR_BZ2,
-            downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_US-lessac-medium-int8.tar.bz2",
-            expectedSizeBytes = 20_969_179L,
-            description = "Crisp offline English read-aloud voice (~21 MB).",
-            languages = "en-US",
+            description = "Warm natural Indian Hindi female offline voice (21 MB).",
+            languages = "hi-IN · Female",
             minDeviceRamMb = 1536,
             recommended = true
         ),
         SpeechModelSpec(
-            id = "piper_en_amy",
-            displayName = "English Voice — Amy Smooth",
+            id = "piper_hi_rohan",
+            displayName = "Hindi Male — Rohan",
             kind = ModelKind.TTS_PIPER,
             format = ArchiveFormat.TAR_BZ2,
-            downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_US-amy-low-int8.tar.bz2",
-            expectedSizeBytes = 21_099_246L,
-            description = "Fast conversational offline English voice (~21 MB).",
-            languages = "en-US",
+            downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-hi_IN-rohan-medium-int8.tar.bz2",
+            expectedSizeBytes = 21_064_499L,
+            description = "Clear natural Indian Hindi male offline voice (21 MB).",
+            languages = "hi-IN · Male",
+            minDeviceRamMb = 1536,
+            recommended = true
+        ),
+        SpeechModelSpec(
+            id = "piper_hi_pratham",
+            displayName = "Hindi Male — Pratham",
+            kind = ModelKind.TTS_PIPER,
+            format = ArchiveFormat.TAR_BZ2,
+            downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-hi_IN-pratham-medium-int8.tar.bz2",
+            expectedSizeBytes = 20_987_965L,
+            description = "Expressive Hindi male speaker for crisp readback (21 MB).",
+            languages = "hi-IN · Male",
+            minDeviceRamMb = 1536
+        ),
+        SpeechModelSpec(
+            id = "piper_en_cori_high",
+            displayName = "English Female — Cori Studio High",
+            kind = ModelKind.TTS_PIPER,
+            format = ArchiveFormat.TAR_BZ2,
+            downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_GB-cori-high-int8.tar.bz2",
+            expectedSizeBytes = 35_038_210L,
+            description = "Latest studio high-definition human female voice (35 MB).",
+            languages = "en-GB · Female · High",
+            minDeviceRamMb = 2048,
+            recommended = true
+        ),
+        SpeechModelSpec(
+            id = "piper_en_lessac_high",
+            displayName = "English Male — Lessac Studio High",
+            kind = ModelKind.TTS_PIPER,
+            format = ArchiveFormat.TAR_BZ2,
+            downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_US-lessac-high-int8.tar.bz2",
+            expectedSizeBytes = 35_022_847L,
+            description = "Latest studio high-definition natural human male voice (35 MB).",
+            languages = "en-US · Male · High",
+            minDeviceRamMb = 2048,
+            recommended = true
+        ),
+        SpeechModelSpec(
+            id = "piper_en_kristin",
+            displayName = "English Female — Kristin Smooth",
+            kind = ModelKind.TTS_PIPER,
+            format = ArchiveFormat.TAR_BZ2,
+            downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_US-kristin-medium-int8.tar.bz2",
+            expectedSizeBytes = 20_882_061L,
+            description = "Compact conversational English female voice (21 MB).",
+            languages = "en-US · Female",
             minDeviceRamMb = 1536
         )
     )
@@ -246,10 +270,8 @@ object ModelCatalog {
         return isDirectoryValid(spec, dir)
     }
 
-    fun isDirectoryValid(spec: SpeechModelSpec, dir: File): Boolean {
+    fun hasValidModelFiles(spec: SpeechModelSpec, dir: File): Boolean {
         if (!dir.exists() || !dir.isDirectory) return false
-        val marker = File(dir, VERIFIED_MARKER)
-        if (!marker.exists() || marker.length() == 0L) return false
         return when (spec.kind) {
             ModelKind.VAD -> File(dir, "silero_vad.int8.onnx").let { it.exists() && it.length() > 50_000L }
             ModelKind.STT_WHISPER -> resolveWhisperFromDir(dir) != null
@@ -257,6 +279,13 @@ object ModelCatalog {
             ModelKind.STT_DOLPHIN -> resolveDolphinFromDir(dir) != null
             ModelKind.TTS_PIPER -> resolvePiperFromDir(dir) != null
         }
+    }
+
+    fun isDirectoryValid(spec: SpeechModelSpec, dir: File): Boolean {
+        if (!dir.exists() || !dir.isDirectory) return false
+        val marker = File(dir, VERIFIED_MARKER)
+        if (!marker.exists() || marker.length() == 0L) return false
+        return hasValidModelFiles(spec, dir)
     }
 
     fun resolveVadPath(context: Context): String? {
@@ -301,7 +330,9 @@ object ModelCatalog {
 
     fun resolveMoonshineFromDir(dir: File): ResolvedMoonshineFiles? {
         val files = collectLeafFiles(dir)
-        val encoder = files.firstOrNull { it.name.contains("encoder") && it.name.endsWith(".onnx") } ?: return null
+        val encoder = files.firstOrNull {
+            (it.name.contains("encoder") || it.name.startsWith("encode")) && it.name.endsWith(".onnx")
+        } ?: return null
         val tokens = files.firstOrNull { it.name.endsWith("tokens.txt") } ?: return null
         val merged = files.firstOrNull { it.name.contains("merged") && it.name.endsWith(".onnx") }
         val preproc = files.firstOrNull { it.name.contains("preprocess") && it.name.endsWith(".onnx") }

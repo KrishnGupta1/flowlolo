@@ -1,6 +1,7 @@
 package com.flowlolo.keyboard.flowlolo
 
 import android.content.Intent
+import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -25,14 +26,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoFixHigh
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ContentPaste
-import androidx.compose.material.icons.rounded.EmojiEmotions
+import androidx.compose.material.icons.rounded.Draw
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Mic
@@ -43,17 +41,13 @@ import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -63,10 +57,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -75,10 +67,9 @@ import kotlinx.coroutines.launch
 
 /**
  * FlowLoLo IME Compose Overlay Header:
- * - Sleek single-row 60fps Glassmorphic Voice & AI Action Bar (no duplicate toolbars).
+ * - Sleek single-row 38dp SwiftKey-proportioned Glassmorphic Voice, Draw, Search & AI Bar.
  * - GPU Canvas live audio waveform (isolated StateFlow -> zero keyboard relayout lag).
- * - One-tap Language pill (Auto / En / Hinglish / हिन्दी), Fix, Translate, Violet Mic, Read, Clip, Hinglish Emoji & Quick Drawer.
- * - Functional Voice-Only Dictation Console with live partial preview, ABC restore, and mini Space/Backspace helpers.
+ * - Keyboard-driven Search, key-free Animated Noto GIFs & Draw/Signature PNG overlay.
  */
 @Composable
 fun FlowLoLoImeOverlay(
@@ -86,6 +77,7 @@ fun FlowLoLoImeOverlay(
     isDarkSurface: Boolean,
     isShowingEmojiView: Boolean,
     onInsertEmoji: (String) -> Unit,
+    onInsertMediaUri: (Uri, String, String, String?) -> Unit = { _, _, _, _ -> },
     onSwitchVoiceOnlyUi: (Boolean) -> Unit,
     onOpenClipboard: () -> Unit = {},
     onOpenEmoji: () -> Unit = {}
@@ -115,26 +107,26 @@ fun FlowLoLoImeOverlay(
         modifier = Modifier
             .fillMaxWidth()
             .background(bgPanel)
-            .padding(horizontal = 8.dp, vertical = 4.dp)
+            .padding(horizontal = 6.dp, vertical = 2.dp)
     ) {
         // 1) Password / Mic Permission Banner
         if (ui.isPasswordRestricted) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 4.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .padding(bottom = 3.dp)
+                    .clip(RoundedCornerShape(9.dp))
                     .background(subtleCard)
-                    .border(1.dp, borderCol, RoundedCornerShape(10.dp))
-                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                    .border(1.dp, borderCol, RoundedCornerShape(9.dp))
+                    .padding(horizontal = 9.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Rounded.Lock, contentDescription = null, tint = textMuted, modifier = Modifier.size(14.dp))
-                Spacer(Modifier.width(6.dp))
+                Icon(Icons.Rounded.Lock, contentDescription = null, tint = textMuted, modifier = Modifier.size(13.dp))
+                Spacer(Modifier.width(5.dp))
                 Text(
                     "Password field · Mic & AI learning paused",
                     color = textMuted,
-                    fontSize = 11.sp,
+                    fontSize = 10.sp,
                     fontWeight = FontWeight.Medium
                 )
             }
@@ -142,18 +134,18 @@ fun FlowLoLoImeOverlay(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 4.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .padding(bottom = 3.dp)
+                    .clip(RoundedCornerShape(9.dp))
                     .background(subtleCard)
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                    .padding(horizontal = 9.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Rounded.VisibilityOff, contentDescription = null, tint = textMuted, modifier = Modifier.size(14.dp))
-                Spacer(Modifier.width(6.dp))
+                Icon(Icons.Rounded.VisibilityOff, contentDescription = null, tint = textMuted, modifier = Modifier.size(13.dp))
+                Spacer(Modifier.width(5.dp))
                 Text(
-                    "Incognito active · Voice typing works (history not saved)",
+                    "Incognito active · Voice works (history paused)",
                     color = textMuted,
-                    fontSize = 11.sp
+                    fontSize = 10.sp
                 )
             }
         }
@@ -164,11 +156,11 @@ fun FlowLoLoImeOverlay(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 4.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .padding(bottom = 3.dp)
+                    .clip(RoundedCornerShape(9.dp))
                     .background(listeningRed.copy(alpha = 0.14f))
-                    .border(1.dp, listeningRed.copy(alpha = 0.4f), RoundedCornerShape(10.dp))
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                    .border(1.dp, listeningRed.copy(alpha = 0.4f), RoundedCornerShape(9.dp))
+                    .padding(horizontal = 9.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
@@ -180,7 +172,7 @@ fun FlowLoLoImeOverlay(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(5.dp))
                 if (ui.needsMicPermission) {
                     ActionPillText("Grant", listeningRed, Color.White) {
                         FlowLoLoPermissionActivity.launch(context)
@@ -203,7 +195,7 @@ fun FlowLoLoImeOverlay(
                     contentDescription = "Dismiss",
                     tint = textMuted,
                     modifier = Modifier
-                        .size(18.dp)
+                        .size(16.dp)
                         .clickable { runtime.clearBanners() }
                 )
             }
@@ -211,14 +203,14 @@ fun FlowLoLoImeOverlay(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 4.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .padding(bottom = 3.dp)
+                    .clip(RoundedCornerShape(9.dp))
                     .background(sageGreen.copy(alpha = 0.14f))
-                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                    .padding(horizontal = 9.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = sageGreen, modifier = Modifier.size(14.dp))
-                Spacer(Modifier.width(6.dp))
+                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = sageGreen, modifier = Modifier.size(13.dp))
+                Spacer(Modifier.width(5.dp))
                 Text(
                     ui.statusBanner!!,
                     color = textPrimary,
@@ -231,22 +223,22 @@ fun FlowLoLoImeOverlay(
                     Icons.Rounded.Close,
                     contentDescription = "Clear",
                     tint = textMuted,
-                    modifier = Modifier.size(16.dp).clickable { runtime.clearBanners() }
+                    modifier = Modifier.size(15.dp).clickable { runtime.clearBanners() }
                 )
             }
         }
 
-        // 3) Pending Draft Card (Assistant / Voice-Edit / RK Template review)
+        // 3) Pending Draft Card (Assistant / Voice-Edit / Template review)
         val draft = ui.pendingDraft
         if (draft != null) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 6.dp)
-                    .clip(RoundedCornerShape(14.dp))
+                    .padding(bottom = 4.dp)
+                    .clip(RoundedCornerShape(12.dp))
                     .background(surfaceCard)
-                    .border(1.dp, borderCol, RoundedCornerShape(14.dp))
-                    .padding(10.dp)
+                    .border(1.dp, borderCol, RoundedCornerShape(12.dp))
+                    .padding(9.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
@@ -259,19 +251,19 @@ fun FlowLoLoImeOverlay(
                     ActionPillText("Insert", sageGreen, Color.White) {
                         runtime.acceptDraftCard(replaceField = false)
                     }
-                    Spacer(Modifier.width(5.dp))
+                    Spacer(Modifier.width(4.dp))
                     ActionPillText("Replace", violet, Color.White) {
                         runtime.acceptDraftCard(replaceField = true)
                     }
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.width(5.dp))
                     Icon(
                         Icons.Rounded.Close,
                         contentDescription = "Discard draft",
                         tint = textMuted,
-                        modifier = Modifier.size(18.dp).clickable { runtime.dismissDraftCard() }
+                        modifier = Modifier.size(17.dp).clickable { runtime.dismissDraftCard() }
                     )
                 }
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(3.dp))
                 Text(
                     draft.content,
                     color = textPrimary,
@@ -283,11 +275,23 @@ fun FlowLoLoImeOverlay(
             }
         }
 
-        // 4) Rich Searchable Emoji & Kaomoji Drawer (above bar or inside Emoji View)
+        // 4) Rich Searchable Emoji, Kaomoji & Animated GIF Drawer
         AnimatedVisibility(visible = isShowingEmojiView || ui.emojiSearchVisible) {
             UpgradedEmojiDrawer(
+                query = ui.inlineSearchQuery,
+                isCapturingTyping = ui.inlineSearchCapturing && ui.inlineSearchTarget == InlineSearchTarget.EMOJI_GIF,
                 isDarkSurface = isDarkSurface,
+                onToggleCapture = { active ->
+                    runtime.setInlineSearchCapturing(active, InlineSearchTarget.EMOJI_GIF)
+                },
+                onClearQuery = { runtime.updateInlineSearchQuery("") },
+                onBackspaceQuery = { runtime.backspaceInlineSearch() },
+                onPasteQuery = { runtime.pasteIntoInlineSearch() },
+                onDeleteInApp = { runtime.deleteInAppCharOrSelection() },
                 onInsertEmoji = { emoji -> onInsertEmoji(emoji) },
+                onInsertGifUri = { uri, fallbackEmoji ->
+                    onInsertMediaUri(uri, "FlowLoLo GIF", "image/gif", fallbackEmoji)
+                },
                 onOpenFullEmojiKeyboard = {
                     runtime.hideEmojiSearch()
                     onOpenEmoji()
@@ -296,14 +300,33 @@ fun FlowLoLoImeOverlay(
             )
         }
 
-        // 4b) In-Keyboard Direct Search (Ask AI, Bing, Google)
+        // 4b) In-Keyboard Direct Search (Ask AI, Bing, Google, YouTube)
         AnimatedVisibility(visible = searchUi.visible) {
             InKeyboardSearchBar(
                 searchState = searchUi,
+                query = ui.inlineSearchQuery,
+                isCapturingTyping = ui.inlineSearchCapturing && ui.inlineSearchTarget == InlineSearchTarget.WEB_AI,
                 isDarkSurface = isDarkSurface,
+                onToggleCapture = { active ->
+                    runtime.setInlineSearchCapturing(active, InlineSearchTarget.WEB_AI)
+                },
+                onBackspaceQuery = { runtime.backspaceInlineSearch() },
+                onClearQuery = { runtime.updateInlineSearchQuery("") },
+                onPasteQuery = { runtime.pasteIntoInlineSearch() },
                 onAskAi = { query -> runtime.askAiInKeyboard(query) },
                 onInsertText = { text -> runtime.insertSearchText(text) },
                 onClose = { runtime.closeWebSearch() }
+            )
+        }
+
+        // 4c) Draw & Signature Pad
+        AnimatedVisibility(visible = ui.drawPadVisible) {
+            DrawAndSignatureOverlay(
+                isDarkSurface = isDarkSurface,
+                onInsertImageUri = { uri, title ->
+                    onInsertMediaUri(uri, title, "image/png", null)
+                },
+                onClose = { runtime.closeDrawPad() }
             )
         }
 
@@ -399,23 +422,22 @@ fun FlowLoLoImeOverlay(
             return@Column
         }
 
-        // 8) Modern Single-Row Top Bar (Lang | Fix | Translate | VIOLET MIC | Read | Clip | Emoji | Quick)
+        // 8) Slim 38dp Single-Row Top Bar (Lang | Fix | Trans | AI MIC | Read | Draw | Search | Tune)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(42.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .height(38.dp)
+                .clip(RoundedCornerShape(11.dp))
                 .background(surfaceCard)
-                .border(1.dp, borderCol, RoundedCornerShape(12.dp))
-                .padding(horizontal = 5.dp),
+                .border(0.75.dp, borderCol, RoundedCornerShape(11.dp))
+                .padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(3.dp)
         ) {
-            // Left group: Language cycle + AI Fix + Translate
             Box(
                 modifier = Modifier
-                    .height(32.dp)
-                    .clip(RoundedCornerShape(9.dp))
+                    .height(29.dp)
+                    .clip(RoundedCornerShape(8.dp))
                     .background(subtleCard)
                     .clickable {
                         val order = listOf(
@@ -426,7 +448,7 @@ fun FlowLoLoImeOverlay(
                         val next = order[(order.indexOf(settings.speakIn).coerceAtLeast(0) + 1) % order.size]
                         scope.launch { FlowLoLoPrefs.update(context) { it.copy(speakIn = next) } }
                     }
-                    .padding(horizontal = 7.dp),
+                    .padding(horizontal = 6.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
@@ -458,7 +480,6 @@ fun FlowLoLoImeOverlay(
                 onClick = { runtime.onTranslateTapped() }
             )
 
-            // Center Elevated Violet / Pulsing Red Mic Orb (AI Dictation)
             CenterMicOrb(
                 phase = ui.phase,
                 disabled = ui.isPasswordRestricted,
@@ -467,7 +488,6 @@ fun FlowLoLoImeOverlay(
                 onClick = { runtime.onAiMicTapped() }
             )
 
-            // Right group: Read Aloud + Clipboard + Direct Search + Quick Drawer
             val isSpeaking = ui.phase == DictationUiPhase.SPEAKING
             BarIconChip(
                 icon = if (isSpeaking) Icons.Rounded.Stop else Icons.Rounded.VolumeUp,
@@ -480,16 +500,11 @@ fun FlowLoLoImeOverlay(
             )
 
             BarIconChip(
-                icon = Icons.Rounded.ContentPaste,
-                desc = "Clipboard",
-                tint = textPrimary,
-                bg = subtleCard,
-                onClick = {
-                    runtime.hideEmojiSearch()
-                    runtime.closeQuickSettings()
-                    runtime.closeWebSearch()
-                    onOpenClipboard()
-                }
+                icon = Icons.Rounded.Draw,
+                desc = "Draw & Signature Pad",
+                tint = if (ui.drawPadVisible) Color.White else textPrimary,
+                bg = if (ui.drawPadVisible) violet else subtleCard,
+                onClick = { runtime.toggleDrawPad() }
             )
 
             BarIconChip(
@@ -532,7 +547,7 @@ private fun CenterMicOrb(
     val pulseTransition = rememberInfiniteTransition(label = "micPulse")
     val pulseScale by pulseTransition.animateFloat(
         initialValue = 1.0f,
-        targetValue = if (isListening) 1.11f else 1.0f,
+        targetValue = if (isListening) 1.10f else 1.0f,
         animationSpec = infiniteRepeatable(
             animation = tween(550),
             repeatMode = RepeatMode.Reverse
@@ -548,7 +563,7 @@ private fun CenterMicOrb(
 
     Box(
         modifier = Modifier
-            .size(38.dp)
+            .size(34.dp)
             .scale(if (isListening) pulseScale else 1.0f)
             .clip(CircleShape)
             .background(gradient)
@@ -565,7 +580,7 @@ private fun CenterMicOrb(
             },
             contentDescription = "Voice Mic",
             tint = Color.White,
-            modifier = Modifier.size(19.dp)
+            modifier = Modifier.size(18.dp)
         )
     }
 }
@@ -582,11 +597,11 @@ private fun BarActionButton(
 ) {
     Row(
         modifier = modifier
-            .height(32.dp)
-            .clip(RoundedCornerShape(9.dp))
+            .height(29.dp)
+            .clip(RoundedCornerShape(8.dp))
             .background(bg)
             .clickable(enabled = enabled) { onClick() }
-            .padding(horizontal = 6.dp),
+            .padding(horizontal = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center
     ) {
@@ -594,13 +609,13 @@ private fun BarActionButton(
             icon,
             contentDescription = label,
             tint = if (enabled) tint else tint.copy(alpha = 0.35f),
-            modifier = Modifier.size(14.dp)
+            modifier = Modifier.size(13.dp)
         )
         Spacer(Modifier.width(3.dp))
         Text(
             label,
             color = if (enabled) tint else tint.copy(alpha = 0.35f),
-            fontSize = 11.sp,
+            fontSize = 10.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1
         )
@@ -617,13 +632,13 @@ private fun BarIconChip(
 ) {
     Box(
         modifier = Modifier
-            .size(32.dp)
-            .clip(RoundedCornerShape(9.dp))
+            .size(29.dp)
+            .clip(RoundedCornerShape(8.dp))
             .background(bg)
             .clickable { onClick() },
         contentAlignment = Alignment.Center
     ) {
-        Icon(icon, contentDescription = desc, tint = tint, modifier = Modifier.size(17.dp))
+        Icon(icon, contentDescription = desc, tint = tint, modifier = Modifier.size(15.dp))
     }
 }
 

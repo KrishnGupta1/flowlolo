@@ -103,52 +103,7 @@ fun FlowLoLoHelpTab(
             }
         }
 
-        // Keyboard Toolbar Guide (PDF Page 11)
-        Card(
-            shape = RoundedCornerShape(18.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            modifier = Modifier
-                .fillMaxWidth()
-                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
-        ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("FlowLoLo Keyboard Guide", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                Text("• AI Fix: Polishes grammar & spelling of typed or selected text in 1 tap.", fontSize = 12.sp)
-                Text("• Translate: Switches selected/typed text cleanly between English, Hinglish & Hindi.", fontSize = 12.sp)
-                Text("• Center Violet Mic: Tap to speak anywhere — uses Groq/Gemini/Offline Whisper directly inside FlowLoLo without leaving the app.", fontSize = 12.sp)
-                Text("• Read: Reads replies aloud via Piper Hindi/English, Orpheus, or Gemini TTS.", fontSize = 12.sp)
-                Text("• Quick: Opens Voice-Only mode, Assistant drafts, RK Business mode & Hindi/Hinglish script rules inline.", fontSize = 12.sp)
-            }
-        }
-
-        // RK Influventa Media & 10 Voice Templates Showcase (PDF Pages 15-18)
-        Card(
-            shape = RoundedCornerShape(18.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            modifier = Modifier
-                .fillMaxWidth()
-                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
-        ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(rkProfile.business_name, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                Text(rkProfile.tagline, fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
-                if (rkProfile.one_line.isNotBlank()) {
-                    Text(rkProfile.one_line, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Text("Never-Break Agency Guardrails:", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
-                rkProfile.never_rules.forEach { rule ->
-                    Text("• $rule", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Button(
-                    onClick = { context.startActivity(Intent(context, FlowLoLoTemplatesActivity::class.java)) },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Browse 10 RK Voice & Creator Templates")
-                }
-            }
-        }
-
-        // Founders & Direct Contact (PDF Page 15)
+        // FlowLoLo User Manual (Every Button, Mode & Shortcut Explained Simply)
         Card(
             shape = RoundedCornerShape(18.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -157,31 +112,81 @@ fun FlowLoLoHelpTab(
                 .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
         ) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Team & Support", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                Text("Founder & CEO: ${rkProfile.team.founder_ceo}", fontSize = 12.sp)
-                Text("Co-Founder: ${rkProfile.team.co_founder}", fontSize = 12.sp)
-                Text("Support Email: ${FlowLoLoConfig.SUPPORT_EMAIL}", fontSize = 12.sp)
-                Text("Agency Email: ${FlowLoLoConfig.RK_EMAIL}", fontSize = 12.sp)
-                Text("Location: ${rkProfile.location}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("FlowLoLo Complete User Manual", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Text("• Top Violet Mic (AI Voice): Speak Hindi, Hinglish, or English — cleans filler words, fixes grammar, or translates per your Speak-In / Write-As rule.", fontSize = 12.sp)
+                Text("• Hold ',' or '.' -> Voice Mic (No-Download Live Voice): Instant continuous Android live typing as you speak — zero download & zero AI rewrite.", fontSize = 12.sp)
+                Text("• Fix & Trans: 1-tap grammar/spelling cleanup or instant English <-> Hinglish <-> Devanagari translation of selected/typed text.", fontSize = 12.sp)
+                Text("• Read Aloud (Speaker Icon): Speaks selected or typed text using natural Female or Male studio voices (set in Settings -> Read Aloud).", fontSize = 12.sp)
+                Text("• Draw & Signature Pad (Pen Icon): Sketch doodles or save reusable transparent/crisp PNG signatures and send straight into chats.", fontSize = 12.sp)
+                Text("• Search & Ask AI (Magnifier Icon): Type right on your keyboard to ask AI or jump to Bing, Google, and YouTube.", fontSize = 12.sp)
+                Text("• Emojis, Kaomoji & GIFs: Search animated Noto GIFs, Emoticons (ツ), or Vibes straight from the emoji search bar and use ⌫ to cut/delete.", fontSize = 12.sp)
+                Text("• Quick Clipboard Strip: Clipboard, Copy & Paste icons sit right beside your 3 word predictions for 1-tap clip pinning and paste.", fontSize = 12.sp)
+            }
+        }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilledTonalButton(
-                        onClick = {
-                            runCatching {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(FlowLoLoConfig.RK_WHATSAPP_GROUP_URL)))
-                            }
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) { Text("WhatsApp Community") }
-                    OutlinedButton(
-                        onClick = {
-                            runCatching {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(FlowLoLoConfig.RK_WEBSITE)))
-                            }
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) { Text("RK Website") }
+        // Device RAM & Model Sizing Guide
+        Card(
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
+        ) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Offline Pack & RAM Guide", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                Text("• 3–4 GB RAM phones: Use Whisper Tiny (42 MB) or Moonshine v2 + System TTS for fast, zero-lag dictation.", fontSize = 12.sp)
+                Text("• 6–8 GB+ RAM phones: Whisper Base (85 MB) or Studio Piper Female/Male voices (~21–35 MB) work effortlessly offline.", fontSize = 12.sp)
+                Text("• Any RAM with Internet: Free Groq Whisper v3 Turbo or Gemini Live (0 MB local model download).", fontSize = 12.sp)
+            }
+        }
+
+        // Optional Creator Templates Toolkit
+        Card(
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
+        ) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Creator Templates Pack", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Text(
+                    "10 quick reusable drafts for creator pitches, follow-ups, deliverables checklists & briefs.",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Button(
+                    onClick = { context.startActivity(Intent(context, FlowLoLoTemplatesActivity::class.java)) },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Browse 10 Creator Voice Templates")
                 }
+            }
+        }
+
+        // Public Community Only (Zero emails or personal phone numbers)
+        Card(
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
+        ) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Community & Updates", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Text(
+                    "Join our official FlowLoLo WhatsApp Community Group for tips, releases, and user support.",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                FilledTonalButton(
+                    onClick = {
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(FlowLoLoConfig.RK_WHATSAPP_GROUP_URL)))
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Join WhatsApp Community Group") }
             }
         }
         Spacer(Modifier.height(12.dp))

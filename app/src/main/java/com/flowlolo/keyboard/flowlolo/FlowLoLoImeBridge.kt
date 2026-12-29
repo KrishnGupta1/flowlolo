@@ -1,12 +1,22 @@
 package com.flowlolo.keyboard.flowlolo
 
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
 import android.content.res.Configuration
+import android.net.Uri
 import android.os.Build
 import android.view.View
 import android.view.inputmethod.EditorInfo
+import android.widget.Toast
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.ComposeView
+import androidx.core.view.inputmethod.EditorInfoCompat
+import androidx.core.view.inputmethod.InputConnectionCompat
+import androidx.core.view.inputmethod.InputContentInfoCompat
 import com.flowlolo.keyboard.keyboard.KeyboardSwitcher
 import com.flowlolo.keyboard.latin.LatinIME
 import com.flowlolo.keyboard.latin.R
@@ -24,6 +34,13 @@ object FlowLoLoImeBridge {
     @JvmStatic
     fun setEmojiPanelOpen(open: Boolean) {
         isEmojiPanelOpen.value = open
+        if (!open) {
+            FlowLoLoEngineRuntime.peekInstance()?.let { rt ->
+                if (rt.uiState.value.inlineSearchTarget == InlineSearchTarget.EMOJI_GIF) {
+                    rt.setInlineSearchCapturing(false, InlineSearchTarget.NONE)
+                }
+            }
+        }
     }
 
     @JvmStatic
@@ -55,6 +72,9 @@ object FlowLoLoImeBridge {
                 isDarkSurface = useDarkSurface,
                 isShowingEmojiView = showingEmoji,
                 onInsertEmoji = { emoji -> runCatching { ime.onTextInput(emoji) } },
+                onInsertMediaUri = { uri, label, mime, textFallback ->
+                    commitMediaContent(ime, uri, label, mime, textFallback)
+                },
                 onSwitchVoiceOnlyUi = { voiceOnly ->
                     runCatching { KeyboardSwitcher.getInstance().setVoiceOnlyKeyboardHidden(voiceOnly) }
                 },
@@ -79,6 +99,57 @@ object FlowLoLoImeBridge {
                     }
                 }
             )
+        }
+    }
+
+    private fun commitMediaContent(
+        ime: LatinIME,
+        uri: Uri,
+        label: String,
+        mimeType: String,
+        textFallback: String?
+    ) {
+        val ic = ime.currentInputConnection
+        val editorInfo = ime.currentInputEditorInfo
+        val acceptedMimes = if (editorInfo != null) EditorInfoCompat.getContentMimeTypes(editorInfo) else emptyArray()
+        val supportsImage = acceptedMimes.any {
+            ClipDescription.compareMimeTypes(mimeType, it) || it == "image/*" || it == "*/*"
+        }
+
+        if (ic != null && editorInfo != null && supportsImage) {
+            val content = InputContentInfoCompat(
+                uri,
+                ClipDescription(label, arrayOf(mimeType)),
+                null
+            )
+            val ok = runCatching {
+                InputConnectionCompat.commitContent(
+                    ic,
+                    editorInfo,
+                    content,
+                    InputConnectionCompat.INPUT_CONTENT_GRANT_READ_URI_PERMISSION,
+                    null
+                )
+            }.getOrDefault(false)
+            if (ok) return
+        }
+
+        if (!textFallback.isNullOrBlank()) {
+            runCatching { ime.onTextInput(textFallback) }
+            return
+        }
+
+        runCatching {
+            val cm = ime.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            cm?.setPrimaryClip(ClipData(ClipDescription(label, arrayOf(mimeType)), ClipData.Item(uri)))
+            val share = Intent(Intent.ACTION_SEND).apply {
+                type = mimeType
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            ime.startActivity(Intent.createChooser(share, label).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }.onFailure {
+            Toast.makeText(ime, "Copied image to clipboard", Toast.LENGTH_SHORT).show()
         }
     }
 

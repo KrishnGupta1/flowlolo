@@ -158,13 +158,19 @@ class GroqOrpheusTtsEngine(
     override suspend fun speak(text: String, language: String): EngineResult<Unit> {
         val s = settingsProvider()
         val key = securePrefs.getApiKey(SecurePrefs.PROVIDER_GROQ).orEmpty()
+        val voice = when (s.ttsVoiceGender) {
+            FlowLoLoConfig.TtsVoiceGender.FEMALE ->
+                if (s.groqTtsVoice in listOf("hannah", "diana")) s.groqTtsVoice else "hannah"
+            FlowLoLoConfig.TtsVoiceGender.MALE ->
+                if (s.groqTtsVoice in listOf("troy", "daniel")) s.groqTtsVoice else "troy"
+        }
         return OpenAiCompatClient.synthesizeSpeech(
             context = appContext,
             baseUrl = "https://api.groq.com/openai/v1",
             apiKey = key,
             providerName = "Groq TTS",
             model = s.groqTtsModel,
-            voice = s.groqTtsVoice,
+            voice = voice,
             responseFormat = "wav",
             text = text,
             volumeLimit = s.ambientVolumeLimit,
@@ -222,7 +228,7 @@ class OpenRouterLlmEngine(
         val key = securePrefs.getApiKey(SecurePrefs.PROVIDER_OPENROUTER).orEmpty()
         val model = settingsProvider().openRouterModel
         val headers = mapOf(
-            "HTTP-Referer" to FlowLoLoConfig.RK_WEBSITE,
+            "HTTP-Referer" to FlowLoLoConfig.APP_REFERER_URL,
             "X-Title" to "FlowLoLo"
         )
         val res = OpenAiCompatClient.completeChat(
@@ -267,10 +273,13 @@ class OpenRouterTtsEngine(
         val s = settingsProvider()
         val key = securePrefs.getApiKey(SecurePrefs.PROVIDER_OPENROUTER).orEmpty()
         val hasDevanagari = text.any { it in '\u0900'..'\u097F' }
+        val isFemale = s.ttsVoiceGender == FlowLoLoConfig.TtsVoiceGender.FEMALE
         val voice = when {
-            s.openRouterTtsModel.contains("kokoro") && (hasDevanagari || language.startsWith("hi")) -> "hf_alpha"
-            s.openRouterTtsModel.contains("kokoro") -> "af_heart"
-            else -> "alloy"
+            s.openRouterTtsModel.contains("kokoro") && (hasDevanagari || language.startsWith("hi")) ->
+                if (isFemale) "hf_alpha" else "hm_omega"
+            s.openRouterTtsModel.contains("kokoro") ->
+                if (isFemale) "af_heart" else "am_adam"
+            else -> if (isFemale) "nova" else "onyx"
         }
         return OpenAiCompatClient.synthesizeSpeech(
             context = appContext,
@@ -283,7 +292,7 @@ class OpenRouterTtsEngine(
             text = text,
             volumeLimit = s.ambientVolumeLimit,
             cooldowns = cooldowns,
-            extraHeaders = mapOf("HTTP-Referer" to FlowLoLoConfig.RK_WEBSITE, "X-Title" to "FlowLoLo")
+            extraHeaders = mapOf("HTTP-Referer" to FlowLoLoConfig.APP_REFERER_URL, "X-Title" to "FlowLoLo")
         )
     }
 
@@ -349,13 +358,18 @@ class GeminiTtsEngine(
     override suspend fun speak(text: String, language: String): EngineResult<Unit> {
         val s = settingsProvider()
         val key = securePrefs.getApiKey(SecurePrefs.PROVIDER_GEMINI).orEmpty()
+        val voiceName = when (s.ttsVoiceGender) {
+            FlowLoLoConfig.TtsVoiceGender.FEMALE -> "Aoede"
+            FlowLoLoConfig.TtsVoiceGender.MALE -> "Charon"
+        }
         return GeminiRestClient.synthesizeSpeech(
             context = appContext,
             apiKey = key,
             model = s.geminiTtsModel,
             text = text,
             volumeLimit = s.ambientVolumeLimit,
-            cooldowns = cooldowns
+            cooldowns = cooldowns,
+            voiceName = voiceName
         )
     }
 

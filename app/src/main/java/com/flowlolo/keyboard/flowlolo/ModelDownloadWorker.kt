@@ -185,9 +185,9 @@ class ModelDownloadWorker(
             setForegroundSafely("Verifying ${spec.displayName}", "Finalizing weights...", 97, true)
         }
 
-        if (!ModelCatalog.isDirectoryValid(spec, tmpDir)) {
+        if (!ModelCatalog.hasValidModelFiles(spec, tmpDir)) {
             tmpDir.deleteRecursively()
-            throw IllegalStateException("Model files failed verification for ${spec.displayName}")
+            throw IllegalStateException("Model files incomplete after extract for ${spec.displayName}")
         }
 
         val sha = sha256OfPrimaryOnnx(tmpDir)
@@ -197,6 +197,10 @@ class ModelDownloadWorker(
         if (!tmpDir.renameTo(targetDir)) {
             tmpDir.copyRecursively(targetDir, overwrite = true)
             tmpDir.deleteRecursively()
+        }
+        if (!ModelCatalog.isDirectoryValid(spec, targetDir)) {
+            targetDir.deleteRecursively()
+            throw IllegalStateException("Could not finalize verified model folder for ${spec.displayName}")
         }
     }
 
@@ -251,7 +255,7 @@ class ModelDownloadWorker(
                         downloaded += read
 
                         val now = System.currentTimeMillis()
-                        if (notify && now - lastReportMs >= 1_200L) {
+                        if (notify && now - lastReportMs >= 600L) {
                             lastReportMs = now
                             val combined = baseBytes + downloaded
                             val pct = if (expectedGrandTotal > 0L) {
@@ -293,7 +297,9 @@ class ModelDownloadWorker(
                         while (true) {
                             if (isStopped) throw InterruptedException("Cancelled")
                             val entry = tarIn.nextEntry ?: break
-                            val outFile = File(destDir, entry.name)
+                            val cleanName = entry.name.trimStart('/').removePrefix("./").trimStart('/')
+                            if (cleanName.isBlank()) continue
+                            val outFile = File(destDir, cleanName)
                             val canonicalOut = outFile.canonicalPath
                             if (!canonicalOut.startsWith(canonicalRoot) && canonicalOut != destDir.canonicalPath) {
                                 throw SecurityException("Blocked unsafe archive entry: ${entry.name}")
@@ -377,7 +383,7 @@ class ModelDownloadWorker(
                 .addTag("flowlolo_model_$modelId")
                 .build()
             WorkManager.getInstance(context)
-                .enqueueUniqueWork(uniqueWorkName(modelId), ExistingWorkPolicy.KEEP, request)
+                .enqueueUniqueWork(uniqueWorkName(modelId), ExistingWorkPolicy.REPLACE, request)
         }
 
         fun cancelDownload(context: Context, modelId: String) {

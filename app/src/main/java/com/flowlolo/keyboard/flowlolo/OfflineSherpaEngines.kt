@@ -272,8 +272,8 @@ class OfflineSherpaSttEngine(
 }
 
 /**
- * 100% On-Device Sherpa-ONNX v2.0.4 Piper TTS engine (Hindi Rohan/Priyamvada & English Lessac/Amy).
- * Integrates `piper-phonemize:v1.6.1` for crisp natural pronunciation without cloud keys.
+ * 100% On-Device Sherpa-ONNX v2.0.4 Piper TTS engine (Hindi Priyamvada/Rohan & English Cori/Lessac High + Kristin).
+ * Streams sentence-by-sentence so playback starts quickly with natural pronunciation and Female/Male voice matching.
  */
 class OfflinePiperTtsEngine(
     context: Context,
@@ -288,16 +288,23 @@ class OfflinePiperTtsEngine(
     private var loadedModelId: String? = null
     private var offlineTts: OfflineTts? = null
     private var idleUnloadJob: Job? = null
+    @Volatile
+    private var cancelledFlag = false
 
     override val kind: EngineKind = EngineKind.OFFLINE
     override val name: String = "Offline Piper TTS"
 
     override suspend fun speak(text: String, language: String): EngineResult<Unit> = withContext(Dispatchers.IO) {
+        cancelledFlag = false
         val settings = settingsProvider()
-        val chosenId = pickBestInstalledPiperId(settings.offlinePiperId, language)
-            ?: return@withContext EngineResult.Failure(
-                "No offline Piper voice downloaded yet. Download Hindi/English voice in Voice tab (~21 MB)."
-            )
+        val isHindiTarget = text.any { it in '\u0900'..'\u097F' } || language.startsWith("hi")
+        val chosenId = pickBestInstalledPiperId(
+            preferredId = settings.offlinePiperId,
+            language = if (isHindiTarget) "hi" else language,
+            gender = settings.ttsVoiceGender
+        ) ?: return@withContext EngineResult.Failure(
+            "No offline voice downloaded yet. Download Hindi/English Female or Male voice (~21 MB)."
+        )
 
         val resolved = ModelCatalog.resolvePiper(appContext, chosenId)
             ?: return@withContext EngineResult.Failure("Piper voice files missing for $chosenId.")
@@ -322,29 +329,39 @@ class OfflinePiperTtsEngine(
             offlineTts!!
         }
 
+        val chunks = SpeechTextNormalizer.splitForStreaming(text, maxChunkChars = 125)
+        if (chunks.isEmpty()) return@withContext EngineResult.Success(Unit)
+
         return@withContext runCatching {
             val langTag = ttsInstance.lang().takeIf { it.isNotBlank() }
                 ?: if (chosenId.contains("_hi_")) "hi" else "en-us"
-            val result = piperPhonemizeText(text.take(1500), langTag)
-                ?: throw IllegalStateException("Phonemization returned null")
-            val phonemes = try {
-                Array(result.numSentences) { idx -> result.getPhonemes(idx) }
-            } finally {
-                result.close()
-            }
-            val gen = ttsInstance.generateWithConfig(
-                text = "",
-                config = GenerationConfig(
-                    speed = 1.0f,
-                    sid = 0,
-                    phonemeCodepoints = phonemes
+            for (chunk in chunks) {
+                if (cancelledFlag) break
+                val result = piperPhonemizeText(chunk, langTag)
+                    ?: throw IllegalStateException("Phonemization returned null")
+                val phonemes = try {
+                    Array(result.numSentences) { idx -> result.getPhonemes(idx) }
+                } finally {
+                    result.close()
+                }
+                if (cancelledFlag) break
+                val gen = mutex.withLock {
+                    ttsInstance.generateWithConfig(
+                        text = "",
+                        config = GenerationConfig(
+                            speed = 1.02f,
+                            sid = 0,
+                            phonemeCodepoints = phonemes
+                        )
+                    )
+                }
+                if (cancelledFlag) break
+                AudioPlaybackHelper.playFloatPcm(
+                    samples = gen.samples,
+                    sampleRate = gen.sampleRate,
+                    volumeLimit = settings.ambientVolumeLimit
                 )
-            )
-            AudioPlaybackHelper.playFloatPcm(
-                samples = gen.samples,
-                sampleRate = gen.sampleRate,
-                volumeLimit = settings.ambientVolumeLimit
-            )
+            }
             EngineResult.Success(Unit)
         }.getOrElse { err ->
             Log.e(TAG, "Piper TTS playback failed", err)
@@ -353,22 +370,44 @@ class OfflinePiperTtsEngine(
     }
 
     override fun stop() {
+        cancelledFlag = true
         AudioPlaybackHelper.stopAll()
     }
 
-    private fun pickBestInstalledPiperId(preferredId: String, language: String): String? {
-        if (ModelCatalog.isInstalled(appContext, preferredId)) {
-            if (!language.startsWith("en") || preferredId.contains("_en_")) return preferredId
+    private fun pickBestInstalledPiperId(
+        preferredId: String,
+        language: String,
+        gender: FlowLoLoConfig.TtsVoiceGender
+    ): String? {
+        val femaleHi = listOf("piper_hi_priyamvada")
+        val maleHi = listOf("piper_hi_rohan", "piper_hi_pratham")
+        val femaleEn = listOf("piper_en_cori_high", "piper_en_kristin", "piper_en_amy")
+        val maleEn = listOf("piper_en_lessac_high", "piper_en_lessac")
+
+        val isWantFemale = gender == FlowLoLoConfig.TtsVoiceGender.FEMALE
+        val preferredMatchesGender = when {
+            isWantFemale && preferredId in (femaleHi + femaleEn) -> true
+            !isWantFemale && preferredId in (maleHi + maleEn) -> true
+            else -> false
         }
-        if (language.startsWith("hi")) {
-            listOf("piper_hi_rohan", "piper_hi_priyamvada").firstOrNull {
-                ModelCatalog.isInstalled(appContext, it)
-            }?.let { return it }
-        } else if (language.startsWith("en")) {
-            listOf("piper_en_lessac", "piper_en_amy").firstOrNull {
-                ModelCatalog.isInstalled(appContext, it)
-            }?.let { return it }
+        val preferredMatchesLang = when {
+            language.startsWith("hi") -> preferredId.contains("_hi_")
+            language.startsWith("en") -> preferredId.contains("_en_")
+            else -> true
         }
+        if (preferredMatchesGender && preferredMatchesLang && ModelCatalog.isInstalled(appContext, preferredId)) {
+            return preferredId
+        }
+
+        val orderedCandidates = when {
+            language.startsWith("hi") && isWantFemale -> femaleHi + maleHi + femaleEn + maleEn
+            language.startsWith("hi") -> maleHi + femaleHi + maleEn + femaleEn
+            isWantFemale -> femaleEn + maleEn + femaleHi + maleHi
+            else -> maleEn + femaleEn + maleHi + femaleHi
+        }
+        orderedCandidates.firstOrNull { ModelCatalog.isInstalled(appContext, it) }?.let { return it }
+
+        if (ModelCatalog.isInstalled(appContext, preferredId)) return preferredId
         return ModelCatalog.TTS_MODELS.firstOrNull { ModelCatalog.isInstalled(appContext, it.id) }?.id
     }
 

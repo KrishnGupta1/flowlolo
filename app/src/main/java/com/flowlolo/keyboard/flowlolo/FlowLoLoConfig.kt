@@ -26,9 +26,14 @@ object FlowLoLoConfig {
     const val TOOLBAR_HEIGHT_DP = 44
     const val SUGGESTION_HEIGHT_DP = 34
 
-    const val HEIGHT_COMPACT_DP = 270
-    const val HEIGHT_NORMAL_DP = 300 // default
-    const val HEIGHT_LARGE_DP = 330
+    const val HEIGHT_COMPACT_DP = 240
+    const val HEIGHT_NORMAL_DP = 270 // SwiftKey-proportioned compact default
+    const val HEIGHT_LARGE_DP = 305
+
+    enum class TtsVoiceGender(val label: String) {
+        FEMALE("Female (Natural)"),
+        MALE("Male (Natural)")
+    }
 
     // Toolbar — 5 items, left to right (PRD 4.3 & PDF Page 2)
     enum class ToolbarItem { AI_FIX, TRANSLATE, MIC, TTS, QUICK_SETTINGS }
@@ -59,7 +64,7 @@ object FlowLoLoConfig {
         VOICE_TO_TEXT("Typing + cleanup"),
         VOICE_ONLY("Voice-only"),
         ASSISTANT("Assistant"),
-        BUSINESS_RK("RK Business")
+        BUSINESS_RK("Creator Templates")
     }
 
     // Voice styles (PRD 5.2 & PDF Page 5)
@@ -115,7 +120,7 @@ object FlowLoLoConfig {
                 OPENROUTER_OMNI -> "OpenRouter"
                 CUSTOM_OPENAI -> "Custom STT"
                 OFFLINE_WHISPER -> "Offline Voice"
-                ANDROID_SYSTEM -> "System Voice"
+                ANDROID_SYSTEM -> "Live Speech"
             }
     }
 
@@ -136,12 +141,10 @@ object FlowLoLoConfig {
         MUTE("Mute / Off", false)
     }
 
-    // Community, Creator Toolkit & Support Identity (no public personal phone numbers)
-    const val SUPPORT_EMAIL = "rkinfluventamedia@gmail.com"
-    const val RK_EMAIL = "rkinfluventamedia@gmail.com"
-    const val RK_WEBSITE = "https://rkinfluventamedia.com/"
+    // Public community link only (no private phone numbers or emails displayed in app)
     const val RK_WHATSAPP_GROUP_URL = "https://chat.whatsapp.com/ISbg7Ma81I8GgkPM6Np7TM?s=cl&p=a&iam=2"
     const val RK_SOCIAL = "@rkinfluventamedia"
+    const val APP_REFERER_URL = "https://github.com/KrishnGupta1/flowlolo"
 
     const val GROQ_CONSOLE_URL = "https://console.groq.com/keys"
     const val OPENROUTER_KEYS_URL = "https://openrouter.ai/keys"
@@ -149,11 +152,11 @@ object FlowLoLoConfig {
 
     const val DEFAULT_PRIVACY_POLICY = """# FlowLoLo Privacy Policy
 
-**Speak naturally. Your words stay yours.**
+**Built for every Android user — private by architecture.**
 
-1. **Zero Tracking & Zero Telemetry**: FlowLoLo contains no ad SDKs, no analytics trackers, and never collects keystrokes, passwords, or private clipboard entries.
-2. **Password & Incognito Protection**: Whenever you tap a masked password, PIN, or incognito input field, FlowLoLo automatically disables voice recording, stops AI calls, and pauses clipboard or vocabulary learning. Regular search boxes (like YouTube or browser search) keep voice typing enabled cleanly.
-3. **100% On-Device Offline Mode**: Downloaded Whisper / Sherpa & Piper models run completely locally in your phone's encrypted private storage with zero internet traffic.
-4. **Direct Bring-Your-Own-Key (BYOK)**: When online AI providers (Groq, OpenRouter, Google Gemini, or a Custom URL) are selected, requests go straight from your device to that provider using your key stored in Android Keystore (`EncryptedSharedPreferences`).
-5. **Local History & User Control**: Voice stats and personal word corrections stay strictly on-device and can be cleared or exported anytime from Settings."""
+1. **Zero Ads, Zero Trackers, Zero Keystroke Logging**: FlowLoLo contains no advertising SDKs, no third-party analytics, and never uploads or tracks what you type or copy.
+2. **Automatic Password, OTP & Incognito Lock**: Whenever you tap a password, PIN, OTP, or Incognito field, FlowLoLo immediately blocks microphone access, pauses AI calls, and disables clipboard/vocabulary history. Search fields (like YouTube and browsers) stay voice-enabled cleanly.
+3. **100% Local Offline Speech & Voices**: Downloaded Whisper, Moonshine, Dolphin, and Piper voices stay strictly inside your phone's private encrypted app storage (`filesDir/flowlolo_models`) and work with zero internet.
+4. **Your Own API Keys Only (Encrypted On-Device)**: If you optionally add a Groq, OpenRouter, or Google Gemini key, it is encrypted via Android Keystore (`EncryptedSharedPreferences`) and sent strictly to that provider when you use an online AI feature.
+5. **No Personal Contact Data Exposed**: FlowLoLo never requires your phone number or account login. You can delete clipboard items, custom words, or all saved keys in one tap inside Settings anytime."""
 }

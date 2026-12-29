@@ -115,7 +115,12 @@ class VoiceCaptureForegroundService : Service() {
 
         fun dismissActiveMicNotificationSafely(context: Context) {
             FlowLoLoNotifications.cancel(context, FlowLoLoNotifications.NOTIF_ID_VOICE_SESSION)
-            stopSafely(context)
+            if (isRunning) {
+                runCatching {
+                    context.stopService(Intent(context, VoiceCaptureForegroundService::class.java))
+                }
+                isRunning = false
+            }
         }
 
         fun startSafely(context: Context, title: String, subtitle: String): Boolean {
@@ -138,7 +143,7 @@ class VoiceCaptureForegroundService : Service() {
         }
 
         fun stopSafely(context: Context) {
-            dismissActiveMicNotificationSafely(context)
+            FlowLoLoNotifications.cancel(context, FlowLoLoNotifications.NOTIF_ID_VOICE_SESSION)
             runCatching {
                 context.stopService(Intent(context, VoiceCaptureForegroundService::class.java))
             }

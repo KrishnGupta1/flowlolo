@@ -17,12 +17,21 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Collections
 
+import com.flowlolo.keyboard.keyboard.internal.keyboard_parser.floris.KeyCode
+import com.flowlolo.keyboard.latin.common.Constants
+
 enum class DictationUiPhase {
     IDLE,
     LISTENING,
     PROCESSING,
     SPEAKING,
     ERROR
+}
+
+enum class InlineSearchTarget {
+    NONE,
+    EMOJI_GIF,
+    WEB_AI
 }
 
 data class PendingDraftCard(
@@ -43,6 +52,10 @@ data class FlowLoLoRuntimeUiState(
     val hardwareMuteDetected: Boolean = false,
     val quickSettingsExpanded: Boolean = false,
     val emojiSearchVisible: Boolean = false,
+    val drawPadVisible: Boolean = false,
+    val inlineSearchTarget: InlineSearchTarget = InlineSearchTarget.NONE,
+    val inlineSearchQuery: String = "",
+    val inlineSearchCapturing: Boolean = false,
     val pendingDraft: PendingDraftCard? = null,
     val isPasswordRestricted: Boolean = false,
     val isIncognito: Boolean = false,
@@ -164,12 +177,16 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
         currentEditor = EditorClassifier.fromEditorInfo(editorInfo, globalIncognito)
         val settings = FlowLoLoPrefs.snapshot.value
         SharedHttpClients.prewarmForActiveProviders(settings)
+        if (!"robolectric".equals(android.os.Build.FINGERPRINT, ignoreCase = true)) {
+            systemTts.warmUp()
+        }
         _uiState.value = _uiState.value.copy(
             isPasswordRestricted = currentEditor.noMicAllowed,
             isIncognito = currentEditor.isIncognito,
             needsMicPermission = !audioCapture.hasMicPermission(),
-            activeSttLabel = settings.speechProvider.label,
-            activeLlmLabel = settings.llmProvider.label
+            activeSttLabel = resolveEffectiveSpeechProvider(settings).shortLabel,
+            activeLlmLabel = resolveEffectiveLlmProvider(settings).label,
+            inlineSearchCapturing = if (currentEditor.noMicAllowed) false else _uiState.value.inlineSearchCapturing
         )
     }
 
@@ -178,8 +195,11 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
     }
 
     fun toggleQuickSettings() {
+        val next = !_uiState.value.quickSettingsExpanded
         _uiState.value = _uiState.value.copy(
-            quickSettingsExpanded = !_uiState.value.quickSettingsExpanded
+            quickSettingsExpanded = next,
+            drawPadVisible = if (next) false else _uiState.value.drawPadVisible,
+            inlineSearchCapturing = if (next) false else _uiState.value.inlineSearchCapturing
         )
     }
 
@@ -187,12 +207,143 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
         _uiState.value = _uiState.value.copy(quickSettingsExpanded = false)
     }
 
+    fun toggleDrawPad() {
+        val next = !_uiState.value.drawPadVisible
+        if (next) _searchUiState.value = InKeyboardSearchState(visible = false)
+        _uiState.value = _uiState.value.copy(
+            drawPadVisible = next,
+            quickSettingsExpanded = false,
+            emojiSearchVisible = false,
+            inlineSearchCapturing = false
+        )
+    }
+
+    fun closeDrawPad() {
+        _uiState.value = _uiState.value.copy(drawPadVisible = false)
+    }
+
+    fun deleteInAppCharOrSelection() {
+        val ic = activeInputConnectionProvider?.invoke() ?: return
+        val selected = SafeInputConnection.readSelectedText(ic)
+        if (!selected.isNullOrEmpty()) {
+            ic.commitText("", 1)
+        } else {
+            SafeInputConnection.deleteOneGraphemeBeforeCursor(ic)
+        }
+    }
+
+    fun setInlineSearchCapturing(active: Boolean, target: InlineSearchTarget) {
+        val normalizedTarget = if (active) target else _uiState.value.inlineSearchTarget
+        _uiState.value = _uiState.value.copy(
+            inlineSearchCapturing = active && !currentEditor.noMicAllowed,
+            inlineSearchTarget = normalizedTarget
+        )
+    }
+
+    fun updateInlineSearchQuery(query: String) {
+        val clean = query.take(120)
+        _uiState.value = _uiState.value.copy(inlineSearchQuery = clean)
+        if (_searchUiState.value.visible) {
+            _searchUiState.value = _searchUiState.value.copy(seedQuery = clean)
+        }
+    }
+
+    fun backspaceInlineSearch() {
+        val current = _uiState.value.inlineSearchQuery
+        if (current.isNotEmpty()) {
+            val next = current.dropLast(1)
+            updateInlineSearchQuery(next)
+        }
+    }
+
+    fun pasteIntoInlineSearch() {
+        val cm = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager ?: return
+        val text = runCatching {
+            cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(appContext)?.toString()
+        }.getOrNull().orEmpty().trim()
+        if (text.isNotEmpty()) {
+            updateInlineSearchQuery(text.take(100))
+        }
+    }
+
+    fun handleInlineSearchKey(primaryCode: Int): Boolean {
+        val state = _uiState.value
+        val activeTarget = when {
+            !state.inlineSearchCapturing -> InlineSearchTarget.NONE
+            _searchUiState.value.visible -> InlineSearchTarget.WEB_AI
+            state.emojiSearchVisible || FlowLoLoImeBridge.isEmojiPanelOpen.value -> InlineSearchTarget.EMOJI_GIF
+            else -> InlineSearchTarget.NONE
+        }
+        if (activeTarget == InlineSearchTarget.NONE) return false
+
+        when (primaryCode) {
+            KeyCode.EMOJI,
+            KeyCode.CLIPBOARD,
+            KeyCode.ALPHA,
+            KeyCode.SYMBOL,
+            KeyCode.NUMPAD,
+            KeyCode.SHIFT,
+            KeyCode.SHIFT_LOCK,
+            KeyCode.CAPS_LOCK,
+            KeyCode.VOICE_INPUT,
+            KeyCode.SETTINGS,
+            KeyCode.LANGUAGE_SWITCH,
+            KeyCode.IME_HIDE_UI,
+            KeyCode.SYSTEM_INPUT_METHOD_PICKER,
+            KeyCode.EMOJI_SEARCH -> return false
+
+            KeyCode.DELETE -> {
+                backspaceInlineSearch()
+                return true
+            }
+
+            KeyCode.CLIPBOARD_PASTE -> {
+                pasteIntoInlineSearch()
+                return true
+            }
+
+            Constants.CODE_ENTER -> {
+                if (activeTarget == InlineSearchTarget.WEB_AI) {
+                    askAiInKeyboard(state.inlineSearchQuery)
+                } else {
+                    setInlineSearchCapturing(false, InlineSearchTarget.EMOJI_GIF)
+                }
+                return true
+            }
+
+            Constants.CODE_SPACE -> {
+                updateInlineSearchQuery(state.inlineSearchQuery + " ")
+                return true
+            }
+        }
+        if (primaryCode >= 32) {
+            val str = runCatching { String(Character.toChars(primaryCode)) }.getOrNull().orEmpty()
+            if (str.isNotEmpty()) {
+                updateInlineSearchQuery(state.inlineSearchQuery + str)
+                return true
+            }
+        }
+        return false
+    }
+
     fun toggleEmojiSearch() {
-        _uiState.value = _uiState.value.copy(emojiSearchVisible = !_uiState.value.emojiSearchVisible)
+        val next = !_uiState.value.emojiSearchVisible
+        if (next) _searchUiState.value = InKeyboardSearchState(visible = false)
+        _uiState.value = _uiState.value.copy(
+            emojiSearchVisible = next,
+            drawPadVisible = false,
+            quickSettingsExpanded = false,
+            inlineSearchTarget = if (next) InlineSearchTarget.EMOJI_GIF else InlineSearchTarget.NONE,
+            inlineSearchQuery = if (next) "" else _uiState.value.inlineSearchQuery,
+            inlineSearchCapturing = next && !currentEditor.noMicAllowed
+        )
     }
 
     fun hideEmojiSearch() {
-        _uiState.value = _uiState.value.copy(emojiSearchVisible = false)
+        _uiState.value = _uiState.value.copy(
+            emojiSearchVisible = false,
+            inlineSearchCapturing = false
+        )
     }
 
     fun clearBanners() {
@@ -241,6 +392,10 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
 
     @Volatile
     private var usingAndroidSystemThisSession = false
+    @Volatile
+    private var androidSpeechStartedAtMs = 0L
+    @Volatile
+    private var androidSpeechGotAnyText = false
 
     fun startCapture() {
         val settings = FlowLoLoPrefs.snapshot.value
@@ -253,8 +408,19 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
         aheadTempFiles.clear()
 
         val effectiveSpeech = resolveEffectiveSpeechProvider(settings)
-        if (effectiveSpeech == FlowLoLoConfig.SpeechProvider.ANDROID_SYSTEM) {
-            startAndroidSystemSpeech(settings)
+        val hasOfflineInstalled = ModelCatalog.STT_MODELS.any { ModelCatalog.isInstalled(appContext, it.id) }
+        val needsOfflineButMissing = effectiveSpeech == FlowLoLoConfig.SpeechProvider.OFFLINE_WHISPER && !hasOfflineInstalled
+        if (effectiveSpeech == FlowLoLoConfig.SpeechProvider.ANDROID_SYSTEM ||
+            (needsOfflineButMissing && systemStt.isAvailable())
+        ) {
+            startAndroidSystemSpeech(settings, continuous = sessionForceDirectRaw)
+            return
+        }
+        if (needsOfflineButMissing) {
+            _uiState.value = _uiState.value.copy(
+                phase = DictationUiPhase.ERROR,
+                errorBanner = "Download Offline Whisper (~42 MB) in Voice tab or add free Groq key."
+            )
             return
         }
 
@@ -367,50 +533,65 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
         )
     }
 
-    private fun startAndroidSystemSpeech(settings: FlowLoLoSettings) {
+    private fun startAndroidSystemSpeech(settings: FlowLoLoSettings, continuous: Boolean = false) {
         if (!systemStt.isAvailable()) {
             _uiState.value = _uiState.value.copy(
                 phase = DictationUiPhase.ERROR,
-                errorBanner = "No offline/system speech ready yet. Open Voice tab to download Whisper Tiny or add a free Groq key."
+                errorBanner = "Built-in live speech unavailable on this ROM. Download Offline Whisper or add free Groq key."
             )
             return
         }
         usingAndroidSystemThisSession = true
+        androidSpeechStartedAtMs = System.currentTimeMillis()
+        androidSpeechGotAnyText = false
         VoiceCaptureForegroundService.dismissActiveMicNotificationSafely(appContext)
-        _audioLevelFlow.value = 0.25f
+        _audioLevelFlow.value = 0.28f
         _elapsedSecondsFlow.value = 0
         _uiState.value = _uiState.value.copy(
             phase = DictationUiPhase.LISTENING,
             livePartialText = "",
             errorBanner = null,
-            statusBanner = null,
-            activeSttLabel = FlowLoLoConfig.SpeechProvider.ANDROID_SYSTEM.shortLabel
+            statusBanner = if (continuous) "Live Speech · Speak naturally (No download)" else null,
+            activeSttLabel = if (continuous) "Live Speech (Continuous)" else FlowLoLoConfig.SpeechProvider.ANDROID_SYSTEM.shortLabel
         )
         systemStt.startListening(
             languageTag = settings.speakIn.langCode,
+            continuous = continuous,
             onPartial = { p ->
+                androidSpeechGotAnyText = true
                 if (_uiState.value.livePartialText != p) {
                     _uiState.value = _uiState.value.copy(livePartialText = p)
                 }
             },
             onFinal = { finalText ->
-                usingAndroidSystemThisSession = false
-                _audioLevelFlow.value = 0f
+                androidSpeechGotAnyText = true
                 val partialFallback = _uiState.value.livePartialText
-                val textToUse = finalText.ifBlank { partialFallback }
-                scope.launch {
-                    handleCompletedRawTranscript(
-                        rawTranscript = textToUse,
-                        sttName = "Android Speech",
-                        elapsedCaptureMs = 0L,
-                        settings = FlowLoLoPrefs.snapshot.value
-                    )
+                val textToUse = finalText.ifBlank { partialFallback }.trim()
+                if (continuous && usingAndroidSystemThisSession && _uiState.value.phase == DictationUiPhase.LISTENING) {
+                    if (textToUse.isNotBlank()) {
+                        commitOutputToFieldOrCallback(activeInputConnectionProvider?.invoke(), textToUse)
+                        TypewriterAudioCues.playDoneChime(settings.typewriterSoundEnabled, settings.ambientVolumeLimit)
+                    }
+                    _uiState.value = _uiState.value.copy(livePartialText = "")
+                } else {
+                    usingAndroidSystemThisSession = false
+                    _audioLevelFlow.value = 0f
+                    scope.launch {
+                        handleCompletedRawTranscript(
+                            rawTranscript = textToUse,
+                            sttName = "Android Speech",
+                            elapsedCaptureMs = 0L,
+                            settings = FlowLoLoPrefs.snapshot.value
+                        )
+                    }
                 }
             },
             onError = { err ->
+                val elapsed = System.currentTimeMillis() - androidSpeechStartedAtMs
+                val partial = _uiState.value.livePartialText.trim()
+                val hadText = androidSpeechGotAnyText || partial.isNotBlank()
                 usingAndroidSystemThisSession = false
                 _audioLevelFlow.value = 0f
-                val partial = _uiState.value.livePartialText.trim()
                 if (partial.isNotBlank()) {
                     scope.launch {
                         handleCompletedRawTranscript(
@@ -420,13 +601,64 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
                             settings = FlowLoLoPrefs.snapshot.value
                         )
                     }
+                } else if (!hadText && elapsed < 2_500L && hasWavCaptureEngineReady(settings)) {
+                    // Transparently fall back to WAV engine when OEM SpeechRecognizer stub fails at startup
+                    startWavCaptureFallback(settings)
                 } else {
                     _uiState.value = _uiState.value.copy(
                         phase = DictationUiPhase.ERROR,
-                        errorBanner = err
+                        errorBanner = if (hasWavCaptureEngineReady(settings)) {
+                            "$err — Tap Voice Mic again to use downloaded/online mic."
+                        } else {
+                            "Built-in live speech unavailable ($err). Download Offline Whisper or add free Groq key."
+                        }
                     )
                 }
             }
+        )
+    }
+
+    private fun hasWavCaptureEngineReady(settings: FlowLoLoSettings): Boolean {
+        val hasOfflineStt = ModelCatalog.STT_MODELS.any { ModelCatalog.isInstalled(appContext, it.id) }
+        val hasOnline = !settings.offlineOnly && (
+            !securePrefs.getApiKey(SecurePrefs.PROVIDER_GROQ).isNullOrBlank() ||
+                !securePrefs.getApiKey(SecurePrefs.PROVIDER_GEMINI).isNullOrBlank() ||
+                !securePrefs.getApiKey(SecurePrefs.PROVIDER_OPENROUTER).isNullOrBlank() ||
+                !securePrefs.getEndpoint(SecurePrefs.PROVIDER_CUSTOM_STT).isNullOrBlank()
+            )
+        return hasOfflineStt || hasOnline
+    }
+
+    private fun startWavCaptureFallback(settings: FlowLoLoSettings) {
+        systemStt.destroyNow()
+        usingAndroidSystemThisSession = false
+        val started = audioCapture.start(
+            onLevel = { lvl -> _audioLevelFlow.value = lvl },
+            onElapsedMs = { ms ->
+                val sec = (ms / 1000L).toInt()
+                if (_elapsedSecondsFlow.value != sec) _elapsedSecondsFlow.value = sec
+            },
+            onHardwareMuteWarning = {
+                _uiState.value = _uiState.value.copy(
+                    hardwareMuteDetected = true,
+                    errorBanner = "Hardware mic mute or Android quick-tile mic block active."
+                )
+            }
+        )
+        if (!started) {
+            _uiState.value = _uiState.value.copy(
+                phase = DictationUiPhase.ERROR,
+                errorBanner = "Unable to open microphone. Check Mic permission."
+            )
+            return
+        }
+        TypewriterAudioCues.playStartChime(settings.typewriterSoundEnabled, settings.ambientVolumeLimit)
+        _uiState.value = _uiState.value.copy(
+            phase = DictationUiPhase.LISTENING,
+            livePartialText = "",
+            errorBanner = null,
+            statusBanner = "Backup Mic Active",
+            activeSttLabel = resolveEffectiveSpeechProvider(settings.copy(speechProvider = FlowLoLoConfig.SpeechProvider.OFFLINE_WHISPER)).shortLabel
         )
     }
 
@@ -437,13 +669,14 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
                 activeGeminiLive == null &&
                 !audioCapture.isRecording)
         ) {
+            val wasDirectContinuous = sessionForceDirectRaw
             systemStt.finishListeningGracefully()
             _audioLevelFlow.value = 0f
             _uiState.value = _uiState.value.copy(phase = DictationUiPhase.PROCESSING)
             activeJob?.cancel()
             activeJob = scope.launch {
-                kotlinx.coroutines.delay(1_800L)
-                if (usingAndroidSystemThisSession && _uiState.value.phase == DictationUiPhase.PROCESSING) {
+                kotlinx.coroutines.delay(if (wasDirectContinuous) 900L else 1_600L)
+                if (usingAndroidSystemThisSession || _uiState.value.phase == DictationUiPhase.PROCESSING) {
                     usingAndroidSystemThisSession = false
                     val partial = _uiState.value.livePartialText.trim()
                     systemStt.destroyNow()
@@ -455,7 +688,8 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
                             settings = FlowLoLoPrefs.snapshot.value
                         )
                     } else {
-                        _uiState.value = _uiState.value.copy(phase = DictationUiPhase.IDLE)
+                        sessionForceDirectRaw = false
+                        _uiState.value = _uiState.value.copy(phase = DictationUiPhase.IDLE, statusBanner = null)
                     }
                 }
             }
@@ -941,35 +1175,66 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
     }
 
     fun onNormalMicTapped() {
-        val phase = _uiState.value.phase
-        if (phase != DictationUiPhase.LISTENING && phase != DictationUiPhase.PROCESSING) {
-            sessionForceDirectRaw = true
-        }
-        runCatching { onMicTapped() }.onFailure { err ->
-            sessionForceDirectRaw = false
+        if (currentEditor.noMicAllowed) {
             _uiState.value = _uiState.value.copy(
-                phase = DictationUiPhase.ERROR,
-                errorBanner = err.message ?: "Direct voice unavailable"
+                errorBanner = "Voice disabled in password / restricted fields for your security."
             )
+            return
+        }
+        if (!audioCapture.hasMicPermission()) {
+            _uiState.value = _uiState.value.copy(
+                needsMicPermission = true,
+                errorBanner = "Microphone permission needed — tap Grant Mic."
+            )
+            FlowLoLoPermissionActivity.launch(appContext)
+            return
+        }
+        when (_uiState.value.phase) {
+            DictationUiPhase.LISTENING -> stopAndProcessCapture()
+            DictationUiPhase.SPEAKING -> stopSpeech()
+            DictationUiPhase.PROCESSING -> cancelActiveWork()
+            DictationUiPhase.IDLE, DictationUiPhase.ERROR -> {
+                sessionForceDirectRaw = true
+                val settings = FlowLoLoPrefs.snapshot.value
+                AudioPlaybackHelper.stopAll()
+                systemTts.stop()
+                systemStt.destroyNow()
+                if (systemStt.isAvailable()) {
+                    startAndroidSystemSpeech(settings, continuous = true)
+                } else {
+                    startCapture()
+                }
+            }
         }
     }
 
     fun toggleWebSearch() {
         val nextOpen = !_searchUiState.value.visible
         if (!nextOpen) {
-            _searchUiState.value = InKeyboardSearchState(visible = false)
+            closeWebSearch()
             return
         }
         val ic = activeInputConnectionProvider?.invoke()
         val seed = (SafeInputConnection.readSelectedText(ic)
             ?: runCatching { ic?.getTextBeforeCursor(80, 0)?.toString() }.getOrNull())
             ?.lineSequence()?.lastOrNull()?.trim()?.take(80).orEmpty()
-        _uiState.value = _uiState.value.copy(quickSettingsExpanded = false, emojiSearchVisible = false)
+        _uiState.value = _uiState.value.copy(
+            quickSettingsExpanded = false,
+            emojiSearchVisible = false,
+            drawPadVisible = false,
+            inlineSearchTarget = InlineSearchTarget.WEB_AI,
+            inlineSearchQuery = seed,
+            inlineSearchCapturing = !currentEditor.noMicAllowed
+        )
         _searchUiState.value = InKeyboardSearchState(visible = true, seedQuery = seed)
     }
 
     fun closeWebSearch() {
         _searchUiState.value = InKeyboardSearchState(visible = false)
+        _uiState.value = _uiState.value.copy(
+            inlineSearchCapturing = false,
+            inlineSearchTarget = InlineSearchTarget.NONE
+        )
     }
 
     fun insertSearchText(text: String) {
@@ -1038,7 +1303,7 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
         stopSpeech()
         _audioLevelFlow.value = 0f
         _elapsedSecondsFlow.value = 0
-        _uiState.value = _uiState.value.copy(phase = DictationUiPhase.IDLE, audioLevel = 0f)
+        _uiState.value = _uiState.value.copy(phase = DictationUiPhase.IDLE, audioLevel = 0f, statusBanner = null)
     }
 
     /**
@@ -1046,7 +1311,13 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
      */
     fun onKeyboardWindowHidden() {
         val settings = FlowLoLoPrefs.snapshot.value
-        _uiState.value = _uiState.value.copy(quickSettingsExpanded = false, emojiSearchVisible = false)
+        _uiState.value = _uiState.value.copy(
+            quickSettingsExpanded = false,
+            emojiSearchVisible = false,
+            drawPadVisible = false,
+            inlineSearchCapturing = false,
+            inlineSearchTarget = InlineSearchTarget.NONE
+        )
         _searchUiState.value = InKeyboardSearchState(visible = false)
         if (_uiState.value.phase == DictationUiPhase.LISTENING && !settings.handsFreeFgsMode) {
             stopAndProcessCapture()
@@ -1227,6 +1498,8 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
     companion object {
         @Volatile
         private var instance: FlowLoLoEngineRuntime? = null
+
+        fun peekInstance(): FlowLoLoEngineRuntime? = instance
 
         fun getInstance(context: Context): FlowLoLoEngineRuntime {
             return instance ?: synchronized(this) {

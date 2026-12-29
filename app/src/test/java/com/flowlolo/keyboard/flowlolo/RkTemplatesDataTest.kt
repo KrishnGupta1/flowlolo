@@ -39,11 +39,11 @@ class RkTemplatesDataTest {
     }
 
     @Test
-    fun signatureTemplateHasContact() {
+    fun signatureTemplateHasCleanSignoffWithoutPrivateEmails() {
         val t = RkTemplatesData.byId("brand_outreach")!!
         assertTrue(t.body.contains("Krishn"))
         assertTrue(t.body.contains("RK Influventa Media"))
-        assertTrue(t.body.contains("rkinfluventamedia.com"))
+        assertFalse(t.body.contains("@gmail.com"))
     }
 
     @Test
@@ -52,8 +52,6 @@ class RkTemplatesDataTest {
         assertEquals("Krishn Gupta", p.team.founder_ceo)
         assertEquals("Riya Gupta", p.team.co_founder)
         assertTrue(p.contact.whatsapp_link.startsWith("https://chat.whatsapp.com/"))
-        assertEquals("rkinfluventamedia@gmail.com", p.contact.email)
-        assertEquals("https://rkinfluventamedia.com/", p.website)
         assertEquals(3, p.services.size)
         assertTrue(p.never_rules.any { it.contains("Never promise views") })
     }

@@ -61,23 +61,25 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+import androidx.compose.material.icons.rounded.Backspace
+import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.Keyboard
+
 @Composable
 fun InKeyboardSearchBar(
     searchState: FlowLoLoEngineRuntime.InKeyboardSearchState,
+    query: String,
+    isCapturingTyping: Boolean,
     isDarkSurface: Boolean,
+    onToggleCapture: (Boolean) -> Unit,
+    onBackspaceQuery: () -> Unit,
+    onClearQuery: () -> Unit,
+    onPasteQuery: () -> Unit,
     onAskAi: (String) -> Unit,
     onInsertText: (String) -> Unit,
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
-    var query by remember(searchState.seedQuery, searchState.visible) {
-        mutableStateOf(searchState.seedQuery)
-    }
-    LaunchedEffect(searchState.seedQuery) {
-        if (query.isBlank() && searchState.seedQuery.isNotBlank()) {
-            query = searchState.seedQuery
-        }
-    }
 
     val cardBg = if (isDarkSurface) Color(0xFF1A1F2B) else Color(0xFFF3F6FA)
     val fieldBg = if (isDarkSurface) Color(0xFF252B3B) else Color.White
@@ -89,70 +91,90 @@ fun InKeyboardSearchBar(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .padding(bottom = 4.dp)
+            .clip(RoundedCornerShape(14.dp))
             .background(cardBg)
             .border(0.75.dp, borderColor, RoundedCornerShape(14.dp))
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(7.dp)
+            .padding(horizontal = 10.dp, vertical = 7.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Row(
                 modifier = Modifier
                     .weight(1f)
-                    .height(36.dp)
+                    .height(34.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(fieldBg)
-                    .border(0.75.dp, borderColor, RoundedCornerShape(10.dp))
-                    .padding(horizontal = 10.dp),
+                    .border(
+                        width = if (isCapturingTyping) 1.5.dp else 0.75.dp,
+                        color = if (isCapturingTyping) accent else borderColor,
+                        shape = RoundedCornerShape(10.dp)
+                    )
+                    .clickable { onToggleCapture(!isCapturingTyping) }
+                    .padding(horizontal = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Search,
                     contentDescription = "Search",
                     tint = accent,
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(15.dp)
                 )
-                Box(modifier = Modifier.weight(1f)) {
-                    if (query.isEmpty()) {
-                        Text(
-                            text = "Search Bing, Google, or Ask AI...",
-                            fontSize = 12.sp,
-                            color = mutedColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    BasicTextField(
-                        value = query,
-                        onValueChange = { query = it },
-                        singleLine = true,
-                        textStyle = TextStyle(color = fgColor, fontSize = 13.sp, fontWeight = FontWeight.Medium),
-                        cursorBrush = SolidColor(accent),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(onSearch = {
-                            if (query.isNotBlank()) onAskAi(query)
-                        }),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
+                Text(
+                    text = when {
+                        query.isNotEmpty() -> if (isCapturingTyping) "$query|" else query
+                        isCapturingTyping -> "Type below to search..."
+                        else -> "Tap here to type query..."
+                    },
+                    fontSize = 12.sp,
+                    fontWeight = if (query.isNotEmpty()) FontWeight.Medium else FontWeight.Normal,
+                    color = if (query.isNotEmpty()) fgColor else mutedColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Icon(
+                    imageVector = Icons.Rounded.ContentPaste,
+                    contentDescription = "Paste to search",
+                    tint = mutedColor,
+                    modifier = Modifier
+                        .size(15.dp)
+                        .clickable { onPasteQuery() }
+                )
                 if (query.isNotEmpty()) {
+                    Icon(
+                        imageVector = Icons.Rounded.Backspace,
+                        contentDescription = "Backspace",
+                        tint = mutedColor,
+                        modifier = Modifier
+                            .size(15.dp)
+                            .clickable { onBackspaceQuery() }
+                    )
                     Icon(
                         imageVector = Icons.Rounded.Close,
                         contentDescription = "Clear",
                         tint = mutedColor,
                         modifier = Modifier
-                            .size(16.dp)
-                            .clickable { query = "" }
+                            .size(15.dp)
+                            .clickable { onClearQuery() }
                     )
                 }
             }
+            SearchActionChip(
+                label = if (isCapturingTyping) "App" else "Search",
+                bgColor = if (isCapturingTyping) accent.copy(alpha = 0.14f) else fieldBg,
+                textColor = if (isCapturingTyping) accent else fgColor,
+                borderColor = borderColor,
+                onClick = { onToggleCapture(!isCapturingTyping) }
+            )
             Box(
                 modifier = Modifier
-                    .size(32.dp)
+                    .size(30.dp)
                     .clip(CircleShape)
                     .background(fieldBg)
                     .clickable { onClose() },
@@ -162,7 +184,7 @@ fun InKeyboardSearchBar(
                     imageVector = Icons.Rounded.Close,
                     contentDescription = "Close Search",
                     tint = mutedColor,
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(15.dp)
                 )
             }
         }
@@ -186,9 +208,10 @@ fun InKeyboardSearchBar(
                 textColor = fgColor,
                 borderColor = borderColor,
                 onClick = {
+                    val q = query.trim().ifBlank { searchState.seedQuery }
                     launchExternalSearch(
                         context = context,
-                        url = "https://www.bing.com/search?q=${Uri.encode(query.trim())}"
+                        url = "https://www.bing.com/search?q=${Uri.encode(q)}"
                     )
                 }
             )
@@ -198,9 +221,10 @@ fun InKeyboardSearchBar(
                 textColor = fgColor,
                 borderColor = borderColor,
                 onClick = {
+                    val q = query.trim().ifBlank { searchState.seedQuery }
                     launchExternalSearch(
                         context = context,
-                        url = "https://www.google.com/search?q=${Uri.encode(query.trim())}"
+                        url = "https://www.google.com/search?q=${Uri.encode(q)}"
                     )
                 }
             )
@@ -210,9 +234,10 @@ fun InKeyboardSearchBar(
                 textColor = fgColor,
                 borderColor = borderColor,
                 onClick = {
+                    val q = query.trim().ifBlank { searchState.seedQuery }
                     launchExternalSearch(
                         context = context,
-                        url = "https://m.youtube.com/results?search_query=${Uri.encode(query.trim())}"
+                        url = "https://m.youtube.com/results?search_query=${Uri.encode(q)}"
                     )
                 }
             )
@@ -298,7 +323,7 @@ private fun SearchActionChip(
             .background(bgColor)
             .border(0.75.dp, borderColor, RoundedCornerShape(16.dp))
             .clickable { onClick() }
-            .padding(horizontal = 11.dp, vertical = 5.dp),
+            .padding(horizontal = 10.dp, vertical = 4.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -390,12 +415,19 @@ private val QUICK_EMOJI_CATALOG = listOf(
 
 @Composable
 fun UpgradedEmojiDrawer(
+    query: String,
+    isCapturingTyping: Boolean,
     isDarkSurface: Boolean,
+    onToggleCapture: (Boolean) -> Unit,
+    onClearQuery: () -> Unit,
+    onBackspaceQuery: () -> Unit,
+    onPasteQuery: () -> Unit,
+    onDeleteInApp: () -> Unit,
     onInsertEmoji: (String) -> Unit,
+    onInsertGifUri: (Uri, String) -> Unit,
     onOpenFullEmojiKeyboard: () -> Unit,
     onClose: () -> Unit
 ) {
-    var query by remember { mutableStateOf("") }
     var selectedTab by remember { mutableIntStateOf(0) }
 
     val cardBg = if (isDarkSurface) Color(0xFF1A1F2B) else Color(0xFFF3F6FA)
@@ -405,77 +437,136 @@ fun UpgradedEmojiDrawer(
     val mutedColor = if (isDarkSurface) Color(0xFF94A3B8) else Color(0xFF64748B)
     val accent = Color(0xFF7C3AED)
 
+    val mappedEmojiCat = when (selectedTab) {
+        0 -> 0
+        2 -> 1
+        3 -> 2
+        4 -> 3
+        else -> -1
+    }
+
     val filtered = remember(query, selectedTab) {
         val q = query.trim().lowercase()
         if (q.isNotEmpty()) {
             QUICK_EMOJI_CATALOG.filter { it.tags.contains(q) || it.glyph.contains(q) }
+        } else if (mappedEmojiCat >= 0) {
+            QUICK_EMOJI_CATALOG.filter { it.category == mappedEmojiCat }
         } else {
-            QUICK_EMOJI_CATALOG.filter { it.category == selectedTab }
+            emptyList()
+        }
+    }
+
+    val filteredGifs = remember(query, selectedTab) {
+        if (selectedTab == 1 || query.isNotBlank()) {
+            FlowLoLoMediaCatalog.filterGifs(query)
+        } else {
+            emptyList()
         }
     }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .padding(bottom = 3.dp)
+            .clip(RoundedCornerShape(14.dp))
             .background(cardBg)
             .border(0.75.dp, borderColor, RoundedCornerShape(14.dp))
-            .padding(horizontal = 10.dp, vertical = 7.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+            .padding(horizontal = 9.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Row(
                 modifier = Modifier
                     .weight(1f)
-                    .height(34.dp)
+                    .height(32.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(fieldBg)
-                    .border(0.75.dp, borderColor, RoundedCornerShape(10.dp))
-                    .padding(horizontal = 9.dp),
+                    .border(
+                        width = if (isCapturingTyping) 1.5.dp else 0.75.dp,
+                        color = if (isCapturingTyping) accent else borderColor,
+                        shape = RoundedCornerShape(10.dp)
+                    )
+                    .clickable { onToggleCapture(!isCapturingTyping) }
+                    .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                Icon(Icons.Rounded.Search, contentDescription = null, tint = accent, modifier = Modifier.size(15.dp))
-                Box(modifier = Modifier.weight(1f)) {
-                    if (query.isEmpty()) {
-                        Text("Search emoji / kaomoji...", fontSize = 11.sp, color = mutedColor, maxLines = 1)
-                    }
-                    BasicTextField(
-                        value = query,
-                        onValueChange = { query = it },
-                        singleLine = true,
-                        textStyle = TextStyle(color = fgColor, fontSize = 12.sp),
-                        cursorBrush = SolidColor(accent),
-                        modifier = Modifier.fillMaxWidth()
+                Icon(Icons.Rounded.Search, contentDescription = null, tint = accent, modifier = Modifier.size(14.dp))
+                Text(
+                    text = when {
+                        query.isNotEmpty() -> if (isCapturingTyping) "$query|" else query
+                        isCapturingTyping -> "Type on keys to filter emoji / GIF..."
+                        else -> "Tap to search emoji / GIF..."
+                    },
+                    fontSize = 11.sp,
+                    color = if (query.isNotEmpty()) fgColor else mutedColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Icon(
+                    imageVector = Icons.Rounded.ContentPaste,
+                    contentDescription = "Paste",
+                    tint = mutedColor,
+                    modifier = Modifier
+                        .size(14.dp)
+                        .clickable { onPasteQuery() }
+                )
+                if (query.isNotEmpty()) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Clear",
+                        tint = mutedColor,
+                        modifier = Modifier
+                            .size(14.dp)
+                            .clickable { onClearQuery() }
                     )
                 }
             }
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .background(fieldBg)
+                    .border(0.75.dp, borderColor, CircleShape)
+                    .clickable {
+                        if (isCapturingTyping && query.isNotEmpty()) {
+                            onBackspaceQuery()
+                        } else {
+                            onDeleteInApp()
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Rounded.Backspace, contentDescription = "Cut / Delete", tint = fgColor, modifier = Modifier.size(14.dp))
+            }
             SearchActionChip(
-                label = "All Emojis ⊞",
-                bgColor = accent,
-                textColor = Color.White,
+                label = "ABC",
+                bgColor = if (isCapturingTyping) accent else accent.copy(alpha = 0.14f),
+                textColor = if (isCapturingTyping) Color.White else accent,
                 onClick = onOpenFullEmojiKeyboard
             )
             Box(
                 modifier = Modifier
-                    .size(30.dp)
+                    .size(28.dp)
                     .clip(CircleShape)
                     .background(fieldBg)
                     .clickable { onClose() },
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Rounded.Close, contentDescription = "Close", tint = mutedColor, modifier = Modifier.size(15.dp))
+                Icon(Icons.Rounded.Close, contentDescription = "Close", tint = mutedColor, modifier = Modifier.size(14.dp))
             }
         }
 
         Row(
             modifier = Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            listOf("Popular", "Kaomoji (ツ)", "Vibes ✨", "Symbols").forEachIndexed { idx, title ->
+            listOf("Popular", "GIFs 🎬", "Kaomoji (ツ)", "Vibes ✨", "Symbols").forEachIndexed { idx, title ->
                 val active = query.isBlank() && selectedTab == idx
                 SearchActionChip(
                     label = title,
@@ -483,39 +574,59 @@ fun UpgradedEmojiDrawer(
                     textColor = if (active) accent else fgColor,
                     borderColor = if (active) accent else borderColor,
                     onClick = {
-                        query = ""
+                        onClearQuery()
                         selectedTab = idx
                     }
                 )
             }
         }
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            if (filtered.isEmpty()) {
-                Text("No match — tap All Emojis ⊞", fontSize = 11.sp, color = mutedColor, modifier = Modifier.padding(vertical = 6.dp))
-            } else {
-                filtered.forEach { item ->
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(fieldBg)
-                            .border(0.75.dp, borderColor, RoundedCornerShape(10.dp))
-                            .clickable { onInsertEmoji(item.glyph) }
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = item.glyph,
-                            fontSize = if (item.category == 1) 13.sp else 18.sp,
-                            color = fgColor,
-                            maxLines = 1,
-                            softWrap = false
-                        )
+        if (selectedTab == 1 || (query.isNotBlank() && filteredGifs.isNotEmpty())) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                filteredGifs.forEach { item ->
+                    GifThumbnailTile(
+                        item = item,
+                        isDarkSurface = isDarkSurface,
+                        onSelectGif = { uri -> onInsertGifUri(uri, item.emoji) },
+                        onFallbackEmoji = { emoji -> onInsertEmoji(emoji) }
+                    )
+                }
+            }
+        }
+
+        if (selectedTab != 1 || query.isNotBlank()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (filtered.isEmpty() && filteredGifs.isEmpty()) {
+                    Text("No match — clear filter", fontSize = 11.sp, color = mutedColor, modifier = Modifier.padding(vertical = 4.dp))
+                } else {
+                    filtered.forEach { item ->
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(fieldBg)
+                                .border(0.75.dp, borderColor, RoundedCornerShape(10.dp))
+                                .clickable { onInsertEmoji(item.glyph) }
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = item.glyph,
+                                fontSize = if (item.category == 1) 12.sp else 17.sp,
+                                color = fgColor,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
                     }
                 }
             }

@@ -140,7 +140,7 @@ object OpenAiCompatClient {
         val req = Request.Builder()
             .url("https://openrouter.ai/api/v1/chat/completions")
             .header("Authorization", "Bearer $apiKey")
-            .header("HTTP-Referer", FlowLoLoConfig.RK_WEBSITE)
+            .header("HTTP-Referer", FlowLoLoConfig.APP_REFERER_URL)
             .header("X-Title", "FlowLoLo")
             .post(payload.toRequestBody(jsonMediaType))
             .build()

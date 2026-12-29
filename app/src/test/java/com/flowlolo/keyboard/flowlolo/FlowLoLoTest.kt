@@ -17,16 +17,16 @@ class FlowLoLoTest {
     @Test
     fun config_sizesInDp() {
         assertEquals(42, FlowLoLoConfig.KEY_HEIGHT_DP)
-        assertEquals(300, FlowLoLoConfig.HEIGHT_NORMAL_DP)
+        assertEquals(270, FlowLoLoConfig.HEIGHT_NORMAL_DP)
     }
 
     @Test
-    fun rkProfileDefaultHasContact() {
+    fun rkProfileDefaultHasPublicCommunityOnly() {
         val p = BusinessProfile.defaultRk()
         assertFalse(p.signature.contains("6205557860"))
-        assertTrue(p.signature.contains("rkinfluventamedia.com"))
-        assertTrue(p.signature.contains("rkinfluventamedia@gmail.com"))
-        assertTrue(p.llm_system_prompt_short.contains("RK INFLUVENTA MEDIA"))
+        assertFalse(p.signature.contains("@gmail.com"))
+        assertTrue(p.signature.contains("https://chat.whatsapp.com/"))
+        assertTrue(p.llm_system_prompt_short.contains("Hindi"))
     }
 
     @Test

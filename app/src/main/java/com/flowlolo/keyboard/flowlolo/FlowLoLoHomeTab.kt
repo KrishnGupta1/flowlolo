@@ -380,9 +380,170 @@ fun FlowLoLoHomeTab(
             }
         }
 
+        KeyboardVisualShowcaseCard()
+
         FlowLoLoClipboardCard()
 
         Spacer(Modifier.height(12.dp))
+    }
+}
+
+@Composable
+private fun KeyboardVisualShowcaseCard() {
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Keyboard Design & Visual Showcase", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            Text(
+                "Swipe sideways below to preview each keyboard zone clearly before typing.",
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                ShowcasePreviewTile(
+                    title = "1 · Top Action Bar",
+                    subtitle = "AI Fix, Trans, Violet AI Mic, Read, Draw PNG, Search & Tune",
+                    badge = "38dp Slim",
+                    isDark = false
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color.White)
+                            .padding(horizontal = 6.dp, vertical = 5.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Auto", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color(0xFF2E6B4E))
+                        Text("Fix", fontSize = 9.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF0F172A))
+                        Text("Tr", fontSize = 9.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF0F172A))
+                        Box(
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF7C3AED)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Rounded.Mic, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
+                        }
+                        Text("🔊", fontSize = 10.sp)
+                        Text("✏️", fontSize = 10.sp)
+                        Text("🔍", fontSize = 10.sp)
+                    }
+                }
+
+                ShowcasePreviewTile(
+                    title = "2 · Predictions + Quick Strip",
+                    subtitle = "3 smart words plus instant Clipboard, Copy & Paste icons",
+                    badge = "SwiftKey Row",
+                    isDark = false
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xFFE3ECE6))
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("You | Haan | Please", fontSize = 10.sp, fontWeight = FontWeight.Medium, color = Color(0xFF0F172A))
+                        Text("📋  📑  📥", fontSize = 10.sp)
+                    }
+                }
+
+                ShowcasePreviewTile(
+                    title = "3 · GIFs, Kaomoji & Draw Pad",
+                    subtitle = "Search Noto animated GIFs, wide (ツ) kaomoji & sign PNGs",
+                    badge = "Media + Draw",
+                    isDark = true
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xFF1F2442))
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("🎬 GIFs   (づ｡◕‿‿◕｡)づ", fontSize = 9.sp, color = Color(0xFFF8FAFC))
+                        Text("⌫", fontSize = 11.sp, color = Color(0xFFA78BFA))
+                    }
+                }
+
+                ShowcasePreviewTile(
+                    title = "4 · Dual Mic + Spacebar",
+                    subtitle = "Hold '.' or ',' for zero-download Live Speech · FlowLoLo bar",
+                    badge = "270dp Fit",
+                    isDark = true
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xFF282E54))
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(",🎙️", fontSize = 10.sp, color = Color(0xFFA78BFA))
+                        Text("[   FlowLoLo   ]", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                        Text(".🎙️", fontSize = 10.sp, color = Color(0xFFA78BFA))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ShowcasePreviewTile(
+    title: String,
+    subtitle: String,
+    badge: String,
+    isDark: Boolean,
+    previewContent: @Composable () -> Unit
+) {
+    val bg = if (isDark) Color(0xFF111426) else Color(0xFFEEF4F0)
+    val fg = if (isDark) Color(0xFFF8FAFC) else Color(0xFF0F172A)
+    val subFg = if (isDark) Color(0xFFA78BFA) else Color(0xFF2E6B4E)
+    Column(
+        modifier = Modifier
+            .width(235.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(bg)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp))
+            .padding(11.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(title, fontWeight = FontWeight.Bold, fontSize = 12.sp, color = fg, modifier = Modifier.weight(1f))
+            Text(
+                badge,
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color(FlowLoLoConfig.COLOR_VIOLET))
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            )
+        }
+        previewContent()
+        Text(subtitle, fontSize = 10.sp, color = subFg, lineHeight = 14.sp)
     }
 }
 

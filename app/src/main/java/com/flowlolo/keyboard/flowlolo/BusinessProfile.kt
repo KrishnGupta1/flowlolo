@@ -18,11 +18,9 @@ data class BusinessTeam(
 
 @Serializable
 data class BusinessContact(
-    val whatsapp: String = "RK Community Group",
+    val whatsapp: String = "FlowLoLo WhatsApp Community",
     val whatsapp_link: String = "https://chat.whatsapp.com/ISbg7Ma81I8GgkPM6Np7TM?s=cl&p=a&iam=2",
-    val email: String = "rkinfluventamedia@gmail.com",
-    val social: String = "@rkinfluventamedia",
-    val support_email_flowlolo: String = "guptakrishn258@gmail.com"
+    val social: String = "@rkinfluventamedia"
 )
 
 @Serializable
@@ -31,7 +29,6 @@ data class BusinessProfile(
     val business_name: String = "RK INFLUVENTA MEDIA",
     val tagline: String = "We match brands with creators.",
     val one_line: String = "",
-    val website: String = "https://rkinfluventamedia.com/",
     val location: String = "Ranka, Jharkhand, India",
     val tone: String = "Professional-friendly, short, clear. Hinglish allowed.",
     val signature: String = "",
@@ -63,11 +60,11 @@ data class BusinessProfile(
             }
         }
 
-        /** Default profile matching website — used if asset missing. */
+        /** Default public creator template profile without private phone or email exposure. */
         fun defaultRk(): BusinessProfile = BusinessProfile(
-            one_line = "Indian influencer marketing agency in Ranka, Jharkhand. We source Instagram micro-creators for AI and tech-tool brands, manage approvals and report what was delivered.",
-            signature = "Team RK Influventa Media\nRanka, Jharkhand\nrkinfluventamedia@gmail.com | https://rkinfluventamedia.com/\nCommunity: https://chat.whatsapp.com/ISbg7Ma81I8GgkPM6Np7TM?s=cl&p=a&iam=2",
-            llm_system_prompt_short = "You write for RK INFLUVENTA MEDIA, an Indian influencer marketing agency in Ranka, Jharkhand that matches AI/SaaS/tech brands with Instagram micro-creators (mainly Hindi, also Hinglish/English). Services: creator sourcing, campaign management, delivery & reporting. Tone: professional-friendly, short. Reply in the language of the incoming message. Never promise views/sales/income. Never share client names. No post before written approval. Never auto-send."
+            one_line = "Indian creator-brand studio matching tech tools with Hinglish & Hindi micro-creators, managing approvals and clean delivery reporting.",
+            signature = "Team RK Influventa Media\nCommunity: https://chat.whatsapp.com/ISbg7Ma81I8GgkPM6Np7TM?s=cl&p=a&iam=2",
+            llm_system_prompt_short = "You write for creator and brand campaigns in clear Hindi, Hinglish, or English. Tone: professional-friendly, concise. Never promise views/sales/income. Never share private contact info. Never auto-send."
         )
     }
 }

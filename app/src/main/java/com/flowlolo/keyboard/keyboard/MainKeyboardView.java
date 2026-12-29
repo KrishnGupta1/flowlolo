@@ -819,9 +819,16 @@ public final class MainKeyboardView extends KeyboardView implements DrawingProxy
         } else if (DebugFlags.DEBUG_ENABLED) {
             final String l = KeyboardSwitcher.getInstance().getLocaleAndConfidenceInfo();
             spaceText = l != null ? l : layoutLanguageOnSpacebar(paint, keyboard.mId.getSubtype(), width);
+        } else {
+            final Locale loc = keyboard.mId.getSubtype().getLocale();
+            final String langName = layoutLanguageOnSpacebar(paint, keyboard.mId.getSubtype(), width);
+            final boolean isPlainEnglish = loc != null && "en".equalsIgnoreCase(loc.getLanguage())
+                    && withoutDuplicateLanguages(Settings.getValues().mSecondaryLocales, "en").isEmpty();
+            final String candidate = (isPlainEnglish || langName.isEmpty())
+                    ? "FlowLoLo"
+                    : "FlowLoLo · " + langName;
+            spaceText = fitsTextIntoWidth(width, candidate, paint) ? candidate : "FlowLoLo";
         }
-        else
-            spaceText = layoutLanguageOnSpacebar(paint, keyboard.mId.getSubtype(), width);
         paint.setTypeface(KeyboardTypeface.resolve(spaceText, Typeface.DEFAULT));
         // Draw language text with shadow
         final float descent = paint.descent();
