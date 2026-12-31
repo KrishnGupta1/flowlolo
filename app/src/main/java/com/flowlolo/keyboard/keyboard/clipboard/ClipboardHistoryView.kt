@@ -264,7 +264,7 @@ class ClipboardHistoryView @JvmOverloads constructor(
         }
     }
 
-    private inline fun runSafeRecyclerUpdate(crossinline block: () -> Unit) {
+    private fun runSafeRecyclerUpdate(block: () -> Unit) {
         if (!this::clipboardRecyclerView.isInitialized || !this::clipboardAdapter.isInitialized) return
         if (clipboardRecyclerView.isComputingLayout) {
             clipboardRecyclerView.post { runCatching { block() } }
