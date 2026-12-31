@@ -57,6 +57,9 @@ class ClipboardDao private constructor(private val db: Database) {
             }
         }
         sort()
+    }
+
+    init {
         pruneExcessUnpinnedLocked()
     }
 
@@ -315,9 +318,9 @@ class ClipboardDao private constructor(private val db: Database) {
         fun getInstance(context: Context): ClipboardDao? {
             if (instance == null)
                 try {
-                    instance = ClipboardDao(Database.getInstance(context))
                     clipFilesDir = File(context.filesDir, "clipboard")
                     clipFilesDir.mkdirs()
+                    instance = ClipboardDao(Database.getInstance(context))
                     instance?.cleanupFiles(context.prefs())
                 } catch (e: Throwable) {
                     Log.e(TAG, "can't create ClipboardDao", e)
