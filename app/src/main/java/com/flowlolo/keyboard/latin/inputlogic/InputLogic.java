@@ -915,23 +915,32 @@ public final class InputLogic {
         inputTransaction.setDidAffectContents();
         if (event.getCodePoint() == Constants.CODE_ENTER) {
             final EditorInfo editorInfo = getCurrentInputEditorInfo();
+            if (editorInfo == null) {
+                handleNonSpecialCharacterEvent(event, inputTransaction, handler);
+                return;
+            }
             final int imeOptionsActionId = InputTypeUtils.getImeOptionsActionIdFromEditorInfo(editorInfo);
+            final boolean isMultiLine = (editorInfo.inputType & InputType.TYPE_TEXT_FLAG_MULTI_LINE) != 0;
             if (InputTypeUtils.IME_ACTION_CUSTOM_LABEL == imeOptionsActionId) {
-                // Either we have an actionLabel and we should performEditorAction with
-                // actionId regardless of its value.
-                performEditorAction(editorInfo.actionId);
+                if (!performEditorAction(editorInfo.actionId)) {
+                    if (isMultiLine) {
+                        handleNonSpecialCharacterEvent(event, inputTransaction, handler);
+                    } else {
+                        sendDownUpKeyEvent(KeyEvent.KEYCODE_ENTER);
+                    }
+                }
+            } else if (EditorInfo.IME_ACTION_UNSPECIFIED == imeOptionsActionId && isMultiLine) {
+                handleNonSpecialCharacterEvent(event, inputTransaction, handler);
             } else if (EditorInfo.IME_ACTION_NONE != imeOptionsActionId) {
-                // We didn't have an actionLabel, but we had another action to execute.
-                // EditorInfo.IME_ACTION_NONE explicitly means no action. In contrast,
-                // EditorInfo.IME_ACTION_UNSPECIFIED is the default value for an action, so it
-                // means there should be an action and the app didn't bother to set a specific
-                // code for it - presumably it only handles one. It does not have to be treated
-                // in any specific way: anything that is not IME_ACTION_NONE should be sent to
-                // performEditorAction.
-                performEditorAction(imeOptionsActionId);
+                if (!performEditorAction(imeOptionsActionId)) {
+                    if (isMultiLine || imeOptionsActionId == EditorInfo.IME_ACTION_UNSPECIFIED) {
+                        handleNonSpecialCharacterEvent(event, inputTransaction, handler);
+                    } else {
+                        sendDownUpKeyEvent(KeyEvent.KEYCODE_ENTER);
+                    }
+                }
             } else {
-                // No action label, and the action from imeOptions is NONE: this is a regular
-                // enter key that should input a carriage return.
+                // No action label, and the action from imeOptions is NONE: insert newline
                 handleNonSpecialCharacterEvent(event, inputTransaction, handler);
             }
         } else {
@@ -1398,21 +1407,20 @@ public final class InputLogic {
                 else mConnection.deleteTextBeforeCursor(1);
                 return;
             }
-            int lengthToDelete = deleteWord
+            final boolean effectiveDeleteWord = deleteWord
+                || (event.isKeyRepeat() && shouldDeleteWholeWordOnRepeat(mDeleteCount));
+            int lengthToDelete = effectiveDeleteWord
                 ? mConnection.getWordLengthBeforeCursor(sv.mSpacingAndPunctuations)
                 : mConnection.getGraphemeLengthBeforeCursor();
             mConnection.deleteTextBeforeCursor(lengthToDelete);
             int totalDeletedLength = lengthToDelete;
-            if (mDeleteCount > Constants.DELETE_ACCELERATE_AT) {
-                // If this is an accelerated (i.e., double) deletion, then we need to
-                // consider unlearning here because we may have already reached
-                // the previous word, and will lose it after next deletion.
+            if (!effectiveDeleteWord && mDeleteCount > Constants.DELETE_ACCELERATE_AT) {
+                // If this is an accelerated double-char deletion before whole-word mode,
+                // consider unlearning before removing next character.
                 hasUnlearnedWordBeingDeleted |= unlearnWordBeingDeleted(sv);
                 int codePointBeforeCursorToDeleteAgain = mConnection.getCodePointBeforeCursor();
                 if (codePointBeforeCursorToDeleteAgain != Constants.NOT_A_CODE) {
-                    int lengthToDeleteAgain = deleteWord
-                        ? mConnection.getWordLengthBeforeCursor(sv.mSpacingAndPunctuations)
-                        : mConnection.getGraphemeLengthBeforeCursor();
+                    int lengthToDeleteAgain = mConnection.getGraphemeLengthBeforeCursor();
                     mConnection.deleteTextBeforeCursor(lengthToDeleteAgain);
                     totalDeletedLength += lengthToDeleteAgain;
                 }
@@ -2065,11 +2073,17 @@ public final class InputLogic {
         return new NgramContext(new NgramContext.WordInfo(mLastComposedWord.mCommittedWord.toString()));
     }
 
+    public static final int WORD_DELETE_REPEAT_THRESHOLD = 16;
+
+    public static boolean shouldDeleteWholeWordOnRepeat(final int deleteCount) {
+        return deleteCount >= WORD_DELETE_REPEAT_THRESHOLD;
+    }
+
     /**
      * @param actionId the action to perform
      */
-    private void performEditorAction(final int actionId) {
-        mConnection.performEditorAction(actionId);
+    private boolean performEditorAction(final int actionId) {
+        return mConnection.performEditorAction(actionId);
     }
 
     /**

@@ -498,6 +498,8 @@ class KeyboardState(private val switchActions: SwitchActions) {
     private fun stateToString(autoCapsFlags: Int, recapitalizeMode: RecapitalizeMode?) =
         "$this autoCapsFlags=${CapsModeUtils.flagsToString(autoCapsFlags)} recapitalizeMode=$recapitalizeMode"
 
+    fun isInUtilityEditingMode(): Boolean = mode == Mode.DPAD || mode == Mode.CLIPBOARD
+
     enum class Mode {
         ALPHABET,
         SYMBOLS,

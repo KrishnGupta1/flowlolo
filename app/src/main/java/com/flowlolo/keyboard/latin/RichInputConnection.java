@@ -636,11 +636,12 @@ public final class RichInputConnection implements PrivateCommandPerformer {
         if (DEBUG_PREVIOUS_TEXT) checkConsistencyForDebug();
     }
 
-    public void performEditorAction(final int actionId) {
+    public boolean performEditorAction(final int actionId) {
         mIC = mParent.getCurrentInputConnection();
         if (isConnected()) {
-            mIC.performEditorAction(actionId);
+            return mIC.performEditorAction(actionId);
         }
+        return false;
     }
 
     public void sendKeyEvent(final KeyEvent keyEvent) {
@@ -797,7 +798,12 @@ public final class RichInputConnection implements PrivateCommandPerformer {
         if (!isConnected()) return;
         if (mExpectedSelStart != mExpectedSelEnd && mExpectedSelStart == 0 && !hasTextAfterCursor()) { // all text already selected
             mIC.setSelection(mExpectedSelEnd, mExpectedSelEnd);
-        } else mIC.performContextMenuAction(android.R.id.selectAll);
+        } else if (!mIC.performContextMenuAction(android.R.id.selectAll)) {
+            final ExtractedText et = mIC.getExtractedText(new ExtractedTextRequest(), 0);
+            if (et != null && et.text != null && et.text.length() > 0) {
+                mIC.setSelection(0, et.text.length());
+            }
+        }
     }
 
     public void selectWord(SpacingAndPunctuations spacingAndPunctuations) {
@@ -807,29 +813,59 @@ public final class RichInputConnection implements PrivateCommandPerformer {
             return;
         }
         TextAtCursor text = getTextAtCursor();
-        if (text == null) return;
-        TextAtCursor.WordAtCursor wordAtCursor = text.getWordAtCursor(spacingAndPunctuations);
-        mIC.setSelection(mExpectedSelStart - wordAtCursor.getNumberOfCharsBeforeCursor(), mExpectedSelStart + wordAtCursor.getNumberOfCharsAfterCursor());
+        if (text != null) {
+            TextAtCursor.WordAtCursor wordAtCursor = text.getWordAtCursor(spacingAndPunctuations);
+            final int start = Math.max(0, mExpectedSelStart - wordAtCursor.getNumberOfCharsBeforeCursor());
+            final int end = Math.max(start, mExpectedSelStart + wordAtCursor.getNumberOfCharsAfterCursor());
+            if (end > start) {
+                mIC.setSelection(start, end);
+                return;
+            }
+        }
+        final ExtractedText et = mIC.getExtractedText(new ExtractedTextRequest(), 0);
+        if (et != null && et.text != null && et.text.length() > 0 && et.selectionStart >= 0) {
+            final int len = et.text.length();
+            final int cursor = Math.min(Math.max(0, et.selectionStart), len);
+            int start = cursor;
+            while (start > 0 && !Character.isWhitespace(et.text.charAt(start - 1))) {
+                start--;
+            }
+            int end = cursor;
+            while (end < len && !Character.isWhitespace(et.text.charAt(end))) {
+                end++;
+            }
+            if (end > start) {
+                mIC.setSelection(start, end);
+                return;
+            }
+        }
+        KeyboardSwitcher.getInstance().showToast("Nothing to select", true);
     }
 
     public boolean copyText(final boolean getSelection) {
         if (!isConnected()) return false;
         CharSequence text = null;
         if (getSelection) {
-            // copy selected text first; fall back to host context menu copy if editor hides selection from IME
             text = getSelectedText(InputConnection.GET_TEXT_WITH_STYLES);
             if ((text == null || text.length() == 0) && mIC.performContextMenuAction(android.R.id.copy)) {
                 return true;
             }
         }
         if (text == null || text.length() == 0) {
-            // no explicit selection returned, try extracted text
             final ExtractedTextRequest etr = new ExtractedTextRequest();
             etr.flags = InputConnection.GET_TEXT_WITH_STYLES;
             etr.hintMaxChars = Integer.MAX_VALUE;
             final ExtractedText et = mIC.getExtractedText(etr, 0);
-            if (et != null) {
-                text = et.text;
+            if (et != null && et.text != null) {
+                if (getSelection && et.selectionStart >= 0 && et.selectionEnd >= 0 && et.selectionStart != et.selectionEnd) {
+                    final int a = Math.min(et.selectionStart, et.selectionEnd);
+                    final int b = Math.min(et.text.length(), Math.max(et.selectionStart, et.selectionEnd));
+                    if (a < b) {
+                        text = et.text.subSequence(a, b);
+                    }
+                } else if (!getSelection) {
+                    text = et.text;
+                }
             }
         }
         if (text == null || text.length() == 0) {
@@ -847,7 +883,17 @@ public final class RichInputConnection implements PrivateCommandPerformer {
 
     public boolean cutText() {
         if (!isConnected()) return false;
-        final CharSequence sel = getSelectedText(InputConnection.GET_TEXT_WITH_STYLES);
+        CharSequence sel = getSelectedText(InputConnection.GET_TEXT_WITH_STYLES);
+        if (sel == null || sel.length() == 0) {
+            final ExtractedText et = mIC.getExtractedText(new ExtractedTextRequest(), 0);
+            if (et != null && et.text != null && et.selectionStart >= 0 && et.selectionEnd >= 0 && et.selectionStart != et.selectionEnd) {
+                final int a = Math.min(et.selectionStart, et.selectionEnd);
+                final int b = Math.min(et.text.length(), Math.max(et.selectionStart, et.selectionEnd));
+                if (a < b) {
+                    sel = et.text.subSequence(a, b);
+                }
+            }
+        }
         if ((sel == null || sel.length() == 0) && !hasSelection()) {
             return false;
         }

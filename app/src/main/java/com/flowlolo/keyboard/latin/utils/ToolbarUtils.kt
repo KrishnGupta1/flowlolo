@@ -136,14 +136,14 @@ val defaultToolbarPref by lazy {
 }
 
 val defaultPinnedToolbarPref by lazy {
-    val default = listOf(CLIPBOARD)
+    val default = listOf(CLIPBOARD, COPY, PASTE)
     entries.filterNot { it == CLOSE_HISTORY }.joinToString(Separators.ENTRY) {
         it.name + Separators.KV + (it in default)
     }
 }
 
 val defaultClipboardToolbarPref by lazy {
-    val default = listOf(CLEAR_CLIPBOARD, UP, DOWN, LEFT, RIGHT, UNDO, CUT, COPY, PASTE, SELECT_WORD, CLOSE_HISTORY)
+    val default = listOf(CLEAR_CLIPBOARD, UP, DOWN, LEFT, RIGHT, UNDO, SELECT_ALL, CUT, COPY, PASTE, SELECT_WORD, CLOSE_HISTORY)
     val others = entries.filterNot { it in default }
     default.joinToString(Separators.ENTRY) { it.name + Separators.KV + true } + Separators.ENTRY +
             others.joinToString(Separators.ENTRY) { it.name + Separators.KV + false }
@@ -190,12 +190,13 @@ fun upgradeToolbarPrefs(prefs: SharedPreferences) {
             putBoolean("flowlolo_clipboard_v23_upgraded", true)
         }
     }
-    if (!prefs.getBoolean("flowlolo_toolbar_v25_pinned", false)) {
+    if (!prefs.getBoolean("flowlolo_toolbar_v252_pinned", false)) {
         val current = prefs.getString(Settings.PREF_PINNED_TOOLBAR_KEYS, null)
         if (current.isNullOrBlank()) {
             prefs.edit {
                 putString(Settings.PREF_PINNED_TOOLBAR_KEYS, defaultPinnedToolbarPref)
                 putBoolean("flowlolo_toolbar_v25_pinned", true)
+                putBoolean("flowlolo_toolbar_v252_pinned", true)
             }
         } else {
             val wantPinned = setOf(CLIPBOARD.name, COPY.name, PASTE.name)
@@ -206,6 +207,7 @@ fun upgradeToolbarPrefs(prefs: SharedPreferences) {
             prefs.edit {
                 putString(Settings.PREF_PINNED_TOOLBAR_KEYS, updated)
                 putBoolean("flowlolo_toolbar_v25_pinned", true)
+                putBoolean("flowlolo_toolbar_v252_pinned", true)
             }
         }
     }
