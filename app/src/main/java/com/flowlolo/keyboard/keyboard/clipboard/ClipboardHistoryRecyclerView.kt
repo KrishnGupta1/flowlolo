@@ -24,15 +24,19 @@ class ClipboardHistoryRecyclerView @JvmOverloads constructor(
         override fun onMove(recyclerView: RecyclerView, viewHolder: ViewHolder, target: ViewHolder) = false
         override fun getSwipeDirs(recyclerView: RecyclerView, viewHolder: ViewHolder): Int {
             val pos = viewHolder.bindingAdapterPosition
-            if (pos == NO_POSITION || historyManager?.canRemove(pos) == false)
+            val entry = (adapter as? ClipboardAdapter)?.getItemAt(pos)
+            if (pos == NO_POSITION || entry == null || entry.isPinned)
                 return 0 // block swipe for pinned items or detached holders
             return super.getSwipeDirs(recyclerView, viewHolder)
         }
         override fun onSwiped(viewHolder: ViewHolder, dir: Int) {
             val pos = viewHolder.bindingAdapterPosition
-            if (pos == NO_POSITION) return
-            historyManager?.removeEntry(pos)
-            adapter?.notifyItemRemoved(pos)
+            val entry = (adapter as? ClipboardAdapter)?.getItemAt(pos) ?: return
+            if (!entry.isPinned) {
+                historyManager?.removeEntryById(entry.id)
+            } else {
+                adapter?.notifyItemChanged(pos)
+            }
         }
     }).attachToRecyclerView(this)
 

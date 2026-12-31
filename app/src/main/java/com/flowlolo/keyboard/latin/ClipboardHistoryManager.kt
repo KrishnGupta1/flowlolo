@@ -170,6 +170,8 @@ class ClipboardHistoryManager(
 
     fun canRemove(index: Int) = clipboardDao?.isPinned(index) == false
 
+    fun canRemoveById(id: Long) = clipboardDao?.get(id)?.isPinned == false
+
     fun removeEntry(index: Int) {
         if (canRemove(index))
             clipboardDao?.deleteClipAt(index)
@@ -188,6 +190,8 @@ class ClipboardHistoryManager(
     fun prepareClipboardHistory() = clipboardDao?.clearOldClips(true)
 
     fun getHistorySize() = clipboardDao?.count() ?: 0
+
+    fun getAllHistoryEntries(): List<ClipboardHistoryEntry> = clipboardDao?.getAll() ?: emptyList()
 
     fun getHistoryEntry(position: Int) = clipboardDao?.getAt(position)
 
