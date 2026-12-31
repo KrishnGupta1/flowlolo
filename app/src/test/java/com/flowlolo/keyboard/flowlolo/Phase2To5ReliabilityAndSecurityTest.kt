@@ -4,8 +4,12 @@ import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.text.InputType
 import android.view.inputmethod.EditorInfo
+import com.flowlolo.keyboard.keyboard.internal.KeyboardState
+import com.flowlolo.keyboard.keyboard.internal.LayoutDirective
+import com.flowlolo.keyboard.keyboard.internal.ShiftMode
 import com.flowlolo.keyboard.latin.database.ClipboardDao
 import com.flowlolo.keyboard.latin.define.DebugFlags
+import com.flowlolo.keyboard.latin.inputlogic.InputLogic
 import com.flowlolo.keyboard.latin.utils.DeviceProtectedUtils
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -166,5 +170,115 @@ class Phase2To5ReliabilityAndSecurityTest {
         } finally {
             crashFile.delete()
         }
+    }
+
+    @Test
+    fun clipboardDao_preservesPinnedForever_capsUnpinnedAt30_andNotifiesOnDeleteById() {
+        val ctx: Context = RuntimeEnvironment.getApplication()
+        val dao = ClipboardDao.getInstance(ctx)!!
+        dao.listener = null
+        dao.clear()
+        try {
+            val baseTime = System.currentTimeMillis() - 100_000L
+            for (i in 1..3) {
+                dao.addClip(baseTime + i, true, "Pinned permanent #$i")
+            }
+            for (i in 1..35) {
+                dao.addClip(baseTime + 100L + i, false, "Unpinned #$i")
+            }
+
+            val all = dao.getAll()
+            val pinnedCount = all.count { it.isPinned }
+            val unpinned = all.filter { !it.isPinned }
+            assertEquals(3, pinnedCount)
+            assertEquals(ClipboardDao.MAX_UNPINNED_CLIPS, unpinned.size)
+            assertTrue(all.any { it.text == "Pinned permanent #1" })
+            assertTrue(all.any { it.text == "Pinned permanent #3" })
+            assertFalse(unpinned.any { it.text == "Unpinned #1" })
+            assertTrue(unpinned.any { it.text == "Unpinned #35" })
+
+            val target = all.first { !it.isPinned }
+            val expectedPos = all.indexOfFirst { it.id == target.id }
+            var removedPos = -1
+            var removedCount = 0
+            dao.listener = object : ClipboardDao.Listener {
+                override fun onClipInserted(position: Int) {}
+                override fun onClipsRemoved(position: Int, count: Int) {
+                    removedPos = position
+                    removedCount = count
+                }
+                override fun onClipMoved(oldPosition: Int, newPosition: Int) {}
+            }
+            dao.deleteClipById(target.id)
+            assertEquals(expectedPos, removedPos)
+            assertEquals(1, removedCount)
+            assertNull(dao.get(target.id))
+        } finally {
+            dao.listener = null
+            dao.clear()
+        }
+    }
+
+    @Test
+    fun modelCatalog_deleteModel_removesModelDirTmpAndDownloadsArtifacts() {
+        val ctx: Context = RuntimeEnvironment.getApplication()
+        val root = ModelCatalog.modelsRootDir(ctx)!!
+        val modelId = "whisper_tiny"
+        val dir = File(root, modelId).apply { mkdirs() }
+        val tmpDir = File(root, "$modelId.tmp").apply { mkdirs() }
+        val downloadsDir = File(root, "_downloads").apply { mkdirs() }
+        val partFile = File(downloadsDir, "$modelId.part").apply { writeBytes(ByteArray(32)) }
+        val etagFile = File(downloadsDir, "$modelId.part.etag").apply { writeText("etag1") }
+        val directPart = File(downloadsDir, "${modelId}_encoder.part").apply { writeBytes(ByteArray(16)) }
+        File(dir, ModelCatalog.VERIFIED_MARKER).writeText("verified")
+
+        assertTrue(ModelCatalog.deleteModel(ctx, modelId))
+        assertFalse(dir.exists())
+        assertFalse(tmpDir.exists())
+        assertFalse(partFile.exists())
+        assertFalse(etagFile.exists())
+        assertFalse(directPart.exists())
+        assertFalse(ModelCatalog.isInstalled(ctx, modelId))
+    }
+
+    @Test
+    fun phaseAEditingPad_dpadLayout_utilityStateAndWordDeleteThreshold_valid() {
+        val ctx: Context = RuntimeEnvironment.getApplication()
+        val dpadJson = ctx.assets.open("layouts/dpad/dpad.json").bufferedReader().use { it.readText() }
+        assertTrue(dpadJson.contains("\"copy\""))
+        assertTrue(dpadJson.contains("\"cut\""))
+        assertTrue(dpadJson.contains("\"paste\""))
+        assertTrue(dpadJson.contains("\"select_all\""))
+        assertTrue(dpadJson.contains("\"select_word\""))
+
+        val fnJson = ctx.assets.open("layouts/functional/functional_keys.json").bufferedReader().use { it.readText() }
+        assertTrue(fnJson.contains("\"dpad\": { \"label\": \"alpha\" }"))
+
+        assertFalse(InputLogic.shouldDeleteWholeWordOnRepeat(1))
+        assertFalse(InputLogic.shouldDeleteWholeWordOnRepeat(15))
+        assertTrue(InputLogic.shouldDeleteWholeWordOnRepeat(16))
+
+        val actions = object : com.flowlolo.keyboard.keyboard.internal.KeyboardState.SwitchActions {
+            override fun setAlphabetKeyboard(shiftMode: ShiftMode) {}
+            override fun setEmojiKeyboard() {}
+            override fun setClipboardKeyboard() {}
+            override fun setNumpadKeyboard() {}
+            override fun setDpadKeyboard() {}
+            override fun setSymbolsKeyboard() {}
+            override fun setSymbolsShiftedKeyboard() {}
+            override fun startDoubleTapShiftKeyTimer() {}
+            override fun popDoubleTapShiftKeyTimer() = false
+            override fun cancelDoubleTapShiftKeyTimer() {}
+            override fun setOneHandedModeEnabled(enabled: Boolean) {}
+            override fun switchOneHandedMode() {}
+            override fun setFloatingKeyboardEnabled(enabled: Boolean) {}
+        }
+        val state = KeyboardState(actions)
+        state.onLoadKeyboard(0, null, false)
+        assertFalse(state.isInUtilityEditingMode())
+        state.setLayout(LayoutDirective.Utility.DPAD)
+        assertTrue(state.isInUtilityEditingMode())
+        state.setLayout(LayoutDirective.Utility.CLIPBOARD)
+        assertTrue(state.isInUtilityEditingMode())
     }
 }

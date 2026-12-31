@@ -263,3 +263,70 @@
     - Hardcoded RK agency profile & brand strings in a public app: `assets/agency_profile_rk.json:1-64`, `BusinessProfile.kt:14-68`, `RkTemplatesData.kt:18-89`, `FlowLoLoConfig.kt:146`, `PersonalVocabularyManager.kt:29-34` (auto-replaces `"krishna gupta"` -> `"Krishn Gupta"` for public users!), `FlowLoLoTemplatesActivity.kt`. *(Note: private email `rkinfluventamedia@gmail.com` shown in v2.4 `1sxcyy.jpg` WAS removed in commit `9eb83be`.)*
 - **Severity:** Medium–High
 - **Status:** CODE FIXED (`11b8c63`, `c86ab95`; added Companion Top Bar KB Settings, auto-collapsed Setup Card, moved Home Clipboard to Settings Vault, scrubbed RK defaults from vocab/predictor, Paper Studio mic fix, replaced `"Best"` badge — **NOT TESTED on phone**)
+
+---
+
+## 8. Dec 31 Real-Phone Screenshot Audit & Group A Reliability Findings (`v2.5.2-flowlolo` Scope)
+
+### BUG-021: Companion Header Renders Behind Status Bar Icons (`photo-20261231-221741-thpmgr.jpg`)
+- **Screen / Surface:** Companion Home Activity (`FlowLoLoHomeActivity`) & Creator Templates (`FlowLoLoTemplatesActivity`)
+- **Actual (real screenshot):** `"FlowLoLo"`, `"AI Keyboard"`, and `"KB Settings"` pill sit at `y = 0`, colliding directly with the phone clock, 5G, and battery icons in the status bar.
+- **Root Cause (`file:line`):** `FlowLoLoHomeActivity.kt:129-136` renders custom `topBar` `Column` without `.windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout))` / `.statusBarsPadding()`; `FlowLoLoTemplatesActivity.kt` omits `enableEdgeToEdge()` and `safeDrawing` padding.
+- **Severity:** High (Visual overlap + obscured `"KB Settings"` tap zone)
+- **Status:** CODE FIXED (`2.5.2-flowlolo` — WindowInsets `statusBars.union(displayCutout)` added; **NOT TESTED on phone**)
+
+### BUG-022: Settings Model Dropdown Vertically Squeezes Badge Letters (`photo-20261231-222308-sva5fj.jpg`, `k5rmu1.jpg`)
+- **Screen / Surface:** Companion Settings Tab -> `ModelDropdownSelector`
+- **Actual (real screenshot):** Right-side badges wrap 1-letter-per-line (`"A/U/T/O"`, `"F/R/E/E"`, `"2/1/6/x R/T"`).
+- **Root Cause (`file:line`):** `FlowLoLoSettingsTab.kt:847-853` places `Text(opt.label)` and `Text(opt.badge)` inside `DropdownMenuItem` `Row` without `Modifier.weight(1f)` on label or `softWrap = false` / `maxLines = 1` on a styled pill badge.
+- **Severity:** High (Readable UI broken on narrow widths)
+- **Status:** CODE FIXED (`2.5.2-flowlolo` — Replaced with full-width `ModalBottomSheet` & `softWrap = false` chips; **NOT TESTED on phone**)
+
+### BUG-023: Offline Voice Packs Delete Fails to Update UI & Active Pack Cannot Pause (`photo-20261231-222308-qqkia0.jpg`)
+- **Screen / Surface:** Companion Voice Tab -> Offline Speech / Read Packs
+- **Actual:** Tapping trash icon on an installed pack deletes folder partially or leaves `"Active"` card on screen until app restart; tapping `"Active"` does nothing, leaving no way to pause/deactivate an active offline pack.
+- **Root Cause (`file:line`):**
+  - `FlowLoLoVoiceTab.kt:380`: `remember(spec.id, progress?.state)` omits `refreshTick`, so UI stays stale after deletion; deleting an active pack does not reset `offlineWhisperId` / `offlinePiperVoiceId` when active.
+  - `ModelCatalog.kt:414-417`: `deleteModel` removes `modelDir` only, ignoring stale `.part` / `.etag` files inside downloads cache.
+  - `FlowLoLoV24Ui.kt:792`: `.clickable(enabled = !isSelected)` blocks clicking `"Active"` to pause/switch back to Auto/System.
+- **Severity:** High
+- **Status:** CODE FIXED (`2.5.2-flowlolo` — `ModelCatalog.deleteModel` tested in `Phase2To5ReliabilityAndSecurityTest`; Pause toggle & `refreshTick` added; **NOT TESTED on phone**)
+
+### BUG-024: Clipboard Delete Crash, Missing SwiftKey 2-Col Card UI, & No 30-Unpinned Cap (`photo-20261231-221854-ub4wmn.jpg`, `q9u3wl.jpg`)
+- **Screen / Surface:** Keyboard -> Clipboard History (`ClipboardHistoryView`, `ClipboardAdapter`, `ClipboardDao`)
+- **Root Cause (`file:line`):**
+  - `ClipboardAdapter.kt:78-79` -> `ClipboardDao.kt:184-187`: `deleteClipById(id)` removes from `cache` inside `delete()` **without** calling `listener?.onClipsRemoved(idx, 1)`, causing `RecyclerView` index desync crash!
+  - `res/values/config.xml:79` uses `3` cramped columns instead of SwiftKey-style `2` columns; `clipboard_entry_key.xml` lacks rounded multi-line (`maxLines = 4`) card hierarchy, `⋮` action menu (`Paste`, `Pin/Unpin`, `Search the web`, `Delete`), and bottom-right pin icon.
+  - `ClipboardDao.kt:101-137, 203-208`: lacks a **30 unpinned cap** (`MAX_UNPINNED_CLIPS = 30`) that automatically prunes oldest unpinned entries while keeping pinned entries permanently until manually unpinned/deleted.
+- **Severity:** Critical
+- **Status:** CODE FIXED (`2.5.2-flowlolo` — 30-unpinned cap, permanent pin retention, & `onClipsRemoved` index callback unit-tested in `Phase2To5ReliabilityAndSecurityTest`; SwiftKey 2-col card UI + `⋮` overlay added; **NOT TESTED on phone**)
+
+### BUG-025: Missing Copy / Paste Strip Buttons, Hidden Editing Pad Actions & Reset on Field Restart (`dpad.json`)
+- **Screen / Surface:** Quick Strip (`ToolbarUtils`) + Editing Pad (`dpad.json`, `LatinIME`, `RichInputConnection`)
+- **Root Cause (`file:line`):**
+  - `ToolbarUtils.kt:139`: `defaultPinnedToolbarPref` only enables `CLIPBOARD` by default instead of restoring `COPY`, `PASTE`, `CLIPBOARD`.
+  - `assets/layouts/dpad/dpad.json:1-19`: buries `cut` and `select_all` in `popup` long-press and lacks a sticky `Select` (shift-extend) key; `functional_keys.json:20` labels `dpad` exit key `"symbol"` instead of `"alpha"` (`ABC`).
+  - `LatinIME.java:895-898`: `if (restarting)` unconditionally calls `mKeyboardSwitcher.resetKeyboardStateToAlphabet()`, kicking `DPAD`/`CLIPBOARD` back to QWERTY on cursor/selection host updates.
+  - `RichInputConnection.java:796-866`: `selectWord`, `copyText`, `cutText` fail when `mExpectedSelStart`/`getSelectedText` is stale instead of using `getExtractedText` fallback + `performContextMenuAction`.
+- **Severity:** High
+- **Status:** CODE FIXED (`2.5.2-flowlolo` — Pinned defaults, `dpad.json`, `functional_keys.json`, & `KeyboardState.isInUtilityEditingMode` unit-tested; **NOT TESTED on phone**)
+
+### BUG-026: Backspace Hold Does Not Accelerate to Whole-Word Delete & Compose Backspace Lacks Hold-Repeat
+- **Root Cause (`file:line`):**
+  - `InputLogic.java:1401-1419`: `handleBackspaceEvent` only deletes 1 character/code point per key-repeat tick even after long hold (`mDeleteCount >= 16`).
+  - `FlowLoLoV24Ui.kt:155-162, 551-557`: Compose Backspace icons in Search/Emoji panels only handle single `.clickable`, ignoring press-and-hold repeat.
+- **Severity:** Medium
+- **Status:** CODE FIXED (`2.5.2-flowlolo` — `InputLogic.shouldDeleteWholeWordOnRepeat` unit-tested; `Modifier.repeatOnPress` wired across Search, Emoji, and Voice Pad; **NOT TESTED on phone**)
+
+### BUG-027: Enter Key Fails in Certain Multiline / Action Fields
+- **Root Cause (`file:line`):**
+  - `RichInputConnection.java:639-644`: `performEditorAction` returns `void`, ignoring `boolean` result from `mIC.performEditorAction`.
+  - `InputLogic.java:916-937`: when `editorAction == EditorInfo.IME_ACTION_UNSPECIFIED` in multiline fields or when `performEditorAction` returns `false`, fails to cleanly fall back to inserting `\n` or sending `KEYCODE_ENTER`.
+- **Severity:** Medium–High
+- **Status:** CODE FIXED (`2.5.2-flowlolo` — Null-guarded `EditorInfo`, multiline newline & `performEditorAction` boolean fallback implemented; **NOT TESTED on phone**)
+
+### BUG-028: Distant Voice Pickup & SpeechRecognizer Beep Root Causes (Deferred to Group C)
+- **Root Cause (`file:line`):** `AudioCaptureController.kt:238, 282` prefers `AudioSource.VOICE_RECOGNITION` (short near-field beam) before `MIC` and gates speech with fixed RMS (`30.0` / `190.0`) without `AutomaticGainControl` / `NoiseSuppressor`; `AndroidSpeechEngines.kt` restarts `SpeechRecognizer` in short bursts triggering OS beeps.
+- **Severity:** High (Scheduled next in **Group C** after Phase A phone sign-off)
+- **Status:** DIAGNOSED -> Pending Group C
+
