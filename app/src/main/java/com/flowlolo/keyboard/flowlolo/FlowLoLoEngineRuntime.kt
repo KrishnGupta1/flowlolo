@@ -581,10 +581,12 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
         )
     }
 
+    private fun nextSessionId(): Long = (++sessionCounter).also { activeSessionId = it }
+
     private fun startAndroidSystemSpeech(
         settings: FlowLoLoSettings,
         continuous: Boolean = true,
-        capturedSessionId: Long = ++sessionCounter.also { activeSessionId = it }
+        capturedSessionId: Long = nextSessionId()
     ) {
         if (!systemStt.isAvailable()) {
             _uiState.value = _uiState.value.copy(

@@ -97,8 +97,10 @@ object GestureDataGatheringSettings {
     fun getWordExclusions(context: Context): Set<String> {
         excludedWords?.let { return it }
         val json = context.prefs().getString(PREF_WORD_EXCLUSIONS, "[]") ?: "[]"
-        val loaded = if (json.isEmpty()) sortedSetOf()
-        else Json.decodeFromString<List<String?>>(json).toSortedSet(compareBy(String.CASE_INSENSITIVE_ORDER) { it ?: "" })
+        val loaded: java.util.SortedSet<String> = if (json.isEmpty()) sortedSetOf()
+        else Json.decodeFromString<List<String?>>(json)
+            .filterNotNull()
+            .toSortedSet(String.CASE_INSENSITIVE_ORDER)
         excludedWords = loaded
         return loaded
     }
