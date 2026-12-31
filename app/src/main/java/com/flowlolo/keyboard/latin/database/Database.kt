@@ -31,10 +31,8 @@ class Database private constructor(context: Context, name: String = NAME) : SQLi
         private const val VERSION = 3
         const val NAME = "heliboard.db"
         private var instance: Database? = null
-        fun getInstance(context: Context): Database {
-            if (instance == null)
-                instance = Database(context)
-            return instance!!
+        fun getInstance(context: Context): Database = synchronized(this) {
+            instance ?: Database(context).also { instance = it }
         }
 
         // needs to be in sync with db version

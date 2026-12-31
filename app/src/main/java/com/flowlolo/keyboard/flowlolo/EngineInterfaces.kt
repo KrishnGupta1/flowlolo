@@ -53,19 +53,20 @@ class EngineRouter(
     fun canUseOnline(): Boolean = !offlineOnly
 
     suspend fun transcribe(audioPath: String, language: String): EngineResult<String> {
-        val primary = stt ?: return if (autoFallback && fallbackStt != null) {
-            fallbackStt!!.transcribe(audioPath, language)
+        val backup = fallbackStt
+        val primary = stt ?: return if (autoFallback && backup != null) {
+            backup.transcribe(audioPath, language)
         } else EngineResult.NotConfigured
 
         if (primary.kind == EngineKind.ONLINE && offlineOnly) {
-            return if (fallbackStt != null && fallbackStt!!.kind == EngineKind.OFFLINE && autoFallback) {
-                fallbackStt!!.transcribe(audioPath, language)
+            return if (backup != null && backup.kind == EngineKind.OFFLINE && autoFallback) {
+                backup.transcribe(audioPath, language)
             } else EngineResult.OfflineOnly
         }
         val res = primary.transcribe(audioPath, language)
-        if (res is EngineResult.Failure && autoFallback && fallbackStt != null && fallbackStt !== primary) {
-            val backup = fallbackStt!!.transcribe(audioPath, language)
-            if (backup is EngineResult.Success) return backup
+        if (res is EngineResult.Failure && autoFallback && backup != null && backup !== primary) {
+            val backupRes = backup.transcribe(audioPath, language)
+            if (backupRes is EngineResult.Success) return backupRes
         }
         return res
     }
@@ -77,16 +78,17 @@ class EngineRouter(
     }
 
     suspend fun speak(text: String, language: String): EngineResult<Unit> {
+        val backup = fallbackTts
         val primary = tts ?: return EngineResult.NotConfigured
         if (primary.kind == EngineKind.ONLINE && offlineOnly) {
-            return if (fallbackTts != null && fallbackTts!!.kind == EngineKind.OFFLINE && autoFallback) {
-                fallbackTts!!.speak(text, language)
+            return if (backup != null && backup.kind == EngineKind.OFFLINE && autoFallback) {
+                backup.speak(text, language)
             } else EngineResult.OfflineOnly
         }
         val res = primary.speak(text, language)
-        if (res is EngineResult.Failure && autoFallback && fallbackTts != null && fallbackTts !== primary) {
-            val backup = fallbackTts!!.speak(text, language)
-            if (backup is EngineResult.Success) return backup
+        if (res is EngineResult.Failure && autoFallback && backup != null && backup !== primary) {
+            val backupRes = backup.speak(text, language)
+            if (backupRes is EngineResult.Success) return backupRes
         }
         return res
     }

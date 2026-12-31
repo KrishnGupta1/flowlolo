@@ -315,18 +315,22 @@ class OfflinePiperTtsEngine(
                 piperPhonemizeInitialize(appContext)
                 phonemizerInitialized = true
             }
-            if (offlineTts == null || loadedModelId != chosenId) {
-                runCatching { offlineTts?.release() }
+            val existing = offlineTts
+            if (existing != null && loadedModelId == chosenId) {
+                existing
+            } else {
+                runCatching { existing?.release() }
                 val cfg = getOfflineTtsConfig(
                     modelDir = resolved.dirPath,
                     modelName = resolved.modelName,
                     voices = "",
                     lexicon = ""
                 )
-                offlineTts = OfflineTts(assetManager = null, config = cfg)
-                loadedModelId = chosenId
+                OfflineTts(assetManager = null, config = cfg).also { created ->
+                    offlineTts = created
+                    loadedModelId = chosenId
+                }
             }
-            offlineTts!!
         }
 
         val chunks = SpeechTextNormalizer.splitForStreaming(text, maxChunkChars = 125)

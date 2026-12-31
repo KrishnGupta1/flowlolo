@@ -176,7 +176,7 @@ class KeyboardSwitcher private constructor() {
             if (inputView != null) latinIME.setInputView(onCreateInputView(displayContext, isHardwareAcceleratedDrawingEnabled))
         } else if (inputView != null
             && (latinIME.hasSuggestionStripView() == (Settings.getValues().mToolbarMode == ToolbarMode.HIDDEN || latinIME.isEmojiSearch))) {
-            latinIME.updateSuggestionStripView(inputView!!.root)
+            inputView?.let { latinIME.updateSuggestionStripView(it.root) }
         }
     }
 
@@ -350,7 +350,7 @@ class KeyboardSwitcher private constructor() {
         val currentState = keyboardSwitchState
         Log.w(TAG, "onToggleKeyboard() : Current = $currentState : Toggle = $toggleState")
         if (currentState == toggleState) {
-            if (!Settings.getInstance().readShowToolbarOnly()) {
+            if (Settings.getInstance().readShowToolbarOnly()) {
                 latinIME.stopShowingInputView()
                 latinIME.hideWindow()
             }
@@ -713,7 +713,8 @@ class KeyboardSwitcher private constructor() {
             setMainKeyboardFrame(currentSettingsValues, toggleState)
             // TODO: pass this object to setKeyboard instead of getting the current values.
             val oldKeyboard = inputView.keyboardView.keyboard
-            val newKeyboard = keyboardLayoutSet!!.getKeyboard(keyboardElement)
+            val layoutSet = keyboardLayoutSet ?: return
+            val newKeyboard = layoutSet.getKeyboard(keyboardElement)
             inputView.keyboardView.setKeyboard(newKeyboard)
             inputView.root.setKeyboardTopPadding(newKeyboard.mTopPadding)
             inputView.keyboardView.setKeyPreviewPopupEnabled(currentSettingsValues.mKeyPreviewPopupOn)

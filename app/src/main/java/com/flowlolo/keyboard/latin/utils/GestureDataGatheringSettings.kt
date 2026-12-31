@@ -22,7 +22,9 @@ import com.flowlolo.keyboard.settings.SettingsDestination
 import com.flowlolo.keyboard.settings.dialogs.ThreeButtonAlertDialog
 import com.flowlolo.keyboard.settings.screens.gesturedata.END_DATE_EPOCH_MILLIS
 import com.flowlolo.keyboard.settings.screens.gesturedata.TWO_WEEKS_IN_MILLIS
-import kotlinx.coroutines.GlobalScope
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import java.text.DateFormat
@@ -34,6 +36,7 @@ import kotlin.random.Random
 // will be removed once the project is finished
 
 object GestureDataGatheringSettings {
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private const val PREF_WORD_EXCLUSIONS = "gesture_data_word_exclusions"
     private const val PREF_APP_EXCLUSIONS = "gesture_data_app_exclusions"
     private const val PREF_APP_EXCLUSIONS_INCLUDE_BY_DEFAULT = "gesture_data_app_exclusions_ignore_by_default"
@@ -88,15 +91,16 @@ object GestureDataGatheringSettings {
         excludedWords = null
         val json = Json.encodeToString(list)
         context.prefs().edit { putString(PREF_WORD_EXCLUSIONS, json) }
-        GlobalScope.launch { GestureDataDao.getInstance(context)?.deleteBackgroundWords(list) }
+        ioScope.launch { GestureDataDao.getInstance(context)?.deleteBackgroundWords(list) }
     }
 
     fun getWordExclusions(context: Context): Set<String> {
         excludedWords?.let { return it }
         val json = context.prefs().getString(PREF_WORD_EXCLUSIONS, "[]") ?: "[]"
-        excludedWords = if (json.isEmpty()) sortedSetOf()
+        val loaded = if (json.isEmpty()) sortedSetOf()
         else Json.decodeFromString<List<String?>>(json).toSortedSet(compareBy(String.CASE_INSENSITIVE_ORDER) { it ?: "" })
-        return excludedWords!!
+        excludedWords = loaded
+        return loaded
     }
 
     private var excludedWords: SortedSet<String>? = null

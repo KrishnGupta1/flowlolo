@@ -19,9 +19,6 @@ import com.flowlolo.keyboard.latin.common.Constants.Separators
 import com.flowlolo.keyboard.latin.settings.Defaults
 import com.flowlolo.keyboard.latin.settings.Settings
 import com.flowlolo.keyboard.latin.utils.ToolbarKey.*
-import kotlinx.coroutines.GlobalScope
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import java.util.EnumMap
 import java.util.Locale
 
@@ -44,10 +41,11 @@ fun setToolbarButtonsActivatedStateOnPrefChange(buttonsGroup: ViewGroup, key: St
         && key?.startsWith(Settings.PREF_ONE_HANDED_MODE_PREFIX) == false)
         return
 
-    GlobalScope.launch {
-        delay(10) // need to wait until SettingsValues are reloaded
-        buttonsGroup.forEach { if (it is ImageButton) setToolbarButtonActivatedState(it) }
-    }
+    buttonsGroup.postDelayed({
+        if (buttonsGroup.isAttachedToWindow) {
+            buttonsGroup.forEach { if (it is ImageButton) setToolbarButtonActivatedState(it) }
+        }
+    }, 16)
 }
 
 private fun setToolbarButtonActivatedState(button: ImageButton) {
@@ -138,7 +136,7 @@ val defaultToolbarPref by lazy {
 }
 
 val defaultPinnedToolbarPref by lazy {
-    val default = listOf(CLIPBOARD, COPY, PASTE)
+    val default = listOf(CLIPBOARD)
     entries.filterNot { it == CLOSE_HISTORY }.joinToString(Separators.ENTRY) {
         it.name + Separators.KV + (it in default)
     }

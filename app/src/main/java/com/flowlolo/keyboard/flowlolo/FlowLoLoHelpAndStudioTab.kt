@@ -95,6 +95,24 @@ fun FlowLoLoHelpTab(
                 DiagLine("Microphone Permission (RECORD_AUDIO)", setupState.micGranted)
                 DiagLine("Android Notifications Allowed", setupState.notificationsGranted)
                 DiagLine("Active Speech Engine (${settings.speechProvider.label})", true)
+                val latestCrashReport = remember { com.flowlolo.keyboard.latin.define.DebugFlags.readLatestCrashSummary(context) }
+                if (latestCrashReport != null) {
+                    OutlinedButton(
+                        onClick = {
+                            val share = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, "FlowLoLo Crash Report")
+                                putExtra(Intent.EXTRA_TEXT, latestCrashReport)
+                            }
+                            runCatching {
+                                context.startActivity(Intent.createChooser(share, "Share Crash Report"))
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Share Latest Crash Report")
+                    }
+                }
                 Text(
                     "Note: Password & OTP boxes automatically lock voice & AI history on Android for security. Every chat, email, browser, and note app works normally.",
                     fontSize = 11.sp,

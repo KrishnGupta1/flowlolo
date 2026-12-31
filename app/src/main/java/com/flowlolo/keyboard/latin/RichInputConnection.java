@@ -812,27 +812,57 @@ public final class RichInputConnection implements PrivateCommandPerformer {
         mIC.setSelection(mExpectedSelStart - wordAtCursor.getNumberOfCharsBeforeCursor(), mExpectedSelStart + wordAtCursor.getNumberOfCharsAfterCursor());
     }
 
-    public void copyText(final boolean getSelection) {
+    public boolean copyText(final boolean getSelection) {
+        if (!isConnected()) return false;
         CharSequence text = null;
         if (getSelection) {
-            // copy selected text, and if nothing is selected copy the whole text
+            // copy selected text first; fall back to host context menu copy if editor hides selection from IME
             text = getSelectedText(InputConnection.GET_TEXT_WITH_STYLES);
+            if ((text == null || text.length() == 0) && mIC.performContextMenuAction(android.R.id.copy)) {
+                return true;
+            }
         }
         if (text == null || text.length() == 0) {
-            // we have no selection, get the whole text
+            // no explicit selection returned, try extracted text
             final ExtractedTextRequest etr = new ExtractedTextRequest();
             etr.flags = InputConnection.GET_TEXT_WITH_STYLES;
             etr.hintMaxChars = Integer.MAX_VALUE;
             final ExtractedText et = mIC.getExtractedText(etr, 0);
-            if (et == null) return;
-            text = et.text;
+            if (et != null) {
+                text = et.text;
+            }
         }
-        if (text == null || text.length() == 0) return;
+        if (text == null || text.length() == 0) {
+            KeyboardSwitcher.getInstance().showToast("Select text to copy", true);
+            return false;
+        }
         final ClipboardManager cm = (ClipboardManager) mParent.getSystemService(Context.CLIPBOARD_SERVICE);
+        if (cm == null) return false;
         cm.setPrimaryClip(ClipData.newPlainText("copied text", text));
         if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.S_V2) {
             KeyboardSwitcher.getInstance().showToast(mParent.getString(R.string.toast_msg_clipboard_copy), true);
         }
+        return true;
+    }
+
+    public boolean cutText() {
+        if (!isConnected()) return false;
+        final CharSequence sel = getSelectedText(InputConnection.GET_TEXT_WITH_STYLES);
+        if ((sel == null || sel.length() == 0) && !hasSelection()) {
+            return false;
+        }
+        if (sel != null && sel.length() > 0) {
+            final ClipboardManager cm = (ClipboardManager) mParent.getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) {
+                cm.setPrimaryClip(ClipData.newPlainText("cut text", sel));
+            }
+        }
+        return mIC.performContextMenuAction(android.R.id.cut);
+    }
+
+    public boolean pasteFromContextMenu() {
+        if (!isConnected()) return false;
+        return mIC.performContextMenuAction(android.R.id.paste);
     }
 
     public void commitCorrection(final CorrectionInfo correctionInfo) {

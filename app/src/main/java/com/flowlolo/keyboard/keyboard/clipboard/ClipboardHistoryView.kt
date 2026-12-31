@@ -240,8 +240,18 @@ class ClipboardHistoryView @JvmOverloads constructor(
         if (newPosition < oldPosition) clipboardRecyclerView.smoothScrollToPosition(newPosition)
     }
 
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        runCatching { context.prefs().unregisterOnSharedPreferenceChangeListener(this) }
+        if (::clipboardHistoryManager.isInitialized) {
+            clipboardHistoryManager.setHistoryChangeListener(null)
+        }
+    }
+
     override fun onSharedPreferenceChanged(prefs: SharedPreferences?, key: String?) {
-        setToolbarButtonsActivatedStateOnPrefChange(KeyboardSwitcher.getInstance().clipboardStrip!!, key)
+        KeyboardSwitcher.getInstance().clipboardStrip?.let { strip ->
+            setToolbarButtonsActivatedStateOnPrefChange(strip, key)
+        }
 
         // The setting can only be changed from a settings screen, but adding it to this listener seems necessary: https://github.com/HeliBorg/HeliBoard/pull/1903#issuecomment-3478424606
         if (::clipboardHistoryManager.isInitialized && key == Settings.PREF_CLIPBOARD_HISTORY_PINNED_FIRST) {
