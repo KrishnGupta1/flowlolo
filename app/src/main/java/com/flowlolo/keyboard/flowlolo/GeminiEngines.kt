@@ -305,8 +305,11 @@ class GeminiLiveSession(
             onError("Gemini API key missing for Live session")
             return false
         }
-        val url = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=$apiKey"
-        val req = Request.Builder().url(url).build()
+        val url = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
+        val req = Request.Builder()
+            .url(url)
+            .header("x-goog-api-key", apiKey)
+            .build()
         setupComplete = false
         closed = false
         synchronized(committedBuffer) { committedBuffer.setLength(0) }
@@ -442,17 +445,19 @@ class GeminiLiveSession(
     }
 
     private fun dispatchOrQueueChunk(chunk: ByteArray) {
-        val ws = webSocket
+        val activeWs = webSocket
         val canSendNow: Boolean
         synchronized(lock) {
-            canSendNow = setupComplete && ws != null && !closed
+            canSendNow = setupComplete && activeWs != null && !closed
             if (!canSendNow) {
                 if (preSetupQueue.size >= 40) preSetupQueue.removeFirst()
                 preSetupQueue.addLast(chunk)
                 return
             }
         }
-        sendPcmChunkInternal(ws!!, chunk)
+        if (activeWs != null) {
+            sendPcmChunkInternal(activeWs, chunk)
+        }
     }
 
     private fun sendPcmChunkInternal(ws: WebSocket, pcm16Le: ByteArray) {

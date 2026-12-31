@@ -149,7 +149,11 @@ class ModelDownloadWorker(
         }
 
         if (spec.format != ArchiveFormat.MULTI_FILE || usedTarBz2Fallback) {
-            val archiveUrl = if (usedTarBz2Fallback) spec.fallbackUrl!! else spec.downloadUrl
+            val archiveUrl = if (usedTarBz2Fallback) {
+                spec.fallbackUrl?.takeIf { it.isNotBlank() } ?: spec.downloadUrl
+            } else {
+                spec.downloadUrl
+            }
             val partFile = File(downloadsDir, "${spec.id}.part")
             downloadUrlToFileWithResume(
                 url = archiveUrl,
@@ -174,7 +178,13 @@ class ModelDownloadWorker(
                     partFile.copyTo(outFile, overwrite = true)
                 }
                 else -> {
-                    extractTarBz2Safely(partFile, tmpDir)
+                    try {
+                        extractTarBz2Safely(partFile, tmpDir)
+                    } catch (t: Throwable) {
+                        partFile.delete()
+                        File(partFile.parentFile, "${partFile.name}.etag").delete()
+                        throw t
+                    }
                 }
             }
             totalBytesUsed = partFile.length()
@@ -191,7 +201,47 @@ class ModelDownloadWorker(
         }
 
         val sha = sha256OfPrimaryOnnx(tmpDir)
-        File(tmpDir, ModelCatalog.VERIFIED_MARKER).writeText("id=${spec.id}\nsha256=$sha\nsize=$totalBytesUsed\n")
+        if (!spec.expectedSha256.isNullOrBlank() && !sha.equals(spec.expectedSha256, ignoreCase = true)) {
+            if (tmpDir.exists()) tmpDir.deleteRecursively()
+            throw IllegalStateException("Checksum mismatch for ${spec.displayName}")
+        }
+        val largestArtifact = tmpDir.walkTopDown()
+            .filter { it.isFile && !it.name.startsWith(".") }
+            .maxByOrNull { it.length() }
+        if (largestArtifact == null || largestArtifact.length() < 1024L || ModelCatalog.looksLikeHtmlError(largestArtifact)) {
+            if (tmpDir.exists()) tmpDir.deleteRecursively()
+            throw IllegalStateException("Downloaded files invalid or incomplete for ${spec.displayName}")
+        }
+        var largestSha = sha
+        val directShaMap = spec.directFiles.associateBy({ it.fileName }, { it.expectedSha256?.trim() })
+        val allFileShas = tmpDir.walkTopDown()
+            .filter { it.isFile && !it.name.startsWith(".") }
+            .sortedBy { it.name }
+            .joinToString("\n") { f ->
+                val md = java.security.MessageDigest.getInstance("SHA-256")
+                f.inputStream().use { inp ->
+                    val buf = ByteArray(16384)
+                    while (true) {
+                        val n = inp.read(buf)
+                        if (n <= 0) break
+                        md.update(buf, 0, n)
+                    }
+                }
+                val hex = md.digest().joinToString("") { "%02x".format(it) }
+                if (f == largestArtifact) {
+                    largestSha = hex
+                }
+                val expectedDf = directShaMap[f.name]
+                if (!expectedDf.isNullOrBlank() && !hex.equals(expectedDf, ignoreCase = true)) {
+                    if (tmpDir.exists()) tmpDir.deleteRecursively()
+                    throw IllegalStateException("Checksum mismatch for ${f.name}")
+                }
+                "file:${f.name}=$hex"
+            }
+        val finalSha = if (sha.length == 64) sha else largestSha
+        File(tmpDir, ModelCatalog.VERIFIED_MARKER).writeText(
+            "id=${spec.id}\nsha256=$finalSha\nsize=$totalBytesUsed\n$allFileShas\n"
+        )
 
         if (targetDir.exists()) targetDir.deleteRecursively()
         if (!tmpDir.renameTo(targetDir)) {
@@ -213,24 +263,56 @@ class ModelDownloadWorker(
         spec: SpeechModelSpec,
         notify: Boolean
     ) {
-        val existingBytes = if (partFile.exists()) partFile.length() else 0L
+        val etagFile = File(partFile.parentFile, "${partFile.name}.etag")
+        if (partFile.exists() && expectedFileBytes > 0L && partFile.length() > expectedFileBytes) {
+            partFile.delete()
+            etagFile.delete()
+        }
+        var existingBytes = if (partFile.exists()) partFile.length() else 0L
+        if (existingBytes > 0L && (!etagFile.exists() || ModelCatalog.looksLikeHtmlError(partFile))) {
+            partFile.delete()
+            etagFile.delete()
+            existingBytes = 0L
+        }
         val reqBuilder = Request.Builder()
             .url(url)
-            .header("User-Agent", "FlowLoLo-Android/2.1")
+            .header("User-Agent", "FlowLoLo-Android/2.5")
         if (existingBytes > 0L) {
             reqBuilder.header("Range", "bytes=$existingBytes-")
+            etagFile.takeIf { it.exists() }?.readText()?.trim()?.takeIf { it.isNotEmpty() }?.let { savedEtag ->
+                reqBuilder.header("If-Range", savedEtag)
+            }
         }
 
-        httpClient.newCall(reqBuilder.build()).execute().use { resp ->
-            val code = resp.code
-            if (code !in 200..299 && code != 416) {
-                throw IllegalStateException("Server returned HTTP $code for ${spec.displayName}")
-            }
-
-            if (code == 416 && existingBytes >= expectedFileBytes) {
+        val initialResp = httpClient.newCall(reqBuilder.build()).execute()
+        val respToRead = if (initialResp.code == 416) {
+            initialResp.close()
+            if (expectedFileBytes > 0L && existingBytes == expectedFileBytes && !ModelCatalog.looksLikeHtmlError(partFile)) {
                 return
             }
+            partFile.delete()
+            etagFile.delete()
+            val freshReq = Request.Builder()
+                .url(url)
+                .header("User-Agent", "FlowLoLo-Android/2.5")
+                .build()
+            httpClient.newCall(freshReq).execute()
+        } else {
+            initialResp
+        }
+
+        respToRead.use { resp ->
+            val code = resp.code
+            if (code !in 200..299) {
+                throw IllegalStateException("Server returned HTTP $code for ${spec.displayName}")
+            }
+            resp.header("ETag")?.trim()?.takeIf { it.isNotEmpty() }?.let { newEtag ->
+                runCatching { etagFile.writeText(newEtag) }
+            }
             val append = (code == 206)
+            if (!append && partFile.exists()) {
+                partFile.delete()
+            }
             val body = resp.body ?: throw IllegalStateException("Empty download body")
             val fileTotal = if (append) {
                 existingBytes + body.contentLength().coerceAtLeast(0L)

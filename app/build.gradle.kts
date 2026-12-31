@@ -98,7 +98,7 @@ android {
     // NATIVE CODE: PREBUILT — uncompressed & 16KB page-aligned in APK so Android mmap's .so directly (saves ~50MB disk on device!)
     packaging {
         jniLibs {
-            useLegacyPackaging = true
+            useLegacyPackaging = false
             excludes += setOf("**/x86/*.so", "**/x86_64/*.so")
         }
         resources {

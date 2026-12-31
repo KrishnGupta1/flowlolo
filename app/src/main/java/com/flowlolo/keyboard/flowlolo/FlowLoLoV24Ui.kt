@@ -686,6 +686,7 @@ fun CompactOfflineModelRow(
     isSelected: Boolean,
     installed: Boolean,
     isDownloading: Boolean,
+    isWaitingWifi: Boolean = false,
     progressPercent: Int?,
     downloadedMb: Int,
     lowRamWarn: Boolean,
@@ -743,11 +744,12 @@ fun CompactOfflineModelRow(
                                     .padding(horizontal = 6.dp, vertical = 1.dp)
                             ) {
                                 Text(
-                                    text = "Best",
+                                    text = "Recommended",
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.primary,
-                                    maxLines = 1
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }
@@ -867,7 +869,11 @@ fun CompactOfflineModelRow(
                         .clip(RoundedCornerShape(2.dp))
                 )
                 Text(
-                    text = "$downloadedMb / ${spec.sizeMb} MB",
+                    text = if (isWaitingWifi && downloadedMb == 0 && (progressPercent ?: 0) == 0) {
+                        "Waiting for Wi-Fi connection... (${spec.sizeMb} MB)"
+                    } else {
+                        "$downloadedMb / ${spec.sizeMb} MB"
+                    },
                     fontSize = 10.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
