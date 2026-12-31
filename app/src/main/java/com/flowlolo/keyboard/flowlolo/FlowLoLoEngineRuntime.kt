@@ -258,6 +258,7 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
     fun setInlineSearchCapturing(active: Boolean, target: InlineSearchTarget) {
         val normalizedTarget = if (active) target else _uiState.value.inlineSearchTarget
         _uiState.value = _uiState.value.copy(
+            emojiSearchVisible = if (active && target == InlineSearchTarget.EMOJI_GIF) true else _uiState.value.emojiSearchVisible,
             inlineSearchCapturing = active && !currentEditor.noMicAllowed,
             inlineSearchTarget = normalizedTarget
         )

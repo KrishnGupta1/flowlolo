@@ -414,10 +414,13 @@ fun FlowLoLoSettingsTab(
                     SettingChoiceChip("${h.label} (${h.heightDp}dp)", settings.heightPreset == h) {
                         scope.launch {
                             FlowLoLoPrefs.update(context) { it.copy(heightPreset = h) }
-                            val scale = h.heightDp.toFloat() / 270f
+                            val portraitScale = h.heightDp.toFloat() / FlowLoLoConfig.HEIGHT_NORMAL_DP.toFloat()
+                            val landscapeScale = portraitScale.coerceAtMost(1.08f)
                             context.prefs().edit {
-                                putFloat(createPrefKeyForBooleanSettings(Settings.PREF_KEYBOARD_HEIGHT_SCALE_PREFIX, 0, 2), scale)
-                                putFloat(createPrefKeyForBooleanSettings(Settings.PREF_KEYBOARD_HEIGHT_SCALE_PREFIX, 2, 2), scale)
+                                putFloat(createPrefKeyForBooleanSettings(Settings.PREF_KEYBOARD_HEIGHT_SCALE_PREFIX, 0, 2), portraitScale)
+                                putFloat(createPrefKeyForBooleanSettings(Settings.PREF_KEYBOARD_HEIGHT_SCALE_PREFIX, 1, 2), landscapeScale)
+                                putFloat(createPrefKeyForBooleanSettings(Settings.PREF_KEYBOARD_HEIGHT_SCALE_PREFIX, 2, 2), portraitScale)
+                                putFloat(createPrefKeyForBooleanSettings(Settings.PREF_KEYBOARD_HEIGHT_SCALE_PREFIX, 3, 2), landscapeScale)
                             }
                             KeyboardSwitcher.getInstance().setThemeNeedsReload()
                         }

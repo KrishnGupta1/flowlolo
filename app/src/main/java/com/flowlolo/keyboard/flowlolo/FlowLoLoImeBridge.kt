@@ -97,6 +97,16 @@ object FlowLoLoImeBridge {
                             false
                         )
                     }
+                },
+                onSwitchToAlpha = {
+                    runCatching {
+                        ime.onCodeInput(
+                            com.flowlolo.keyboard.keyboard.internal.keyboard_parser.floris.KeyCode.ALPHA,
+                            com.flowlolo.keyboard.latin.common.Constants.NOT_A_COORDINATE,
+                            com.flowlolo.keyboard.latin.common.Constants.NOT_A_COORDINATE,
+                            false
+                        )
+                    }
                 }
             )
         }

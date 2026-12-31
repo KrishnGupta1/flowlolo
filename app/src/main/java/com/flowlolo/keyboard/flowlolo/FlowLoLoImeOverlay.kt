@@ -85,7 +85,8 @@ fun FlowLoLoImeOverlay(
     onInsertMediaUri: (Uri, String, String, String?) -> Unit = { _, _, _, _ -> },
     onSwitchVoiceOnlyUi: (Boolean) -> Unit,
     onOpenClipboard: () -> Unit = {},
-    onOpenEmoji: () -> Unit = {}
+    onOpenEmoji: () -> Unit = {},
+    onSwitchToAlpha: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -293,14 +294,18 @@ fun FlowLoLoImeOverlay(
             }
         }
 
-        // 4) Rich Searchable Emoji, Kaomoji & Animated GIF Drawer
+        // 4) Rich Searchable Emoji, Kaomoji & Animated GIF Drawer (unified with EmojiPalettesView)
         AnimatedVisibility(visible = isShowingEmojiView || ui.emojiSearchVisible) {
             UpgradedEmojiDrawer(
                 query = ui.inlineSearchQuery,
                 isCapturingTyping = ui.inlineSearchCapturing && ui.inlineSearchTarget == InlineSearchTarget.EMOJI_GIF,
+                isShowingNativeEmojiPanel = isShowingEmojiView,
                 isDarkSurface = isDarkSurface,
                 onToggleCapture = { active ->
                     runtime.setInlineSearchCapturing(active, InlineSearchTarget.EMOJI_GIF)
+                    if (active && isShowingEmojiView) {
+                        onSwitchToAlpha()
+                    }
                 },
                 onClearQuery = { runtime.updateInlineSearchQuery("") },
                 onBackspaceQuery = { runtime.backspaceInlineSearch() },
@@ -311,10 +316,22 @@ fun FlowLoLoImeOverlay(
                     onInsertMediaUri(uri, "FlowLoLo GIF", "image/gif", fallbackEmoji)
                 },
                 onOpenFullEmojiKeyboard = {
-                    runtime.hideEmojiSearch()
-                    onOpenEmoji()
+                    if (isShowingEmojiView) {
+                        runtime.setInlineSearchCapturing(true, InlineSearchTarget.EMOJI_GIF)
+                        onSwitchToAlpha()
+                    } else {
+                        runtime.hideEmojiSearch()
+                        onOpenEmoji()
+                    }
                 },
-                onClose = { runtime.hideEmojiSearch() }
+                onSwitchToQwerty = {
+                    runtime.setInlineSearchCapturing(true, InlineSearchTarget.EMOJI_GIF)
+                    if (isShowingEmojiView) onSwitchToAlpha()
+                },
+                onClose = {
+                    runtime.hideEmojiSearch()
+                    if (isShowingEmojiView) onSwitchToAlpha()
+                }
             )
         }
 
@@ -327,6 +344,7 @@ fun FlowLoLoImeOverlay(
                 isDarkSurface = isDarkSurface,
                 onToggleCapture = { active ->
                     runtime.setInlineSearchCapturing(active, InlineSearchTarget.WEB_AI)
+                    if (active) onSwitchToAlpha()
                 },
                 onBackspaceQuery = { runtime.backspaceInlineSearch() },
                 onClearQuery = { runtime.updateInlineSearchQuery("") },
