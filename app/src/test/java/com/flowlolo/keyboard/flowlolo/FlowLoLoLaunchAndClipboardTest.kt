@@ -116,8 +116,8 @@ class FlowLoLoLaunchAndClipboardTest {
     @Test
     fun buildMetadataAndDefaults_matchV250() {
         val ctx: Context = RuntimeEnvironment.getApplication()
-        assertEquals(4800, BuildConfig.VERSION_CODE)
-        assertEquals("2.5.0-flowlolo", BuildConfig.VERSION_NAME)
+        assertEquals(4801, BuildConfig.VERSION_CODE)
+        assertEquals("2.5.1-flowlolo", BuildConfig.VERSION_NAME)
         assertEquals(121, Defaults.PREF_CLIPBOARD_HISTORY_RETENTION_TIME)
         assertEquals("FlowLoLo", Defaults.PREF_SPACE_BAR_TEXT)
         assertTrue(Defaults.PREF_SHOW_EMOJI_KEY)
@@ -269,12 +269,12 @@ class FlowLoLoLaunchAndClipboardTest {
     }
 
     @Test
-    fun toolbarPinnedDefaults_andPrivacyAssets_cleanForV250() {
+    fun toolbarPinnedDefaults_andPrivacyAssets_cleanForV251() {
         val ctx: Context = RuntimeEnvironment.getApplication()
         val pinned = com.flowlolo.keyboard.latin.utils.defaultPinnedToolbarPref
         assertTrue(pinned.contains("CLIPBOARD:true"))
-        assertTrue(pinned.contains("COPY:true"))
-        assertTrue(pinned.contains("PASTE:true"))
+        assertFalse(pinned.contains("COPY:true"))
+        assertFalse(pinned.contains("PASTE:true"))
 
         assertFalse(FlowLoLoConfig.DEFAULT_PRIVACY_POLICY.contains("@gmail.com"))
         val profileJson = ctx.assets.open("agency_profile_rk.json").bufferedReader().use { it.readText() }
