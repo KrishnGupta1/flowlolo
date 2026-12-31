@@ -748,7 +748,10 @@ public class LatinIME extends InputMethodService implements
         if (hasSuggestionStripView()) {
             mSuggestionStripView.setRtl(mRichImm.getCurrentSubtype().isRtlSubtype());
         }
-        mSettings.saveSubtypeForApp(mRichImm.getCurrentSubtype(), getCurrentInputEditorInfo().packageName);
+        final EditorInfo editorInfo = getCurrentInputEditorInfo();
+        if (editorInfo != null && editorInfo.packageName != null) {
+            mSettings.saveSubtypeForApp(mRichImm.getCurrentSubtype(), editorInfo.packageName);
+        }
     }
 
     /** alias to onCurrentInputMethodSubtypeChanged with a better name, as it's also used for internal switching */
@@ -1157,7 +1160,9 @@ public class LatinIME extends InputMethodService implements
         // Without this function the inline autofill suggestions will not be visible
         mHandler.cancelResumeSuggestions();
 
-        mSuggestionStripView.setExternalSuggestionView(inlineSuggestionView, true);
+        if (mSuggestionStripView != null) {
+            mSuggestionStripView.setExternalSuggestionView(inlineSuggestionView, true);
+        }
 
         return true;
     }

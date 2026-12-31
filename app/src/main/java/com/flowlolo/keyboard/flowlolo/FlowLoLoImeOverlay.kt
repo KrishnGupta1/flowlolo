@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -29,6 +30,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.Backspace
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Draw
 import androidx.compose.material.icons.rounded.Keyboard
@@ -47,7 +49,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -80,7 +85,8 @@ fun FlowLoLoImeOverlay(
     onInsertMediaUri: (Uri, String, String, String?) -> Unit = { _, _, _, _ -> },
     onSwitchVoiceOnlyUi: (Boolean) -> Unit,
     onOpenClipboard: () -> Unit = {},
-    onOpenEmoji: () -> Unit = {}
+    onOpenEmoji: () -> Unit = {},
+    onSwitchToAlpha: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -98,9 +104,19 @@ fun FlowLoLoImeOverlay(
     val sageGreen = Color(FlowLoLoConfig.COLOR_HIGHLIGHT_GREEN)
     val listeningRed = Color(FlowLoLoConfig.COLOR_LISTENING_RED)
 
-    val isVoiceOnly = settings.voiceMode == FlowLoLoConfig.VoiceEngineMode.VOICE_ONLY
-    LaunchedEffect(isVoiceOnly) {
-        onSwitchVoiceOnlyUi(isVoiceOnly)
+    val isListeningOrProcessing = ui.phase == DictationUiPhase.LISTENING || ui.phase == DictationUiPhase.PROCESSING
+    var keepKeyboardDuringVoice by remember { mutableStateOf(false) }
+    LaunchedEffect(ui.phase) {
+        if (ui.phase == DictationUiPhase.IDLE || ui.phase == DictationUiPhase.ERROR) {
+            keepKeyboardDuringVoice = false
+        }
+    }
+    val showVoiceDock = !ui.isPasswordRestricted && !ui.drawPadVisible && !searchUi.visible && !isShowingEmojiView && (
+        settings.voiceMode == FlowLoLoConfig.VoiceEngineMode.VOICE_ONLY ||
+            (isListeningOrProcessing && !keepKeyboardDuringVoice)
+        )
+    LaunchedEffect(showVoiceDock) {
+        onSwitchVoiceOnlyUi(showVoiceDock)
     }
 
     Column(
@@ -183,7 +199,7 @@ fun FlowLoLoImeOverlay(
                         runCatching {
                             val i = Intent(context, FlowLoLoHomeActivity::class.java).apply {
                                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                putExtra("open_tab", if (activeError.contains("key", ignoreCase = true)) "settings" else "voice")
+                                putExtra("tab", "voice")
                             }
                             context.startActivity(i)
                         }
@@ -199,32 +215,35 @@ fun FlowLoLoImeOverlay(
                         .clickable { runtime.clearBanners() }
                 )
             }
-        } else if (!ui.statusBanner.isNullOrBlank()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 3.dp)
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(sageGreen.copy(alpha = 0.14f))
-                    .padding(horizontal = 9.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = sageGreen, modifier = Modifier.size(13.dp))
-                Spacer(Modifier.width(5.dp))
-                Text(
-                    ui.statusBanner!!,
-                    color = textPrimary,
-                    fontSize = 11.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                Icon(
-                    Icons.Rounded.Close,
-                    contentDescription = "Clear",
-                    tint = textMuted,
-                    modifier = Modifier.size(15.dp).clickable { runtime.clearBanners() }
-                )
+        } else {
+            val statusMsg = ui.statusBanner
+            if (!statusMsg.isNullOrBlank()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 3.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(sageGreen.copy(alpha = 0.14f))
+                        .padding(horizontal = 9.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = sageGreen, modifier = Modifier.size(13.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        statusMsg,
+                        color = textPrimary,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Icon(
+                        Icons.Rounded.Close,
+                        contentDescription = "Clear",
+                        tint = textMuted,
+                        modifier = Modifier.size(15.dp).clickable { runtime.clearBanners() }
+                    )
+                }
             }
         }
 
@@ -275,14 +294,18 @@ fun FlowLoLoImeOverlay(
             }
         }
 
-        // 4) Rich Searchable Emoji, Kaomoji & Animated GIF Drawer
+        // 4) Rich Searchable Emoji, Kaomoji & Animated GIF Drawer (unified with EmojiPalettesView)
         AnimatedVisibility(visible = isShowingEmojiView || ui.emojiSearchVisible) {
             UpgradedEmojiDrawer(
                 query = ui.inlineSearchQuery,
                 isCapturingTyping = ui.inlineSearchCapturing && ui.inlineSearchTarget == InlineSearchTarget.EMOJI_GIF,
+                isShowingNativeEmojiPanel = isShowingEmojiView,
                 isDarkSurface = isDarkSurface,
                 onToggleCapture = { active ->
                     runtime.setInlineSearchCapturing(active, InlineSearchTarget.EMOJI_GIF)
+                    if (active && isShowingEmojiView) {
+                        onSwitchToAlpha()
+                    }
                 },
                 onClearQuery = { runtime.updateInlineSearchQuery("") },
                 onBackspaceQuery = { runtime.backspaceInlineSearch() },
@@ -293,10 +316,22 @@ fun FlowLoLoImeOverlay(
                     onInsertMediaUri(uri, "FlowLoLo GIF", "image/gif", fallbackEmoji)
                 },
                 onOpenFullEmojiKeyboard = {
-                    runtime.hideEmojiSearch()
-                    onOpenEmoji()
+                    if (isShowingEmojiView) {
+                        runtime.setInlineSearchCapturing(true, InlineSearchTarget.EMOJI_GIF)
+                        onSwitchToAlpha()
+                    } else {
+                        runtime.hideEmojiSearch()
+                        onOpenEmoji()
+                    }
                 },
-                onClose = { runtime.hideEmojiSearch() }
+                onSwitchToQwerty = {
+                    runtime.setInlineSearchCapturing(true, InlineSearchTarget.EMOJI_GIF)
+                    if (isShowingEmojiView) onSwitchToAlpha()
+                },
+                onClose = {
+                    runtime.hideEmojiSearch()
+                    if (isShowingEmojiView) onSwitchToAlpha()
+                }
             )
         }
 
@@ -309,6 +344,7 @@ fun FlowLoLoImeOverlay(
                 isDarkSurface = isDarkSurface,
                 onToggleCapture = { active ->
                     runtime.setInlineSearchCapturing(active, InlineSearchTarget.WEB_AI)
+                    if (active) onSwitchToAlpha()
                 },
                 onBackspaceQuery = { runtime.backspaceInlineSearch() },
                 onClearQuery = { runtime.updateInlineSearchQuery("") },
@@ -369,8 +405,8 @@ fun FlowLoLoImeOverlay(
             )
         }
 
-        // 6) Active Listening / Processing Panel (isolated waveform/timer flows)
-        AnimatedVisibility(visible = ui.phase == DictationUiPhase.LISTENING || ui.phase == DictationUiPhase.PROCESSING) {
+        // 6) Compact Listening strip when user explicitly keeps QWERTY visible during dictation
+        AnimatedVisibility(visible = !showVoiceDock && isListeningOrProcessing) {
             ListeningPanelInline(
                 phase = ui.phase,
                 partialText = ui.livePartialText,
@@ -388,13 +424,15 @@ fun FlowLoLoImeOverlay(
             )
         }
 
-        // 7) Voice-Only Mode Dock (when user toggles Voice-Only in Quick Drawer)
-        if (isVoiceOnly) {
+        // 7) Full Voice View replacing QWERTY keys when Mic is active or Voice-Only is selected
+        if (showVoiceDock) {
             VoiceOnlyDock(
                 phase = ui.phase,
                 partialText = ui.livePartialText,
-                speakInLabel = shortSpeakInLabel(settings.speakIn),
+                settings = settings,
                 activeSttLabel = ui.activeSttLabel,
+                audioLevelFlow = runtime.audioLevelFlow,
+                elapsedSecondsFlow = runtime.elapsedSecondsFlow,
                 surfaceCard = surfaceCard,
                 subtleCard = subtleCard,
                 borderCol = borderCol,
@@ -402,19 +440,40 @@ fun FlowLoLoImeOverlay(
                 textMuted = textMuted,
                 violet = violet,
                 listeningRed = listeningRed,
-                onCycleLanguage = {
+                onSelectTone = { style, fixGrammar ->
+                    scope.launch {
+                        FlowLoLoPrefs.update(context) { it.copy(voiceStyle = style, fixGrammarAsISpeak = fixGrammar) }
+                    }
+                },
+                onCycleSpeakIn = {
                     val order = listOf(
                         FlowLoLoConfig.SpeakIn.AUTO,
-                        FlowLoLoConfig.SpeakIn.ENGLISH,
-                        FlowLoLoConfig.SpeakIn.HINDI
+                        FlowLoLoConfig.SpeakIn.HINDI,
+                        FlowLoLoConfig.SpeakIn.ENGLISH
                     )
                     val next = order[(order.indexOf(settings.speakIn).coerceAtLeast(0) + 1) % order.size]
                     scope.launch { FlowLoLoPrefs.update(context) { it.copy(speakIn = next) } }
                 },
-                onMicTap = { runtime.onMicTapped() },
-                onSwitchToKeyboard = {
-                    scope.launch { FlowLoLoPrefs.update(context) { it.copy(voiceMode = FlowLoLoConfig.VoiceEngineMode.VOICE_TO_TEXT) } }
+                onCycleWriteAs = {
+                    val order = listOf(
+                        FlowLoLoConfig.WriteAs.EXACTLY_AS_SPOKEN,
+                        FlowLoLoConfig.WriteAs.DEVANAGARI,
+                        FlowLoLoConfig.WriteAs.HINGLISH_ROMAN,
+                        FlowLoLoConfig.WriteAs.ENGLISH_TRANSLATE
+                    )
+                    val next = order[(order.indexOf(settings.writeAs).coerceAtLeast(0) + 1) % order.size]
+                    scope.launch { FlowLoLoPrefs.update(context) { it.copy(writeAs = next) } }
                 },
+                onMicTap = { runtime.onAiMicTapped() },
+                onDoneTap = { runtime.stopAndProcessCapture() },
+                onCancelTap = { runtime.cancelActiveWork() },
+                onSwitchToKeyboard = {
+                    keepKeyboardDuringVoice = true
+                    if (settings.voiceMode == FlowLoLoConfig.VoiceEngineMode.VOICE_ONLY) {
+                        scope.launch { FlowLoLoPrefs.update(context) { it.copy(voiceMode = FlowLoLoConfig.VoiceEngineMode.VOICE_TO_TEXT) } }
+                    }
+                },
+                onDeleteChar = { runtime.deleteInAppCharOrSelection() },
                 onOpenClipboard = onOpenClipboard,
                 onSpaceTap = { onInsertEmoji(" ") },
                 onEnterTap = { onInsertEmoji("\n") }
@@ -763,8 +822,10 @@ private fun ListeningPanelInline(
 private fun VoiceOnlyDock(
     phase: DictationUiPhase,
     partialText: String,
-    speakInLabel: String,
+    settings: FlowLoLoSettings,
     activeSttLabel: String,
+    audioLevelFlow: kotlinx.coroutines.flow.StateFlow<Float>,
+    elapsedSecondsFlow: kotlinx.coroutines.flow.StateFlow<Int>,
     surfaceCard: Color,
     subtleCard: Color,
     borderCol: Color,
@@ -772,127 +833,309 @@ private fun VoiceOnlyDock(
     textMuted: Color,
     violet: Color,
     listeningRed: Color,
-    onCycleLanguage: () -> Unit,
+    onSelectTone: (FlowLoLoConfig.VoiceStyle, Boolean) -> Unit,
+    onCycleSpeakIn: () -> Unit,
+    onCycleWriteAs: () -> Unit,
     onMicTap: () -> Unit,
+    onDoneTap: () -> Unit,
+    onCancelTap: () -> Unit,
     onSwitchToKeyboard: () -> Unit,
+    onDeleteChar: () -> Unit,
     onOpenClipboard: () -> Unit,
     onSpaceTap: () -> Unit,
     onEnterTap: () -> Unit
 ) {
+    val audioLevel by audioLevelFlow.collectAsState()
+    val sec by elapsedSecondsFlow.collectAsState()
+    val isListening = phase == DictationUiPhase.LISTENING
+    val isProcessing = phase == DictationUiPhase.PROCESSING
+    val timerTxt = "%d:%02d".format(sec / 60, sec % 60)
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .defaultMinSize(minHeight = 205.dp)
             .clip(RoundedCornerShape(16.dp))
             .background(surfaceCard)
             .border(1.dp, borderCol, RoundedCornerShape(16.dp))
-            .padding(12.dp),
+            .padding(horizontal = 10.dp, vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        // Header: Status/Timer | Cancel | Done ✓
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(subtleCard)
-                    .clickable { onSwitchToKeyboard() }
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(Icons.Rounded.Keyboard, contentDescription = null, tint = textPrimary, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("ABC Keys", color = textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-            }
-
-            Text(
-                text = "$activeSttLabel · $speakInLabel",
-                color = textMuted,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(subtleCard)
-                    .clickable { onCycleLanguage() }
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
-            )
-
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(subtleCard)
-                    .clickable { onOpenClipboard() }
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
-            ) {
-                Text("Clip 📋", color = textPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(if (isListening) listeningRed else violet)
+            )
+            Text(
+                text = when {
+                    isProcessing -> "Cleaning up…"
+                    isListening -> "${activeSttLabel.ifBlank { "Voice" }} · $timerTxt"
+                    else -> "${activeSttLabel.ifBlank { "Voice" }} Ready"
+                },
+                color = textPrimary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            if (isListening || isProcessing) {
+                ActionPillText(
+                    text = "Cancel",
+                    bg = subtleCard,
+                    fg = textPrimary,
+                    onClick = onCancelTap
+                )
+            }
+            if (isListening) {
+                ActionPillText(
+                    text = "Done ✓",
+                    bg = violet,
+                    fg = Color.White,
+                    onClick = onDoneTap
+                )
+            } else {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(subtleCard)
+                        .clickable { onSwitchToKeyboard() }
+                        .padding(horizontal = 9.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Rounded.Keyboard, contentDescription = null, tint = textPrimary, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Keys", color = textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold, softWrap = false)
+                }
             }
         }
 
-        if (partialText.isNotBlank()) {
-            Text(
-                text = partialText,
-                color = textPrimary,
-                fontSize = 14.sp,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(subtleCard)
-                    .padding(10.dp)
-            )
-        } else {
-            Text(
-                text = if (phase == DictationUiPhase.LISTENING) "Listening… speak naturally" else "Tap the mic below to dictate in Hindi, Hinglish or English",
-                color = textMuted,
-                fontSize = 12.sp
-            )
-        }
-
-        val isListening = phase == DictationUiPhase.LISTENING
-        Box(
-            modifier = Modifier
-                .size(64.dp)
-                .clip(CircleShape)
-                .background(if (isListening) listeningRed else violet)
-                .clickable { onMicTap() },
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                if (isListening) Icons.Rounded.Stop else Icons.Rounded.Mic,
-                contentDescription = "Voice Only Mic",
-                tint = Color.White,
-                modifier = Modifier.size(32.dp)
-            )
-        }
-
+        // Direct Tone row (Exact / Natural / Casual / Formal) right inside Voice View
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
+            listOf(
+                Triple("Exact", settings.voiceStyle, false),
+                Triple("Natural", FlowLoLoConfig.VoiceStyle.NEUTRAL, true),
+                Triple("Casual", FlowLoLoConfig.VoiceStyle.CASUAL, true),
+                Triple("Formal", FlowLoLoConfig.VoiceStyle.FORMAL, true)
+            ).forEach { (label, style, fixGram) ->
+                val selected = if (!fixGram) !settings.fixGrammarAsISpeak else (settings.fixGrammarAsISpeak && settings.voiceStyle == style)
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(if (selected) violet else subtleCard)
+                        .clickable { onSelectTone(style, fixGram) }
+                        .padding(vertical = 6.dp, horizontal = 4.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = label,
+                        color = if (selected) Color.White else textPrimary,
+                        fontSize = 11.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+        }
+
+        // Direct Speak-In & Write-As selector row
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val speakLabel = "Speak: ${shortSpeakInLabel(settings.speakIn)}"
+            val writeLabel = "Write: " + when (settings.writeAs) {
+                FlowLoLoConfig.WriteAs.EXACTLY_AS_SPOKEN -> "Mixed"
+                FlowLoLoConfig.WriteAs.DEVANAGARI -> "हिंदी"
+                FlowLoLoConfig.WriteAs.HINGLISH_ROMAN -> "Hinglish"
+                FlowLoLoConfig.WriteAs.ENGLISH_TRANSLATE -> "English"
+            }
             Box(
                 modifier = Modifier
                     .weight(1f)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(subtleCard)
+                    .clickable { onCycleSpeakIn() }
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = speakLabel,
+                    color = textMuted,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(subtleCard)
+                    .clickable { onCycleWriteAs() }
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = writeLabel,
+                    color = textPrimary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        }
+
+        // Live GPU Waveform + Partial Preview Box
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(11.dp))
+                .background(subtleCard)
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            if (isListening) {
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(22.dp)
+                ) {
+                    val barCount = 18
+                    val gap = 4.dp.toPx()
+                    val barW = ((size.width - gap * (barCount - 1)) / barCount).coerceAtLeast(3f)
+                    val weights = floatArrayOf(0.25f, 0.42f, 0.65f, 0.85f, 0.55f, 0.95f, 0.72f, 1.0f, 0.82f, 0.92f, 0.60f, 0.88f, 0.50f, 0.75f, 0.82f, 0.62f, 0.40f, 0.28f)
+                    for (i in 0 until barCount) {
+                        val norm = (0.18f + audioLevel * 0.82f * weights[i]).coerceIn(0.18f, 1f)
+                        val barH = size.height * norm
+                        val top = (size.height - barH) / 2f
+                        val left = i * (barW + gap)
+                        drawRoundRect(
+                            color = violet.copy(alpha = 0.55f + 0.45f * norm),
+                            topLeft = Offset(left, top),
+                            size = Size(barW, barH),
+                            cornerRadius = CornerRadius(barW / 2f, barW / 2f)
+                        )
+                    }
+                }
+            }
+            Text(
+                text = when {
+                    partialText.isNotBlank() -> partialText
+                    isListening -> "Keep speaking — tap Done ✓ when you want it inserted"
+                    isProcessing -> "Finishing and polishing your words…"
+                    else -> "Tap the mic below to speak Hindi, Hinglish or English"
+                },
+                color = if (partialText.isNotBlank()) textPrimary else textMuted,
+                fontSize = 12.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        // Bottom Controls Row: Keys | Backspace | [Big Mic/Stop] | Space | Enter | Clip
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .height(44.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(subtleCard)
-                    .clickable { onSpaceTap() }
-                    .padding(vertical = 8.dp),
+                    .clickable { onSwitchToKeyboard() }
+                    .padding(horizontal = 10.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Rounded.Keyboard, contentDescription = "Show Keyboard", tint = textPrimary, modifier = Modifier.size(18.dp))
+            }
+
+            Box(
+                modifier = Modifier
+                    .height(44.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(subtleCard)
+                    .clickable { onDeleteChar() }
+                    .padding(horizontal = 10.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Rounded.Backspace, contentDescription = "Backspace", tint = textPrimary, modifier = Modifier.size(17.dp))
+            }
+
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(44.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(subtleCard)
+                    .clickable { onSpaceTap() },
                 contentAlignment = Alignment.Center
             ) {
                 Text("Space", color = textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
             }
+
             Box(
                 modifier = Modifier
-                    .weight(1f)
+                    .size(54.dp)
+                    .clip(CircleShape)
+                    .background(if (isListening) listeningRed else violet)
+                    .clickable(enabled = !isProcessing) {
+                        if (isListening) onDoneTap() else onMicTap()
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = when {
+                        isListening -> Icons.Rounded.Stop
+                        isProcessing -> Icons.Rounded.AutoAwesome
+                        else -> Icons.Rounded.Mic
+                    },
+                    contentDescription = if (isListening) "Done & Insert" else "Start Dictation",
+                    tint = Color.White,
+                    modifier = Modifier.size(26.dp)
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .height(44.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(subtleCard)
+                    .clickable { onOpenClipboard() }
+                    .padding(horizontal = 10.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("Clip", color = textPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, softWrap = false)
+            }
+
+            Box(
+                modifier = Modifier
+                    .height(44.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(violet.copy(alpha = 0.16f))
                     .clickable { onEnterTap() }
-                    .padding(vertical = 8.dp),
+                    .padding(horizontal = 12.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Text("Enter ↵", color = violet, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text("↵", color = violet, fontSize = 15.sp, fontWeight = FontWeight.Bold)
             }
         }
     }

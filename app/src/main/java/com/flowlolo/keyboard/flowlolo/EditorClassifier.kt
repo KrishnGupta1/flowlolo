@@ -22,7 +22,8 @@ data class EditorClassification(
     val noMicAllowed: Boolean,
     val isWebViewOrBrowser: Boolean,
     val category: EditorCategory,
-    val appContextHint: String
+    val appContextHint: String,
+    val isNumericOrPhoneField: Boolean = false
 )
 
 /**
@@ -66,6 +67,10 @@ object EditorClassifier {
             else -> false
         }
 
+        val isNumericOrPhone = inputClass == InputType.TYPE_CLASS_NUMBER ||
+            inputClass == InputType.TYPE_CLASS_PHONE ||
+            inputClass == InputType.TYPE_CLASS_DATETIME
+
         val noMicAllowed = isMaskedPassword
 
         val noLearningFlag = (imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0
@@ -94,7 +99,8 @@ object EditorClassifier {
             noMicAllowed = noMicAllowed,
             isWebViewOrBrowser = isWebView,
             category = category,
-            appContextHint = hint
+            appContextHint = hint,
+            isNumericOrPhoneField = isNumericOrPhone
         )
     }
 
@@ -148,8 +154,12 @@ object SafeInputConnection {
     }
 
     fun commitDictatedText(ic: InputConnection?, text: String) {
-        if (ic == null || text.isBlank()) return
-        runCatching {
+        commitDictatedTextWithResult(ic, text)
+    }
+
+    fun commitDictatedTextWithResult(ic: InputConnection?, text: String): Boolean {
+        if (ic == null || text.isBlank()) return false
+        return runCatching {
             ic.beginBatchEdit()
             ic.finishComposingText()
             val before = ic.getTextBeforeCursor(4, 0)?.toString().orEmpty()
@@ -160,9 +170,10 @@ object SafeInputConnection {
                 before.last() !in charArrayOf('(', '[', '{', '"', '\'', '\n') &&
                 (firstChar != null && firstChar !in charArrayOf('.', ',', '!', '?', ':', ';', ')', ']', '}'))
             val payload = if (needsLeadingSpace) " $clean" else clean
-            ic.commitText(payload, 1)
+            val ok = ic.commitText(payload, 1)
             ic.endBatchEdit()
-        }
+            ok
+        }.getOrDefault(false)
     }
 
     fun replaceSelectionOrBeforeCursor(

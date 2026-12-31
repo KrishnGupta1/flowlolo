@@ -749,11 +749,13 @@ public final class InputLogic {
                 // is being handled in {@link KeyboardState#onEvent(Event,int)}.
                 // If disabled, current clipboard content is committed.
                 if (!sv.mClipboardHistoryEnabled) {
-                    paste(mLatinIME.getCurrentInputEditorInfo().packageName);
+                    final android.view.inputmethod.EditorInfo ei = mLatinIME.getCurrentInputEditorInfo();
+                    paste(ei != null && ei.packageName != null ? ei.packageName : "");
                 }
                 break;
             case KeyCode.CLIPBOARD_PASTE:
-                paste(mLatinIME.getCurrentInputEditorInfo().packageName);
+                final android.view.inputmethod.EditorInfo pasteEi = mLatinIME.getCurrentInputEditorInfo();
+                paste(pasteEi != null && pasteEi.packageName != null ? pasteEi.packageName : "");
                 break;
             case KeyCode.SHIFT_ENTER:
                 // todo: try using sendDownUpKeyEventWithMetaState() and remove the key code maybe
@@ -786,13 +788,16 @@ public final class InputLogic {
                 mLatinIME.getClipboardHistoryManager().clearHistory();
                 break;
             case KeyCode.CLIPBOARD_CUT:
-                if (mConnection.hasSelection()) {
+                if (mConnection.cutText()) {
+                    inputTransaction.setDidAffectContents();
+                } else if (mConnection.hasSelection()) {
                     mConnection.copyText(true);
-                    // fake delete keypress to remove the text
                     final Event backspaceEvent = Event.createSoftwareKeypressEvent(KeyCode.DELETE, 0,
                             event.getX(), event.getY(), event.isKeyRepeat());
-                    handleBackspaceEvent(backspaceEvent, inputTransaction, false); // todo: this is unlearning the word (we should reconsider this anyway)
+                    handleBackspaceEvent(backspaceEvent, inputTransaction, false);
                     inputTransaction.setDidAffectContents();
+                } else {
+                    KeyboardSwitcher.getInstance().showToast("Select text to cut", true);
                 }
                 break;
             case KeyCode.WORD_LEFT:
@@ -2634,13 +2639,16 @@ public final class InputLogic {
     private void paste(String packageName) {
         // some apps ignore KeyEvent.KEYCODE_PASTE, other apps ignore CRTL+V
         // we try to deal with this by committing the text if the clipboard content is simply text,
-        // and use KeyEvent.KEYCODE_PASTE otherwise except for apps that are known to ignore it
+        // and use context menu paste / KeyEvent.KEYCODE_PASTE otherwise except for apps that are known to ignore it
         String primaryClip = mLatinIME.getClipboardHistoryManager().getPrimaryClipIfText();
         if (primaryClip != null) {
             mConnection.commitText(primaryClip, 1);
             return;
         }
         Log.d(TAG, "pasting non-text content");
+        if (mConnection.pasteFromContextMenu()) {
+            return;
+        }
         if (AppWorkarounds.INSTANCE.doesntCareAboutKeycodePaste(packageName) || Build.VERSION.SDK_INT < Build.VERSION_CODES.N)
             sendDownUpKeyEventWithMetaState(KeyEvent.KEYCODE_V, KeyEvent.META_CTRL_ON);
         else sendDownUpKeyEvent(KeyEvent.KEYCODE_PASTE);

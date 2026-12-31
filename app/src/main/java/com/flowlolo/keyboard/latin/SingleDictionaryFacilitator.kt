@@ -41,14 +41,15 @@ class SingleDictionaryFacilitator(private val dict: Dictionary) : DictionaryFaci
 
     // this will not work from spell checker if used together with a different keyboard app
     fun getSuggestions(word: String): SuggestionResults {
-        val suggestionResults = getSuggestionResults(
+        val kb = KeyboardSwitcher.getInstance().keyboard
+            ?: return SuggestionResults(SuggestedWords.MAX_SUGGESTIONS, NgramContext.getEmptyPrevWordsContext(0), false)
+        return getSuggestionResults(
             ComposedData.createForWord(word),
             NgramContext.getEmptyPrevWordsContext(0),
-            KeyboardSwitcher.getInstance().keyboard!!, // looks like actual keyboard doesn't matter (composed data doesn't contain coordinates)
+            kb, // looks like actual keyboard doesn't matter (composed data doesn't contain coordinates)
             SettingsValuesForSuggestion(false, false),
             Suggest.SESSION_ID_TYPING, InputStyle.TYPING
         )
-        return suggestionResults
     }
 
     override fun getSuggestionResults(

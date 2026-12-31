@@ -6,8 +6,8 @@
     <dimen name="flowlolo_key_gap_v">6dp</dimen>
     <dimen name="flowlolo_toolbar_height">44dp</dimen>
     <dimen name="flowlolo_suggestion_height">34dp</dimen>
-    <dimen name="flowlolo_height_compact">270dp</dimen>
-    <dimen name="flowlolo_height_normal">300dp</dimen>
-    <dimen name="flowlolo_height_large">330dp</dimen>
+    <dimen name="flowlolo_height_compact">240dp</dimen>
+    <dimen name="flowlolo_height_normal">270dp</dimen>
+    <dimen name="flowlolo_height_large">320dp</dimen>
     <dimen name="flowlolo_min_touch">48dp</dimen>
 </resources>

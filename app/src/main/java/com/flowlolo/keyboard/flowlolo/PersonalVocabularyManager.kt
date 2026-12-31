@@ -26,12 +26,10 @@ data class LearnedCorrection(
 
 @Serializable
 data class PersonalVocabularyData(
-    val boostWords: List<String> = listOf("FlowLoLo", "RK Influventa Media", "Krishn", "Riya"),
+    val boostWords: List<String> = listOf("FlowLoLo"),
     val mappings: List<TermMapping> = listOf(
         TermMapping("flow low low", "FlowLoLo"),
-        TermMapping("flow lolo", "FlowLoLo"),
-        TermMapping("rk influencer", "RK Influventa Media"),
-        TermMapping("krishna gupta", "Krishn Gupta")
+        TermMapping("flow lolo", "FlowLoLo")
     ),
     val learned: List<LearnedCorrection> = emptyList()
 )

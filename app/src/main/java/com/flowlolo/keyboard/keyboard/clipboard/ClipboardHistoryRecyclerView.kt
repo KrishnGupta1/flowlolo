@@ -23,13 +23,16 @@ class ClipboardHistoryRecyclerView @JvmOverloads constructor(
     private val touchHelper = ItemTouchHelper(object : ItemTouchHelper.SimpleCallback(0, ItemTouchHelper.LEFT) {
         override fun onMove(recyclerView: RecyclerView, viewHolder: ViewHolder, target: ViewHolder) = false
         override fun getSwipeDirs(recyclerView: RecyclerView, viewHolder: ViewHolder): Int {
-            if (historyManager?.canRemove(viewHolder.absoluteAdapterPosition) == false)
-                return 0 // block swipe for pinned items
+            val pos = viewHolder.bindingAdapterPosition
+            if (pos == NO_POSITION || historyManager?.canRemove(pos) == false)
+                return 0 // block swipe for pinned items or detached holders
             return super.getSwipeDirs(recyclerView, viewHolder)
         }
         override fun onSwiped(viewHolder: ViewHolder, dir: Int) {
-            historyManager?.removeEntry(viewHolder.absoluteAdapterPosition)
-            adapter?.notifyItemRemoved(viewHolder.absoluteAdapterPosition)
+            val pos = viewHolder.bindingAdapterPosition
+            if (pos == NO_POSITION) return
+            historyManager?.removeEntry(pos)
+            adapter?.notifyItemRemoved(pos)
         }
     }).attachToRecyclerView(this)
 
@@ -52,13 +55,13 @@ class ClipboardHistoryRecyclerView @JvmOverloads constructor(
     }
 
     private fun checkAdapterContentChange() {
-        if (placeholderView == null) return
+        val placeholder = placeholderView ?: return
         val adapterIsEmpty = adapter == null || adapter?.itemCount == 0
         if (isVisible && adapterIsEmpty) {
-            placeholderView!!.visibility = VISIBLE
+            placeholder.visibility = VISIBLE
             visibility = INVISIBLE
         } else if (isInvisible && !adapterIsEmpty) {
-            placeholderView!!.visibility = INVISIBLE
+            placeholder.visibility = INVISIBLE
             visibility = VISIBLE
         }
     }

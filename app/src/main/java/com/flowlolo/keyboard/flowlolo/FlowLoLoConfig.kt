@@ -28,7 +28,7 @@ object FlowLoLoConfig {
 
     const val HEIGHT_COMPACT_DP = 240
     const val HEIGHT_NORMAL_DP = 270 // SwiftKey-proportioned compact default
-    const val HEIGHT_LARGE_DP = 305
+    const val HEIGHT_LARGE_DP = 320
 
     enum class TtsVoiceGender(val label: String) {
         FEMALE("Female (Natural)"),

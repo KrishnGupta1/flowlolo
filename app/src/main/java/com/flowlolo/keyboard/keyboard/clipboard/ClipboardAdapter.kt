@@ -107,17 +107,20 @@ class ClipboardAdapter(
         @SuppressLint("ClickableViewAccessibility")
         override fun onTouch(view: View, event: MotionEvent): Boolean {
             if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-                keyEventListener.onKeyDown(view.tag as Long)
+                val clipId = view.tag as? Long ?: return false
+                keyEventListener.onKeyDown(clipId)
             }
             return false
         }
 
         override fun onClick(view: View) {
-            keyEventListener.onKeyUp(view.tag as Long)
+            val clipId = view.tag as? Long ?: return
+            keyEventListener.onKeyUp(clipId)
         }
 
         override fun onLongClick(view: View): Boolean {
-            clipboardHistoryManager?.toggleClipPinned(view.tag as Long)
+            val clipId = view.tag as? Long ?: return false
+            clipboardHistoryManager?.toggleClipPinned(clipId)
             return true
         }
     }

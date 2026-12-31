@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -30,11 +31,13 @@ import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -93,6 +96,7 @@ fun FlowLoLoSettingsTab(
     val liveCatalog by LiveModelRegistry.catalog.collectAsState()
     var refreshingModels by remember { mutableStateOf(false) }
     var privacyExpanded by remember { mutableStateOf(false) }
+    var clipboardVaultExpanded by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         if (liveCatalog.lastRefreshedMs == 0L) {
@@ -113,6 +117,59 @@ fun FlowLoLoSettingsTab(
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // Primary direct access to full Keyboard Settings (Languages, Layouts, Gestures, Advanced) & Clipboard Vault
+        Card(
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f), RoundedCornerShape(18.dp))
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Icon(Icons.Rounded.Settings, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Keyboard Preferences", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        Text(
+                            "Languages, key layout, theme, glide typing, clipboard & advanced options",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            runCatching {
+                                context.startActivity(Intent(context, SettingsActivity::class.java))
+                            }
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                    ) {
+                        Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("All Keyboard Settings", fontSize = 12.sp, maxLines = 1, softWrap = false)
+                    }
+                    OutlinedButton(
+                        onClick = { clipboardVaultExpanded = !clipboardVaultExpanded },
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Icon(Icons.Rounded.ContentPaste, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Clipboard", fontSize = 12.sp, maxLines = 1, softWrap = false)
+                    }
+                }
+                AnimatedVisibility(visible = clipboardVaultExpanded) {
+                    FlowLoLoClipboardCard()
+                }
+            }
+        }
+
         // 0) Live Model Catalog & Quick Guide
         Card(
             shape = RoundedCornerShape(18.dp),
@@ -149,7 +206,9 @@ fun FlowLoLoSettingsTab(
                             Toast.makeText(context, snap.statusNote, Toast.LENGTH_SHORT).show()
                         }
                     },
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
                 ) {
                     Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
@@ -414,10 +473,13 @@ fun FlowLoLoSettingsTab(
                     SettingChoiceChip("${h.label} (${h.heightDp}dp)", settings.heightPreset == h) {
                         scope.launch {
                             FlowLoLoPrefs.update(context) { it.copy(heightPreset = h) }
-                            val scale = h.heightDp.toFloat() / 270f
+                            val portraitScale = h.heightDp.toFloat() / FlowLoLoConfig.HEIGHT_NORMAL_DP.toFloat()
+                            val landscapeScale = portraitScale.coerceAtMost(1.08f)
                             context.prefs().edit {
-                                putFloat(createPrefKeyForBooleanSettings(Settings.PREF_KEYBOARD_HEIGHT_SCALE_PREFIX, 0, 2), scale)
-                                putFloat(createPrefKeyForBooleanSettings(Settings.PREF_KEYBOARD_HEIGHT_SCALE_PREFIX, 2, 2), scale)
+                                putFloat(createPrefKeyForBooleanSettings(Settings.PREF_KEYBOARD_HEIGHT_SCALE_PREFIX, 0, 2), portraitScale)
+                                putFloat(createPrefKeyForBooleanSettings(Settings.PREF_KEYBOARD_HEIGHT_SCALE_PREFIX, 1, 2), landscapeScale)
+                                putFloat(createPrefKeyForBooleanSettings(Settings.PREF_KEYBOARD_HEIGHT_SCALE_PREFIX, 2, 2), portraitScale)
+                                putFloat(createPrefKeyForBooleanSettings(Settings.PREF_KEYBOARD_HEIGHT_SCALE_PREFIX, 3, 2), landscapeScale)
                             }
                             KeyboardSwitcher.getInstance().setThemeNeedsReload()
                         }

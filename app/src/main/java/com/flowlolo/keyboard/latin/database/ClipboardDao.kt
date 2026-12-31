@@ -145,20 +145,20 @@ class ClipboardDao private constructor(private val db: Database) {
         db.writableDatabase.update(TABLE, cv, "$COLUMN_ID = ${entry.id}", null)
     }
 
-    fun isPinned(index: Int) = cache[index].isPinned
+    fun isPinned(index: Int): Boolean = synchronized(this) { cache.getOrNull(index)?.isPinned == true }
 
-    fun getAt(index: Int) = cache[index]
+    fun getAt(index: Int): ClipboardHistoryEntry? = synchronized(this) { cache.getOrNull(index) }
 
-    fun get(id: Long) = cache.first { it.id == id }
+    fun get(id: Long): ClipboardHistoryEntry? = synchronized(this) { cache.firstOrNull { it.id == id } }
 
-    fun getAll(): List<ClipboardHistoryEntry> = cache
+    fun getAll(): List<ClipboardHistoryEntry> = synchronized(this) { cache.toList() }
 
-    fun count() = cache.size
+    fun count(): Int = synchronized(this) { cache.size }
 
-    fun sort() = cache.sort()
+    fun sort() = synchronized(this) { cache.sort() }
 
     fun togglePinned(id: Long) = synchronized(this) {
-        val entry = cache.first { it.id == id }
+        val entry = cache.firstOrNull { it.id == id } ?: return@synchronized
         entry.isPinned = !entry.isPinned
         entry.timeStamp = System.currentTimeMillis()
         if (listener != null) {
@@ -176,8 +176,9 @@ class ClipboardDao private constructor(private val db: Database) {
     }
 
     // RecyclerView initiates this, so we don't call listener (or we'll get an IndexOutOfRangeException from RecyclerView)
-    fun deleteClipAt(index: Int) {
-        delete(listOf(cache[index]))
+    fun deleteClipAt(index: Int) = synchronized(this) {
+        val entry = cache.getOrNull(index) ?: return@synchronized
+        delete(listOf(entry))
     }
 
     fun deleteClipById(id: Long) = synchronized(this) {
@@ -202,26 +203,27 @@ class ClipboardDao private constructor(private val db: Database) {
         val retentionTime = Settings.getValues()?.mClipboardHistoryRetentionTime ?: 121L
         if (retentionTime > 120) return
         val minTime = System.currentTimeMillis() - retentionTime * 60 * 1000L
-        val toRemove = cache.filter { it.timeStamp < minTime && !it.isPinned }
+        val toRemove = synchronized(this) { cache.filter { it.timeStamp < minTime && !it.isPinned } }
         delete(toRemove)
     }
 
-    fun clearNonPinned() {
+    fun clearNonPinned() = synchronized(this) {
         val indicesToRemove = mutableListOf<Int>()
         cache.forEachIndexed { idx, clip ->
             if (!clip.isPinned)
                 indicesToRemove.add(idx)
         }
         if (indicesToRemove.isEmpty())
-            return // nothing to remove
+            return@synchronized // nothing to remove
         delete(cache.filter { !it.isPinned })
         listener?.onClipsRemoved(indicesToRemove[0], indicesToRemove.size)
     }
 
-    fun clear() {
-        if (count() == 0) return
+    fun clear() = synchronized(this) {
+        val removedCount = cache.size
+        if (removedCount == 0) return@synchronized
         cache.clear()
-        listener?.onClipsRemoved(0, count())
+        listener?.onClipsRemoved(0, removedCount)
         db.writableDatabase.delete(TABLE, null, null)
     }
 
@@ -237,7 +239,7 @@ class ClipboardDao private constructor(private val db: Database) {
         val enames = entries.mapTo(HashSet()) { it.filename }
 
         val filesToRemove = files.filter { it.name !in enames }
-        val entriesToRemove = entries.filter { it.filename!! !in fnames }
+        val entriesToRemove = entries.filter { it.filename != null && it.filename !in fnames }
         if (filesToRemove.isEmpty() && entriesToRemove.isEmpty()) {
             deleteIfSizeExceeded(prefs)
             return

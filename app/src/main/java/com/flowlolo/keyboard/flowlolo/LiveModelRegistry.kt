@@ -94,7 +94,8 @@ object LiveModelRegistry {
         if (!geminiKey.isNullOrBlank()) {
             runCatching {
                 val req = Request.Builder()
-                    .url("https://generativelanguage.googleapis.com/v1beta/models?key=$geminiKey")
+                    .url("https://generativelanguage.googleapis.com/v1beta/models")
+                    .header("x-goog-api-key", geminiKey)
                     .get()
                     .build()
                 SharedHttpClients.apiClient.newCall(req).execute().use { resp ->

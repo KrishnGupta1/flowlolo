@@ -167,8 +167,14 @@ class AndroidSystemTtsEngine(
         val settings = settingsProvider()
 
         val hasDevanagari = clean.any { it in '\u0900'..'\u097F' }
+        val isHinglish = !hasDevanagari && (
+            language.startsWith("hi") ||
+                settings.writeAs == FlowLoLoConfig.WriteAs.HINGLISH_ROMAN ||
+                TranscriptGuards.isPredominantlyHinglish(clean)
+            )
+        val spokenText = if (isHinglish) TranscriptGuards.hinglishToDevanagariForTts(clean) else clean
         val targetLocale = when {
-            hasDevanagari || language.startsWith("hi") -> Locale.forLanguageTag("hi-IN")
+            hasDevanagari || isHinglish || language.startsWith("hi") -> Locale.forLanguageTag("hi-IN")
             else -> Locale.forLanguageTag("en-IN")
         }
         val langRes = engine.setLanguage(targetLocale)
@@ -188,29 +194,31 @@ class AndroidSystemTtsEngine(
             }
         }
         runCatching {
-            engine.setSpeechRate(1.03f)
+            engine.setSpeechRate(1.0f)
             engine.setPitch(
                 if (usedExplicitGenderVoice) 1.0f
-                else if (settings.ttsVoiceGender == FlowLoLoConfig.TtsVoiceGender.MALE) 0.88f else 1.05f
+                else if (settings.ttsVoiceGender == FlowLoLoConfig.TtsVoiceGender.MALE) 0.88f else 1.04f
             )
         }
 
         val volume = settings.ambientVolumeLimit.coerceIn(0.1f, 1.0f)
-        val utteranceId = UUID.randomUUID().toString()
+        val chunks = SpeechTextNormalizer.splitForStreaming(spokenText, maxChunkChars = 140)
+            .ifEmpty { listOf(spokenText.take(2500)) }
+        val finalUtteranceId = UUID.randomUUID().toString()
 
         return withContext(Dispatchers.Main) {
             suspendCancellableCoroutine { cont ->
                 engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(uid: String?) {}
                     override fun onDone(uid: String?) {
-                        if (uid == utteranceId && cont.isActive) {
+                        if (uid == finalUtteranceId && cont.isActive) {
                             cont.resume(EngineResult.Success(Unit))
                         }
                     }
 
                     @Deprecated("Deprecated in Java")
                     override fun onError(uid: String?) {
-                        if (uid == utteranceId && cont.isActive) {
+                        if (cont.isActive) {
                             cont.resume(EngineResult.Failure("System TTS playback failed"))
                         }
                     }
@@ -218,8 +226,14 @@ class AndroidSystemTtsEngine(
                 val params = Bundle().apply {
                     putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, volume)
                 }
-                val rc = engine.speak(clean.take(2500), TextToSpeech.QUEUE_FLUSH, params, utteranceId)
-                if (rc != TextToSpeech.SUCCESS && cont.isActive) {
+                var started = false
+                for (i in chunks.indices) {
+                    val uid = if (i == chunks.lastIndex) finalUtteranceId else "chunk_${i}_${UUID.randomUUID()}"
+                    val mode = if (i == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+                    val rc = engine.speak(chunks[i], mode, params, uid)
+                    if (i == 0) started = (rc == TextToSpeech.SUCCESS)
+                }
+                if (!started && cont.isActive) {
                     cont.resume(EngineResult.Failure("Unable to start system TTS playback"))
                 }
                 cont.invokeOnCancellation { runCatching { engine.stop() } }
@@ -265,6 +279,8 @@ class AndroidSystemSttController(private val context: Context) {
     private var partialCallback: ((String) -> Unit)? = null
     private var finalCallback: ((String) -> Unit)? = null
     private var errorCallback: ((String) -> Unit)? = null
+    private var levelCallback: ((Float) -> Unit)? = null
+    private var consecutiveRetries: Int = 0
 
     fun resolveRecognitionService(): ComponentName? {
         return runCatching {
@@ -283,6 +299,7 @@ class AndroidSystemSttController(private val context: Context) {
     fun startListening(
         languageTag: String,
         continuous: Boolean = false,
+        onLevel: ((Float) -> Unit)? = null,
         onPartial: (String) -> Unit,
         onFinal: (String) -> Unit,
         onError: (String) -> Unit
@@ -300,14 +317,16 @@ class AndroidSystemSttController(private val context: Context) {
         }
         if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
             android.os.Handler(android.os.Looper.getMainLooper()).post {
-                startListening(languageTag, continuous, onPartial, onFinal, onError)
+                startListening(languageTag, continuous, onLevel, onPartial, onFinal, onError)
             }
             return
         }
         destroyNow()
         userStopped = false
         continuousEnabled = continuous
+        consecutiveRetries = 0
         currentLangTag = languageTag
+        levelCallback = onLevel
         partialCallback = onPartial
         finalCallback = onFinal
         errorCallback = onError
@@ -332,21 +351,32 @@ class AndroidSystemSttController(private val context: Context) {
         }
         recognizer = sr
         sr.setRecognitionListener(object : RecognitionListener {
-            override fun onReadyForSpeech(params: Bundle?) {}
-            override fun onBeginningOfSpeech() {}
-            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onReadyForSpeech(params: Bundle?) {
+                consecutiveRetries = 0
+            }
+            override fun onBeginningOfSpeech() {
+                consecutiveRetries = 0
+            }
+            override fun onRmsChanged(rmsdB: Float) {
+                if (!userStopped) {
+                    val normalized = ((rmsdB + 2f) / 10f).coerceIn(0.06f, 1f)
+                    levelCallback?.invoke(normalized)
+                }
+            }
             override fun onBufferReceived(buffer: ByteArray?) {}
             override fun onEndOfSpeech() {}
 
             override fun onError(error: Int) {
                 if (userStopped) return
-                val recoverableSilence = error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT ||
-                    error == SpeechRecognizer.ERROR_NO_MATCH
-                if (continuousEnabled && recoverableSilence) {
+                val recoverable = error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT ||
+                    error == SpeechRecognizer.ERROR_NO_MATCH ||
+                    (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY && consecutiveRetries < 3)
+                if (continuousEnabled && recoverable) {
+                    consecutiveRetries++
                     destroyNowKeepCallbacks()
                     android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
                         if (!userStopped) bindAndStart(currentLangTag)
-                    }, 120L)
+                    }, 150L)
                     return
                 }
                 userStopped = true
@@ -355,6 +385,7 @@ class AndroidSystemSttController(private val context: Context) {
             }
 
             override fun onResults(results: Bundle?) {
+                consecutiveRetries = 0
                 val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                 val best = matches?.firstOrNull().orEmpty().trim()
                 if (best.isNotBlank()) {
@@ -372,6 +403,7 @@ class AndroidSystemSttController(private val context: Context) {
             }
 
             override fun onPartialResults(partialResults: Bundle?) {
+                consecutiveRetries = 0
                 val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     ?.firstOrNull().orEmpty()
                 if (partial.isNotBlank()) partialCallback?.invoke(partial)
@@ -424,6 +456,7 @@ class AndroidSystemSttController(private val context: Context) {
     fun destroyNow() {
         userStopped = true
         continuousEnabled = false
+        levelCallback = null
         partialCallback = null
         finalCallback = null
         errorCallback = null

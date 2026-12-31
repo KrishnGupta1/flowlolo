@@ -13,7 +13,8 @@ enum class ArchiveFormat { SINGLE_FILE, TAR_BZ2, MULTI_FILE }
 data class DirectModelFile(
     val fileName: String,
     val url: String,
-    val sizeBytes: Long
+    val sizeBytes: Long,
+    val expectedSha256: String? = null
 )
 
 data class SpeechModelSpec(
@@ -28,7 +29,8 @@ data class SpeechModelSpec(
     val minDeviceRamMb: Int,
     val recommended: Boolean = false,
     val directFiles: List<DirectModelFile> = emptyList(),
-    val fallbackUrl: String? = null
+    val fallbackUrl: String? = null,
+    val expectedSha256: String? = null
 ) {
     val sizeMb: Int get() = ((expectedSizeBytes + 524_288L) / 1_048_576L).toInt().coerceAtLeast(1)
 }
@@ -171,7 +173,7 @@ object ModelCatalog {
             format = ArchiveFormat.TAR_BZ2,
             downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-turbo.tar.bz2",
             expectedSizeBytes = 563_790_207L,
-            description = "Highest on-device Whisper accuracy (~564 MB). Best for 6 GB+ RAM phones.",
+            description = "Highest on-device Whisper accuracy (~564 MB). Ideal for 6 GB+ RAM phones.",
             languages = "Hindi, English, 95+ languages",
             minDeviceRamMb = 5500
         )
@@ -281,11 +283,47 @@ object ModelCatalog {
         }
     }
 
+    fun looksLikeHtmlError(file: File): Boolean {
+        if (!file.exists() || !file.isFile || file.length() == 0L) return false
+        return runCatching {
+            val buf = ByteArray(32)
+            val n = file.inputStream().use { it.read(buf) }
+            if (n <= 0) return@runCatching false
+            val head = String(buf, 0, n, Charsets.UTF_8).trimStart().lowercase()
+            head.startsWith("<!doc") ||
+                head.startsWith("<html") ||
+                head.startsWith("<head") ||
+                head.startsWith("{\"error\"") ||
+                head.startsWith("access denied")
+        }.getOrDefault(false)
+    }
+
     fun isDirectoryValid(spec: SpeechModelSpec, dir: File): Boolean {
         if (!dir.exists() || !dir.isDirectory) return false
         val marker = File(dir, VERIFIED_MARKER)
         if (!marker.exists() || marker.length() == 0L) return false
-        return hasValidModelFiles(spec, dir)
+        val markerText = runCatching { marker.readText() }.getOrNull().orEmpty()
+        val hasIdMarker = markerText.contains("id=${spec.id}") && markerText.contains("sha256=")
+        val hasLegacyMarker = markerText.contains("verified")
+        if (!hasIdMarker && !hasLegacyMarker) return false
+        val expected = spec.expectedSha256?.trim()
+        if (!expected.isNullOrBlank() && !markerText.contains("sha256=$expected", ignoreCase = true)) {
+            return false
+        }
+        if (!hasValidModelFiles(spec, dir)) return false
+        val dirFiles = dir.walkTopDown()
+            .filter { it.isFile && !it.name.startsWith(".") }
+            .toList()
+        if (dirFiles.isEmpty()) return false
+        if (dirFiles.any { it.length() == 0L || looksLikeHtmlError(it) }) return false
+        val modelBinaries = dirFiles.filter { f ->
+            val lower = f.name.lowercase()
+            lower.endsWith(".onnx") || lower.endsWith(".bin") || lower.endsWith(".tflite") || lower.endsWith(".ort")
+        }
+        if (modelBinaries.any { it.length() < 256L }) return false
+        val maxLen = (modelBinaries.maxOfOrNull { it.length() } ?: dirFiles.maxOf { it.length() })
+        if (maxLen < 256L) return false
+        return true
     }
 
     fun resolveVadPath(context: Context): String? {
