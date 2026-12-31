@@ -205,10 +205,16 @@ class ModelDownloadWorker(
             if (tmpDir.exists()) tmpDir.deleteRecursively()
             throw IllegalStateException("Checksum mismatch for ${spec.displayName}")
         }
-        val largestArtifact = tmpDir.walkTopDown()
+        val stagedFiles = tmpDir.walkTopDown()
             .filter { it.isFile && !it.name.startsWith(".") }
-            .maxByOrNull { it.length() }
-        if (largestArtifact == null || largestArtifact.length() < 1024L || ModelCatalog.looksLikeHtmlError(largestArtifact)) {
+            .toList()
+        val largestArtifact = stagedFiles.maxByOrNull { it.length() }
+        val hasCorruptFile = stagedFiles.any { f ->
+            val lower = f.name.lowercase()
+            val isBinary = lower.endsWith(".onnx") || lower.endsWith(".bin") || lower.endsWith(".tflite") || lower.endsWith(".ort")
+            f.length() == 0L || ModelCatalog.looksLikeHtmlError(f) || (isBinary && f.length() < 256L)
+        }
+        if (largestArtifact == null || largestArtifact.length() < 1024L || hasCorruptFile) {
             if (tmpDir.exists()) tmpDir.deleteRecursively()
             throw IllegalStateException("Downloaded files invalid or incomplete for ${spec.displayName}")
         }

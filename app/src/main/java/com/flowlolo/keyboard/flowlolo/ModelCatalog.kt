@@ -311,11 +311,18 @@ object ModelCatalog {
             return false
         }
         if (!hasValidModelFiles(spec, dir)) return false
-        val largestFile = dir.walkTopDown()
+        val dirFiles = dir.walkTopDown()
             .filter { it.isFile && !it.name.startsWith(".") }
-            .maxByOrNull { it.length() }
-            ?: return false
-        if (largestFile.length() < 256L || looksLikeHtmlError(largestFile)) return false
+            .toList()
+        if (dirFiles.isEmpty()) return false
+        if (dirFiles.any { it.length() == 0L || looksLikeHtmlError(it) }) return false
+        val modelBinaries = dirFiles.filter { f ->
+            val lower = f.name.lowercase()
+            lower.endsWith(".onnx") || lower.endsWith(".bin") || lower.endsWith(".tflite") || lower.endsWith(".ort")
+        }
+        if (modelBinaries.any { it.length() < 256L }) return false
+        val maxLen = (modelBinaries.maxOfOrNull { it.length() } ?: dirFiles.maxOf { it.length() })
+        if (maxLen < 256L) return false
         return true
     }
 
