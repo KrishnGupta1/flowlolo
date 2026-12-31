@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -219,9 +220,11 @@ fun FlowLoLoVoiceTab(
             ModelCatalog.STT_MODELS.forEach { spec ->
                 OfflineModelRow(
                     spec = spec,
-                    isSelected = settings.offlineWhisperId == spec.id,
+                    isSelected = settings.speechProvider == FlowLoLoConfig.SpeechProvider.OFFLINE_WHISPER &&
+                        settings.offlineWhisperId == spec.id,
                     wifiOnly = settings.wifiOnlyDownloads,
                     deviceRamMb = deviceRamMb,
+                    refreshTick = refreshTick,
                     onSelect = {
                         scope.launch {
                             FlowLoLoPrefs.update(context) {
@@ -230,6 +233,20 @@ fun FlowLoLoVoiceTab(
                                     speechProvider = FlowLoLoConfig.SpeechProvider.OFFLINE_WHISPER
                                 )
                             }
+                            refreshTick++
+                        }
+                    },
+                    onDeactivate = {
+                        scope.launch {
+                            FlowLoLoPrefs.update(context) {
+                                it.copy(speechProvider = FlowLoLoConfig.SpeechProvider.ANDROID_SYSTEM)
+                            }
+                            refreshTick++
+                            Toast.makeText(
+                                context,
+                                "Paused ${spec.displayName} — using Android Built-in Speech",
+                                Toast.LENGTH_SHORT
+                            ).show()
                         }
                     },
                     onStateChanged = { refreshTick++ }
@@ -245,9 +262,11 @@ fun FlowLoLoVoiceTab(
             ModelCatalog.TTS_MODELS.forEach { spec ->
                 OfflineModelRow(
                     spec = spec,
-                    isSelected = settings.offlinePiperId == spec.id,
+                    isSelected = settings.ttsProvider == FlowLoLoConfig.TtsProvider.OFFLINE_PIPER &&
+                        settings.offlinePiperId == spec.id,
                     wifiOnly = settings.wifiOnlyDownloads,
                     deviceRamMb = deviceRamMb,
+                    refreshTick = refreshTick,
                     onSelect = {
                         scope.launch {
                             FlowLoLoPrefs.update(context) {
@@ -256,6 +275,20 @@ fun FlowLoLoVoiceTab(
                                     ttsProvider = FlowLoLoConfig.TtsProvider.OFFLINE_PIPER
                                 )
                             }
+                            refreshTick++
+                        }
+                    },
+                    onDeactivate = {
+                        scope.launch {
+                            FlowLoLoPrefs.update(context) {
+                                it.copy(ttsProvider = FlowLoLoConfig.TtsProvider.ANDROID_SYSTEM)
+                            }
+                            refreshTick++
+                            Toast.makeText(
+                                context,
+                                "Paused ${spec.displayName} — using Android System TTS",
+                                Toast.LENGTH_SHORT
+                            ).show()
                         }
                     },
                     onStateChanged = { refreshTick++ }
@@ -335,13 +368,16 @@ fun FlowLoLoVoiceTab(
                     singleLine = true,
                     modifier = Modifier.weight(1f)
                 )
-                FilledTonalButton(onClick = {
-                    if (mapHeard.isNotBlank() && mapPreferred.isNotBlank()) {
-                        runtime.vocabStore.addMapping(mapHeard, mapPreferred)
-                        mapHeard = ""
-                        mapPreferred = ""
-                    }
-                }) { Text("Map") }
+                FilledTonalButton(
+                    onClick = {
+                        if (mapHeard.isNotBlank() && mapPreferred.isNotBlank()) {
+                            runtime.vocabStore.addMapping(mapHeard, mapPreferred)
+                            mapHeard = ""
+                            mapPreferred = ""
+                        }
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) { Text("Map") }
             }
 
             vocabData.mappings.forEach { m ->
@@ -350,12 +386,12 @@ fun FlowLoLoVoiceTab(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(8.dp))
                         .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text("${m.heard}  →  ${m.preferred}", fontSize = 12.sp, modifier = Modifier.weight(1f))
-                    IconButton(onClick = { runtime.vocabStore.removeMapping(m.heard) }, modifier = Modifier.size(26.dp)) {
-                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove", modifier = Modifier.size(16.dp))
+                    IconButton(onClick = { runtime.vocabStore.removeMapping(m.heard) }, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove", modifier = Modifier.size(18.dp))
                     }
                 }
             }
@@ -371,13 +407,15 @@ private fun OfflineModelRow(
     isSelected: Boolean,
     wifiOnly: Boolean,
     deviceRamMb: Int,
+    refreshTick: Int,
     onSelect: () -> Unit,
+    onDeactivate: () -> Unit,
     onStateChanged: () -> Unit
 ) {
     val context = LocalContext.current
     val progressFlow = remember(spec.id) { ModelDownloadWorker.observeProgress(context, spec.id) }
     val progress by progressFlow.collectAsState(initial = null)
-    val installed = remember(spec.id, progress?.state) {
+    val installed = remember(spec.id, progress?.state, refreshTick) {
         ModelCatalog.isInstalled(context, spec.id)
     }
 
@@ -388,6 +426,7 @@ private fun OfflineModelRow(
     }
 
     val isDownloading = progress?.state == WorkInfo.State.RUNNING || progress?.state == WorkInfo.State.ENQUEUED
+    val isWaitingWifi = progress?.state == WorkInfo.State.ENQUEUED
     val lowRamWarn = deviceRamMb in 1 until spec.minDeviceRamMb
 
     CompactOfflineModelRow(
@@ -395,21 +434,36 @@ private fun OfflineModelRow(
         isSelected = isSelected,
         installed = installed,
         isDownloading = isDownloading,
+        isWaitingWifi = isWaitingWifi,
         progressPercent = progress?.progressPercent,
         downloadedMb = progress?.downloadedMb ?: 0,
         lowRamWarn = lowRamWarn,
         failMessage = if (progress?.state == WorkInfo.State.FAILED) progress?.errorMessage else null,
         onSelect = onSelect,
+        onDeactivate = onDeactivate,
         onDownload = {
             ModelDownloadWorker.enqueueDownload(context, spec.id, wifiOnly)
-            Toast.makeText(context, "Downloading ${spec.displayName}...", Toast.LENGTH_SHORT).show()
+            val msg = if (wifiOnly) {
+                "Queued ${spec.displayName} (starts on Wi-Fi)..."
+            } else {
+                "Downloading ${spec.displayName}..."
+            }
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
         },
         onCancel = { ModelDownloadWorker.cancelDownload(context, spec.id) },
         onDelete = {
-            if (ModelCatalog.deleteModel(context, spec.id)) {
-                onStateChanged()
-                Toast.makeText(context, "Removed ${spec.displayName}", Toast.LENGTH_SHORT).show()
+            ModelDownloadWorker.cancelDownload(context, spec.id)
+            val removed = ModelCatalog.deleteModel(context, spec.id)
+            if (isSelected) {
+                onDeactivate()
             }
+            onStateChanged()
+            val msg = if (removed) {
+                "Removed ${spec.displayName}"
+            } else {
+                "Could not remove ${spec.displayName}"
+            }
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
         }
     )
 }

@@ -9,19 +9,25 @@ import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -29,11 +35,14 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Backspace
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -47,12 +56,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -60,10 +73,48 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
-import androidx.compose.material.icons.rounded.Backspace
-import androidx.compose.material.icons.rounded.ContentPaste
-import androidx.compose.material.icons.rounded.Keyboard
+/**
+ * Repeats an action on press-and-hold with progressive acceleration (380ms initial hold,
+ * then 62ms ticks speeding up to 32ms ticks) and cancels immediately on finger lift.
+ */
+fun Modifier.repeatOnPress(
+    enabled: Boolean = true,
+    onStep: (repeatCount: Int) -> Unit
+): Modifier = composed {
+    val latestOnStep by rememberUpdatedState(onStep)
+    val scope = rememberCoroutineScope()
+    if (!enabled) {
+        this
+    } else {
+        pointerInput(Unit) {
+            detectTapGestures(
+                onPress = {
+                    var job: Job? = null
+                    try {
+                        latestOnStep(0)
+                        job = scope.launch {
+                            delay(380L)
+                            var repeat = 1
+                            while (true) {
+                                latestOnStep(repeat)
+                                val stepDelayMs = if (repeat >= 12) 32L else 62L
+                                repeat++
+                                delay(stepDelayMs)
+                            }
+                        }
+                        tryAwaitRelease()
+                    } finally {
+                        job?.cancel()
+                    }
+                }
+            )
+        }
+    }
+}
 
 @Composable
 fun InKeyboardSearchBar(
@@ -152,8 +203,8 @@ fun InKeyboardSearchBar(
                         contentDescription = "Backspace",
                         tint = mutedColor,
                         modifier = Modifier
-                            .size(15.dp)
-                            .clickable { onBackspaceQuery() }
+                            .size(18.dp)
+                            .repeatOnPress { onBackspaceQuery() }
                     )
                     Icon(
                         imageVector = Icons.Rounded.Close,
@@ -200,7 +251,7 @@ fun InKeyboardSearchBar(
                 label = "Ask AI ✨",
                 bgColor = accent,
                 textColor = Color.White,
-                onClick = { onAskAi(query) }
+                onClick = { onAskAi(query.trim().ifBlank { searchState.seedQuery }) }
             )
             SearchActionChip(
                 label = "Bing Search",
@@ -351,72 +402,74 @@ private fun launchExternalSearch(context: Context, url: String) {
 private data class QuickEmojiToken(val glyph: String, val tags: String, val category: Int)
 
 private val QUICK_EMOJI_CATALOG = listOf(
-    // 0 = Popular / Reactions
-    QuickEmojiToken("😂", "laugh funny lol haha comedy", 0),
-    QuickEmojiToken("❤️", "love heart red pyaar", 0),
-    QuickEmojiToken("🙏", "namaste please thanks namaskar", 0),
-    QuickEmojiToken("🔥", "fire lit awesome mast", 0),
-    QuickEmojiToken("👍", "ok yes thumbs good nice", 0),
-    QuickEmojiToken("😍", "heart eyes crush wow cute", 0),
-    QuickEmojiToken("😭", "cry sad tears emotional", 0),
-    QuickEmojiToken("🥳", "party birthday congrats celebration", 0),
-    QuickEmojiToken("✨", "sparkle magic clean shine", 0),
-    QuickEmojiToken("😎", "cool swag sunglasses", 0),
-    QuickEmojiToken("🤔", "think hmm question doubt", 0),
-    QuickEmojiToken("🙌", "hands praise cheer hurray", 0),
-    QuickEmojiToken("💯", "100 perfect agreed sach", 0),
-    QuickEmojiToken("🤝", "handshake deal agree partner", 0),
-    QuickEmojiToken("🎉", "confetti celebrate win", 0),
-    QuickEmojiToken("🤩", "starstruck amazed wow", 0),
-    QuickEmojiToken("🫶", "heart hands care support", 0),
-    QuickEmojiToken("🫂", "hug comfort friend", 0),
-    QuickEmojiToken("🫡", "salute yes sir respect", 0),
-    QuickEmojiToken("🇮🇳", "india bharat flag tiranga", 0),
-    QuickEmojiToken("🚀", "rocket launch fast grow", 0),
-    QuickEmojiToken("💼", "work office business job", 0),
-    QuickEmojiToken("💰", "money cash payment salary", 0),
-    QuickEmojiToken("☕", "coffee chai tea break", 0),
+    // 0 = Popular / Reactions (English + Hinglish keywords)
+    QuickEmojiToken("😂", "laugh funny lol haha comedy hasi hasna", 0),
+    QuickEmojiToken("❤️", "love heart red pyaar dil mohabbat", 0),
+    QuickEmojiToken("🙏", "namaste please thanks namaskar shukriya dhanyawad", 0),
+    QuickEmojiToken("🔥", "fire lit awesome mast zabardast", 0),
+    QuickEmojiToken("👍", "ok yes thumbs good nice haan sahi theek", 0),
+    QuickEmojiToken("😍", "heart eyes crush wow cute khubsurat", 0),
+    QuickEmojiToken("😭", "cry sad tears emotional rona dukhi", 0),
+    QuickEmojiToken("🥳", "party birthday congrats celebration janamdin badhai", 0),
+    QuickEmojiToken("✨", "sparkle magic clean shine chamak", 0),
+    QuickEmojiToken("😎", "cool swag sunglasses hero bhai", 0),
+    QuickEmojiToken("🤔", "think hmm question doubt soch kya", 0),
+    QuickEmojiToken("🙌", "hands praise cheer hurray wah", 0),
+    QuickEmojiToken("💯", "100 perfect agreed sach bilkul pakka", 0),
+    QuickEmojiToken("🤝", "handshake deal agree partner dosti milna", 0),
+    QuickEmojiToken("🎉", "confetti celebrate win jeet khushi", 0),
+    QuickEmojiToken("🤩", "starstruck amazed wow badhiya", 0),
+    QuickEmojiToken("🫶", "heart hands care support dil se", 0),
+    QuickEmojiToken("🫂", "hug comfort friend gale bhai yaar", 0),
+    QuickEmojiToken("🫡", "salute yes sir respect ji", 0),
+    QuickEmojiToken("🇮🇳", "india bharat flag tiranga desi", 0),
+    QuickEmojiToken("🚀", "rocket launch fast grow tezi", 0),
+    QuickEmojiToken("💼", "work office business job kaam", 0),
+    QuickEmojiToken("💰", "money cash payment salary paisa rupaye", 0),
+    QuickEmojiToken("☕", "coffee chai tea break subah", 0),
     // 1 = Kaomoji / Emoticons
-    QuickEmojiToken("¯\\_(ツ)_/¯", "shrug whatever dunno kaomoji", 1),
-    QuickEmojiToken("(╯°□°)╯︵┻━┻", "table flip angry rage kaomoji", 1),
-    QuickEmojiToken("┬─┬ノ(º_ºノ)", "put table back calm kaomoji", 1),
-    QuickEmojiToken("(づ｡◕‿‿◕｡)づ", "hug cute love kaomoji", 1),
-    QuickEmojiToken("(⌐■_■)", "cool deal sunglasses kaomoji", 1),
-    QuickEmojiToken("(ﾉ◕ヮ◕)ﾉ*:･ﾟ✧", "magic happy yay kaomoji", 1),
-    QuickEmojiToken("ʕ•ᴥ•ʔ", "bear cute animal kaomoji", 1),
-    QuickEmojiToken("(☞ﾟヮﾟ)☞", "point finger nice kaomoji", 1),
-    QuickEmojiToken("(ง •̀_•́)ง", "fight ready energy kaomoji", 1),
-    QuickEmojiToken("ಠ_ಠ", "stare look disapprove kaomoji", 1),
-    QuickEmojiToken("(≧◡≦)", "smile happy blush kaomoji", 1),
-    QuickEmojiToken("♡(ŐωŐ人)", "love please beg cute kaomoji", 1),
+    QuickEmojiToken("¯\\_(ツ)_/¯", "shrug whatever dunno kaomoji pata nahi", 1),
+    QuickEmojiToken("(╯°□°)╯︵┻━┻", "table flip angry rage kaomoji gussa", 1),
+    QuickEmojiToken("┬─┬ノ(º_ºノ)", "put table back calm kaomoji shaant", 1),
+    QuickEmojiToken("(づ｡◕‿‿◕｡)づ", "hug cute love kaomoji gale pyaar", 1),
+    QuickEmojiToken("(⌐■_■)", "cool deal sunglasses kaomoji swag mast", 1),
+    QuickEmojiToken("(ﾉ◕ヮ◕)ﾉ*:･ﾟ✧", "magic happy yay kaomoji khush", 1),
+    QuickEmojiToken("ʕ•ᴥ•ʔ", "bear cute animal kaomoji pyara", 1),
+    QuickEmojiToken("(☞ﾟヮﾟ)☞", "point finger nice kaomoji sahi", 1),
+    QuickEmojiToken("(ง •̀_•́)ง", "fight ready energy kaomoji himmat", 1),
+    QuickEmojiToken("ಠ_ಠ", "stare look disapprove kaomoji dekh", 1),
+    QuickEmojiToken("(≧◡≦)", "smile happy blush kaomoji hasi khush", 1),
+    QuickEmojiToken("♡(ŐωŐ人)", "love please beg cute kaomoji please", 1),
     // 2 = Vibes / Status Stickers & Combos
-    QuickEmojiToken("☕✨", "morning chai vibe work", 2),
-    QuickEmojiToken("🔥🚀", "launch growth hustle vibe", 2),
-    QuickEmojiToken("🙏❤️", "thank you gratitude dil", 2),
-    QuickEmojiToken("🎂🥳", "happy birthday wishes cake", 2),
-    QuickEmojiToken("✅📌", "done noted checklist ok", 2),
-    QuickEmojiToken("📞💬", "call message reply whatsapp", 2),
-    QuickEmojiToken("🌙✨", "good night sleep moon", 2),
-    QuickEmojiToken("☀️🙏", "good morning suprabhat sun", 2),
-    QuickEmojiToken("💡⚡", "idea smart fast brainstorm", 2),
-    QuickEmojiToken("🏆🥇", "winner first champion", 2),
+    QuickEmojiToken("☕✨", "morning chai vibe work subah", 2),
+    QuickEmojiToken("🔥🚀", "launch growth hustle vibe kaam", 2),
+    QuickEmojiToken("🙏❤️", "thank you gratitude dil shukriya", 2),
+    QuickEmojiToken("🎂🥳", "happy birthday wishes cake janamdin", 2),
+    QuickEmojiToken("✅📌", "done noted checklist ok ho gaya", 2),
+    QuickEmojiToken("📞💬", "call message reply whatsapp baat", 2),
+    QuickEmojiToken("🌙✨", "good night sleep moon raat shubh ratri", 2),
+    QuickEmojiToken("☀️🙏", "good morning suprabhat sun subah", 2),
+    QuickEmojiToken("💡⚡", "idea smart fast brainstorm soch", 2),
+    QuickEmojiToken("🏆🥇", "winner first champion jeet", 2),
     // 3 = Symbols & Punctuation Art
-    QuickEmojiToken("✓", "tick check done yes", 3),
-    QuickEmojiToken("→", "arrow right next", 3),
+    QuickEmojiToken("✓", "tick check done yes sahi", 3),
+    QuickEmojiToken("→", "arrow right next aage", 3),
     QuickEmojiToken("•", "bullet point list", 3),
-    QuickEmojiToken("₹", "rupee inr money price", 3),
-    QuickEmojiToken("★", "star favorite rating", 3),
-    QuickEmojiToken("⚡", "bolt fast power instant", 3),
-    QuickEmojiToken("⚠️", "warning alert careful", 3),
-    QuickEmojiToken("🔒", "lock private safe security", 3),
+    QuickEmojiToken("₹", "rupee inr money price paisa", 3),
+    QuickEmojiToken("★", "star favorite rating sitara", 3),
+    QuickEmojiToken("⚡", "bolt fast power instant bijli", 3),
+    QuickEmojiToken("⚠️", "warning alert careful dhyan", 3),
+    QuickEmojiToken("🔒", "lock private safe security tala", 3),
     QuickEmojiToken("📌", "pin important save", 3),
     QuickEmojiToken("™", "trademark brand", 3)
 )
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun UpgradedEmojiDrawer(
     query: String,
     isCapturingTyping: Boolean,
+    isShowingNativeEmojiPanel: Boolean = false,
     isDarkSurface: Boolean,
     onToggleCapture: (Boolean) -> Unit,
     onClearQuery: () -> Unit,
@@ -426,6 +479,7 @@ fun UpgradedEmojiDrawer(
     onInsertEmoji: (String) -> Unit,
     onInsertGifUri: (Uri, String) -> Unit,
     onOpenFullEmojiKeyboard: () -> Unit,
+    onSwitchToQwerty: () -> Unit = onOpenFullEmojiKeyboard,
     onClose: () -> Unit
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -464,6 +518,8 @@ fun UpgradedEmojiDrawer(
         }
     }
 
+    val showComposeResults = !isShowingNativeEmojiPanel || query.isNotBlank() || selectedTab != 0
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -482,7 +538,7 @@ fun UpgradedEmojiDrawer(
             Row(
                 modifier = Modifier
                     .weight(1f)
-                    .height(32.dp)
+                    .height(34.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(fieldBg)
                     .border(
@@ -490,7 +546,12 @@ fun UpgradedEmojiDrawer(
                         color = if (isCapturingTyping) accent else borderColor,
                         shape = RoundedCornerShape(10.dp)
                     )
-                    .clickable { onToggleCapture(!isCapturingTyping) }
+                    .clickable {
+                        onToggleCapture(!isCapturingTyping)
+                        if (!isCapturingTyping && isShowingNativeEmojiPanel) {
+                            onSwitchToQwerty()
+                        }
+                    }
                     .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -513,7 +574,7 @@ fun UpgradedEmojiDrawer(
                     contentDescription = "Paste",
                     tint = mutedColor,
                     modifier = Modifier
-                        .size(14.dp)
+                        .size(15.dp)
                         .clickable { onPasteQuery() }
                 )
                 if (query.isNotEmpty()) {
@@ -522,19 +583,19 @@ fun UpgradedEmojiDrawer(
                         contentDescription = "Clear",
                         tint = mutedColor,
                         modifier = Modifier
-                            .size(14.dp)
+                            .size(15.dp)
                             .clickable { onClearQuery() }
                     )
                 }
             }
             Box(
                 modifier = Modifier
-                    .size(28.dp)
+                    .size(34.dp)
                     .clip(CircleShape)
                     .background(fieldBg)
                     .border(0.75.dp, borderColor, CircleShape)
-                    .clickable {
-                        if (isCapturingTyping && query.isNotEmpty()) {
+                    .repeatOnPress {
+                        if (query.isNotEmpty()) {
                             onBackspaceQuery()
                         } else {
                             onDeleteInApp()
@@ -545,14 +606,14 @@ fun UpgradedEmojiDrawer(
                 Icon(Icons.Rounded.Backspace, contentDescription = "Cut / Delete", tint = fgColor, modifier = Modifier.size(14.dp))
             }
             SearchActionChip(
-                label = "ABC",
-                bgColor = if (isCapturingTyping) accent else accent.copy(alpha = 0.14f),
-                textColor = if (isCapturingTyping) Color.White else accent,
+                label = if (isShowingNativeEmojiPanel) "Type 🔍" else "All 😀",
+                bgColor = if (isCapturingTyping && !isShowingNativeEmojiPanel) accent else accent.copy(alpha = 0.14f),
+                textColor = if (isCapturingTyping && !isShowingNativeEmojiPanel) Color.White else accent,
                 onClick = onOpenFullEmojiKeyboard
             )
             Box(
                 modifier = Modifier
-                    .size(28.dp)
+                    .size(30.dp)
                     .clip(CircleShape)
                     .background(fieldBg)
                     .clickable { onClose() },
@@ -581,7 +642,7 @@ fun UpgradedEmojiDrawer(
             }
         }
 
-        if (selectedTab == 1 || (query.isNotBlank() && filteredGifs.isNotEmpty())) {
+        if (showComposeResults && (selectedTab == 1 || (query.isNotBlank() && filteredGifs.isNotEmpty()))) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -599,16 +660,47 @@ fun UpgradedEmojiDrawer(
             }
         }
 
-        if (selectedTab != 1 || query.isNotBlank()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                if (filtered.isEmpty() && filteredGifs.isEmpty()) {
-                    Text("No match — clear filter", fontSize = 11.sp, color = mutedColor, modifier = Modifier.padding(vertical = 4.dp))
-                } else {
+        if (showComposeResults && (selectedTab != 1 || query.isNotBlank())) {
+            if (filtered.isEmpty() && filteredGifs.isEmpty()) {
+                Text("No match — clear filter", fontSize = 11.sp, color = mutedColor, modifier = Modifier.padding(vertical = 4.dp))
+            } else if (selectedTab == 2 && query.isBlank()) {
+                // Clean wrapped FlowRow so Kaomoji chips never clip or squeeze
+                FlowRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 98.dp)
+                        .verticalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    filtered.forEach { item ->
+                        Box(
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 36.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(fieldBg)
+                                .border(0.75.dp, borderColor, RoundedCornerShape(10.dp))
+                                .clickable { onInsertEmoji(item.glyph) }
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = item.glyph,
+                                fontSize = 12.sp,
+                                color = fgColor,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     filtered.forEach { item ->
                         Box(
                             modifier = Modifier
@@ -640,11 +732,13 @@ fun CompactOfflineModelRow(
     isSelected: Boolean,
     installed: Boolean,
     isDownloading: Boolean,
+    isWaitingWifi: Boolean = false,
     progressPercent: Int?,
     downloadedMb: Int,
     lowRamWarn: Boolean,
     failMessage: String?,
     onSelect: () -> Unit,
+    onDeactivate: (() -> Unit)? = null,
     onDownload: () -> Unit,
     onCancel: () -> Unit,
     onDelete: () -> Unit
@@ -663,7 +757,9 @@ fun CompactOfflineModelRow(
                 color = if (isSelected && installed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
                 shape = RoundedCornerShape(12.dp)
             )
-            .clickable(enabled = installed && !isSelected) { onSelect() }
+            .clickable(enabled = installed && (!isSelected || onDeactivate != null)) {
+                if (isSelected) onDeactivate?.invoke() else onSelect()
+            }
     ) {
         Column(
             modifier = Modifier
@@ -697,11 +793,12 @@ fun CompactOfflineModelRow(
                                     .padding(horizontal = 6.dp, vertical = 1.dp)
                             ) {
                                 Text(
-                                    text = "Best",
+                                    text = "Recommended",
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.primary,
-                                    maxLines = 1
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }
@@ -736,22 +833,26 @@ fun CompactOfflineModelRow(
                 } else if (installed) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         Surface(
                             shape = RoundedCornerShape(16.dp),
                             color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondaryContainer,
-                            modifier = Modifier.clickable(enabled = !isSelected) { onSelect() }
+                            modifier = Modifier
+                                .heightIn(min = 38.dp)
+                                .clickable(enabled = !isSelected || onDeactivate != null) {
+                                    if (isSelected) onDeactivate?.invoke() else onSelect()
+                                }
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 if (isSelected) {
                                     Icon(
                                         imageVector = Icons.Rounded.Check,
-                                        contentDescription = null,
+                                        contentDescription = "Tap to pause active pack",
                                         tint = Color.White,
                                         modifier = Modifier.size(13.dp)
                                     )
@@ -768,18 +869,25 @@ fun CompactOfflineModelRow(
                         }
                         Box(
                             modifier = Modifier
-                                .size(30.dp)
+                                .size(48.dp)
                                 .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
                                 .clickable { onDelete() },
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.DeleteOutline,
-                                contentDescription = "Delete pack",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(15.dp)
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DeleteOutline,
+                                    contentDescription = "Delete pack",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                            }
                         }
                     }
                 } else {
@@ -821,7 +929,11 @@ fun CompactOfflineModelRow(
                         .clip(RoundedCornerShape(2.dp))
                 )
                 Text(
-                    text = "$downloadedMb / ${spec.sizeMb} MB",
+                    text = if (isWaitingWifi && downloadedMb == 0 && (progressPercent ?: 0) == 0) {
+                        "Waiting for Wi-Fi connection... (${spec.sizeMb} MB)"
+                    } else {
+                        "$downloadedMb / ${spec.sizeMb} MB"
+                    },
                     fontSize = 10.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

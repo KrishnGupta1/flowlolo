@@ -22,8 +22,8 @@ android {
         minSdk = 26
         // Android 16 (API 36): current stable target — Play-policy compliant for 2026.
         targetSdk = 36
-        versionCode = 4800
-        versionName = "2.5.0-flowlolo"
+        versionCode = 4802
+        versionName = "2.5.2-flowlolo"
         androidResources {
             localeFilters.addAll(listOf("en", "hi"))
         }
@@ -98,7 +98,7 @@ android {
     // NATIVE CODE: PREBUILT — uncompressed & 16KB page-aligned in APK so Android mmap's .so directly (saves ~50MB disk on device!)
     packaging {
         jniLibs {
-            useLegacyPackaging = true
+            useLegacyPackaging = false
             excludes += setOf("**/x86/*.so", "**/x86_64/*.so")
         }
         resources {

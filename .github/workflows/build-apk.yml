@@ -224,9 +224,9 @@ jobs:
         run: |
           TAG="${GITHUB_REF_NAME}"
           if ! [[ "$TAG" == v* ]]; then
-            TAG="v2.5.0-latest"
+            TAG="v2.5.2-phase-a"
           fi
-          NOTES="FlowLoLo v2.5.0 APKs — Fixed 100% offline model download verification bug, fixed mic crash & intermittent keyboard hiding recursion, added no-download continuous Live Voice (long-press '.' / ',') + AI Violet Mic, upgraded natural Female & Male studio TTS voices (Gemini 3.8, Orpheus, Kokoro & Piper streaming), added working in-keyboard typing for Search & Emoji/GIF finder, key-free animated Noto GIFs, Draw & Signature PNG pad, SwiftKey 270dp height + Copy/Paste quick strip beside 3 predictions, FlowLoLo spacebar label, non-overlapping Kaomoji cells, complete User Manual, and removed private emails."
+          NOTES="FlowLoLo $TAG APKs — Phase A UI insets, Settings model bottom sheet, offline pack Pause/Delete, SwiftKey 2-col Clipboard with ⋮ menu & 30-unpinned/permanent-pin retention, direct Copy/Cut/Select All/Sticky Select Editing Pad, held Backspace word-delete, and multiline Enter fallbacks (Unit-tested + Lint + 16KB ELF verified in CI; phone check pending)."
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist-apks/*.apk --clobber
           else

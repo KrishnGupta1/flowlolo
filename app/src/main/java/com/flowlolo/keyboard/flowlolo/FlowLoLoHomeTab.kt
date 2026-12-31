@@ -171,52 +171,95 @@ fun FlowLoLoHomeTab(
             }
         }
 
-        // 2) 3-Step Guided Setup Card
+        // 2) 3-Step Guided Setup Card (auto-collapses once all 3 steps complete)
+        val allSetupDone = setupState.enabledInSystem && setupState.selectedAsCurrent && setupState.micGranted
+        var expandSetupCard by androidx.compose.runtime.remember { mutableStateOf(!allSetupDone) }
+        androidx.compose.runtime.LaunchedEffect(allSetupDone) {
+            expandSetupCard = !allSetupDone
+        }
+
         Card(
             shape = RoundedCornerShape(18.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             modifier = Modifier
                 .fillMaxWidth()
-                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
+                .border(
+                    1.dp,
+                    if (allSetupDone) Color(0xFF16A34A).copy(alpha = 0.4f) else MaterialTheme.colorScheme.outline,
+                    RoundedCornerShape(18.dp)
+                )
         ) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.VerifiedUser, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Quick Phone Setup", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            Icons.Rounded.VerifiedUser,
+                            contentDescription = null,
+                            tint = if (allSetupDone) Color(0xFF16A34A) else MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = if (allSetupDone) "Setup Complete · FlowLoLo Active" else "Quick Phone Setup",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = if (allSetupDone) 14.sp else 16.sp
+                        )
+                    }
+                    if (allSetupDone) {
+                        Text(
+                            text = if (expandSetupCard) "Hide" else "Manage",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { expandSetupCard = !expandSetupCard }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
                 }
 
-                SetupStepRow(
-                    number = 1,
-                    title = "Enable FlowLoLo Keyboard",
-                    subtitle = "Turn on FlowLoLo in Android On-Screen Keyboard settings",
-                    done = setupState.enabledInSystem,
-                    enabled = true,
-                    buttonLabel = if (setupState.enabledInSystem) "Done" else "Enable"
-                ) {
-                    SetupStatus.openSystemKeyboardEnableSettings(context)
-                }
+                if (expandSetupCard) {
+                    SetupStepRow(
+                        number = 1,
+                        title = "Enable FlowLoLo Keyboard",
+                        subtitle = "Turn on FlowLoLo in Android On-Screen Keyboard settings",
+                        done = setupState.enabledInSystem,
+                        enabled = true,
+                        buttonLabel = if (setupState.enabledInSystem) "Done" else "Enable"
+                    ) {
+                        SetupStatus.openSystemKeyboardEnableSettings(context)
+                    }
 
-                SetupStepRow(
-                    number = 2,
-                    title = "Switch Input Method to FlowLoLo",
-                    subtitle = "Choose FlowLoLo as your active typing & voice keyboard",
-                    done = setupState.selectedAsCurrent,
-                    enabled = setupState.enabledInSystem,
-                    buttonLabel = if (setupState.selectedAsCurrent) "Active" else "Switch"
-                ) {
-                    SetupStatus.showSystemInputMethodPicker(context)
-                }
+                    SetupStepRow(
+                        number = 2,
+                        title = "Switch Input Method to FlowLoLo",
+                        subtitle = "Choose FlowLoLo as your active typing & voice keyboard",
+                        done = setupState.selectedAsCurrent,
+                        enabled = setupState.enabledInSystem,
+                        buttonLabel = if (setupState.selectedAsCurrent) "Active" else "Switch"
+                    ) {
+                        SetupStatus.showSystemInputMethodPicker(context)
+                    }
 
-                SetupStepRow(
-                    number = 3,
-                    title = "Allow Microphone & Status Alerts",
-                    subtitle = "Required so the Violet Mic captures your voice cleanly",
-                    done = setupState.micGranted,
-                    enabled = true,
-                    buttonLabel = if (setupState.micGranted) "Granted" else "Grant Mic"
-                ) {
-                    onRequestPermissions()
+                    SetupStepRow(
+                        number = 3,
+                        title = "Allow Microphone & Status Alerts",
+                        subtitle = "Required so the Violet Mic captures your voice cleanly",
+                        done = setupState.micGranted,
+                        enabled = true,
+                        buttonLabel = if (setupState.micGranted) "Granted" else "Grant Mic"
+                    ) {
+                        onRequestPermissions()
+                    }
                 }
             }
         }
@@ -381,8 +424,6 @@ fun FlowLoLoHomeTab(
         }
 
         KeyboardVisualShowcaseCard()
-
-        FlowLoLoClipboardCard()
 
         Spacer(Modifier.height(12.dp))
     }

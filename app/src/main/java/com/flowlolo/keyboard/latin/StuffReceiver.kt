@@ -133,21 +133,22 @@ class StuffReceiver(latinIME: LatinIME) {
     }
 
     private fun unregisterPersonalDictObserver(context: Context) {
-        if (personalDictObserver == null) return
-        context.contentResolver.unregisterContentObserver(personalDictObserver!!)
+        val observer = personalDictObserver ?: return
+        context.contentResolver.unregisterContentObserver(observer)
         personalDictObserver = null
     }
 
     private fun registerContactsObserver(context: Context) {
         if (contactsObserver != null || !PermissionsUtil.checkAllPermissionsGranted(context, Manifest.permission.READ_CONTACTS))
             return
-        contactsObserver = ContactsObserver(context)
-        context.contentResolver.registerContentObserver(ContactsContract.Contacts.CONTENT_URI, true, contactsObserver!!)
+        val observer = ContactsObserver(context)
+        contactsObserver = observer
+        context.contentResolver.registerContentObserver(ContactsContract.Contacts.CONTENT_URI, true, observer)
     }
 
     private fun unregisterContactsObserver(context: Context) {
-        if (contactsObserver == null) return
-        context.contentResolver.unregisterContentObserver(contactsObserver!!)
+        val observer = contactsObserver ?: return
+        context.contentResolver.unregisterContentObserver(observer)
         contactsObserver = null
     }
 

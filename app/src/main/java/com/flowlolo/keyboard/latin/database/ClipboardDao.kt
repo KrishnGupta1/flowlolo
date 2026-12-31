@@ -59,6 +59,10 @@ class ClipboardDao private constructor(private val db: Database) {
         sort()
     }
 
+    init {
+        pruneExcessUnpinnedLocked()
+    }
+
     fun addClip(timestamp: Long, pinned: Boolean, text: String) = synchronized(this) {
         clearOldClips()
         val existingIndex = cache.indexOfFirst { it.text == text }
@@ -117,7 +121,7 @@ class ClipboardDao private constructor(private val db: Database) {
     }
 
     /** only public for restoring backups */
-    fun insertNewEntry(timestamp: Long, pinned: Boolean, text: String?, filename: String?, mimeTypes: List<String>?, context: Context?) {
+    fun insertNewEntry(timestamp: Long, pinned: Boolean, text: String?, filename: String?, mimeTypes: List<String>?, context: Context?) = synchronized(this) {
         val cv = ContentValues(5)
         cv.put(COLUMN_TIMESTAMP, timestamp)
         cv.put(COLUMN_PINNED, pinned)
@@ -132,40 +136,50 @@ class ClipboardDao private constructor(private val db: Database) {
             deleteIfSizeExceeded(context.prefs())
         cache.add(entry)
         cache.sort()
-        listener?.onClipInserted(cache.indexOf(entry))
+        val insertedIdx = cache.indexOf(entry)
+        if (insertedIdx >= 0) {
+            listener?.onClipInserted(insertedIdx)
+        }
+        pruneExcessUnpinnedLocked()
     }
 
     private fun updateTimestampAt(index: Int, timestamp: Long) {
+        if (index !in cache.indices) return
         val entry = cache[index]
         entry.timeStamp = timestamp
         cache.sort()
-        listener?.onClipMoved(index, cache.indexOf(entry))
+        val newIndex = cache.indexOf(entry)
+        if (newIndex >= 0) {
+            listener?.onClipMoved(index, newIndex)
+        }
         val cv = ContentValues(1)
         cv.put(COLUMN_TIMESTAMP, timestamp)
         db.writableDatabase.update(TABLE, cv, "$COLUMN_ID = ${entry.id}", null)
     }
 
-    fun isPinned(index: Int) = cache[index].isPinned
+    fun isPinned(index: Int): Boolean = synchronized(this) { cache.getOrNull(index)?.isPinned == true }
 
-    fun getAt(index: Int) = cache[index]
+    fun getAt(index: Int): ClipboardHistoryEntry? = synchronized(this) { cache.getOrNull(index) }
 
-    fun get(id: Long) = cache.first { it.id == id }
+    fun get(id: Long): ClipboardHistoryEntry? = synchronized(this) { cache.firstOrNull { it.id == id } }
 
-    fun getAll(): List<ClipboardHistoryEntry> = cache
+    fun getAll(): List<ClipboardHistoryEntry> = synchronized(this) { cache.toList() }
 
-    fun count() = cache.size
+    fun count(): Int = synchronized(this) { cache.size }
 
-    fun sort() = cache.sort()
+    fun sort() = synchronized(this) { cache.sort() }
 
     fun togglePinned(id: Long) = synchronized(this) {
-        val entry = cache.first { it.id == id }
+        val entry = cache.firstOrNull { it.id == id } ?: return@synchronized
         entry.isPinned = !entry.isPinned
         entry.timeStamp = System.currentTimeMillis()
         if (listener != null) {
             val oldPos = cache.indexOf(entry)
             cache.sort()
             val newPos = cache.indexOf(entry)
-            listener?.onClipMoved(oldPos, newPos)
+            if (oldPos >= 0 && newPos >= 0) {
+                listener?.onClipMoved(oldPos, newPos)
+            }
         } else {
             cache.sort()
         }
@@ -173,16 +187,23 @@ class ClipboardDao private constructor(private val db: Database) {
         cv.put(COLUMN_PINNED, entry.isPinned)
         cv.put(COLUMN_TIMESTAMP, entry.timeStamp)
         db.writableDatabase.update(TABLE, cv, "$COLUMN_ID = ${entry.id}", null)
+        if (!entry.isPinned) {
+            pruneExcessUnpinnedLocked()
+        }
     }
 
-    // RecyclerView initiates this, so we don't call listener (or we'll get an IndexOutOfRangeException from RecyclerView)
-    fun deleteClipAt(index: Int) {
-        delete(listOf(cache[index]))
+    // RecyclerView swipe-delete removes holder directly; deleteClipById always notifies listener
+    fun deleteClipAt(index: Int) = synchronized(this) {
+        val entry = cache.getOrNull(index) ?: return@synchronized
+        delete(listOf(entry))
     }
 
     fun deleteClipById(id: Long) = synchronized(this) {
-        val entry = cache.firstOrNull { it.id == id } ?: return@synchronized
+        val index = cache.indexOfFirst { it.id == id }
+        if (index < 0) return@synchronized
+        val entry = cache[index]
         delete(listOf(entry))
+        listener?.onClipsRemoved(index, 1)
     }
 
     private fun delete(entries: List<ClipboardHistoryEntry>) = synchronized(this) {
@@ -192,36 +213,50 @@ class ClipboardDao private constructor(private val db: Database) {
         entries.forEach { if (it.filename != null) File(clipFilesDir, it.filename).delete() }
     }
 
-    fun clearOldClips(now: Boolean = false) {
+    private fun pruneExcessUnpinnedLocked() {
+        val unpinned = cache.filter { !it.isPinned }.sortedByDescending { it.timeStamp }
+        if (unpinned.size <= MAX_UNPINNED_CLIPS) return
+        val excess = unpinned.drop(MAX_UNPINNED_CLIPS)
+        val removedIndices = excess.mapNotNull { victim ->
+            cache.indexOfFirst { it.id == victim.id }.takeIf { it >= 0 }
+        }.sortedDescending()
+        delete(excess)
+        removedIndices.forEach { idx -> listener?.onClipsRemoved(idx, 1) }
+    }
+
+    fun clearOldClips(now: Boolean = false) = synchronized(this) {
+        pruneExcessUnpinnedLocked()
         if (listener != null)
-            return // never clear when clipboard is visible
+            return@synchronized // avoid shifting visible rows by timer when open
         if (!now && lastClearOldClips > SystemClock.elapsedRealtime() - 5 * 1000)
-            return
+            return@synchronized
 
         lastClearOldClips = SystemClock.elapsedRealtime()
         val retentionTime = Settings.getValues()?.mClipboardHistoryRetentionTime ?: 121L
-        if (retentionTime > 120) return
+        if (retentionTime > 120) return@synchronized
         val minTime = System.currentTimeMillis() - retentionTime * 60 * 1000L
+        // Pinned clips are NEVER auto-deleted by retention timer or count limit.
         val toRemove = cache.filter { it.timeStamp < minTime && !it.isPinned }
         delete(toRemove)
     }
 
-    fun clearNonPinned() {
+    fun clearNonPinned() = synchronized(this) {
         val indicesToRemove = mutableListOf<Int>()
         cache.forEachIndexed { idx, clip ->
             if (!clip.isPinned)
                 indicesToRemove.add(idx)
         }
         if (indicesToRemove.isEmpty())
-            return // nothing to remove
+            return@synchronized // nothing to remove
         delete(cache.filter { !it.isPinned })
         listener?.onClipsRemoved(indicesToRemove[0], indicesToRemove.size)
     }
 
-    fun clear() {
-        if (count() == 0) return
+    fun clear() = synchronized(this) {
+        val removedCount = cache.size
+        if (removedCount == 0) return@synchronized
         cache.clear()
-        listener?.onClipsRemoved(0, count())
+        listener?.onClipsRemoved(0, removedCount)
         db.writableDatabase.delete(TABLE, null, null)
     }
 
@@ -237,7 +272,7 @@ class ClipboardDao private constructor(private val db: Database) {
         val enames = entries.mapTo(HashSet()) { it.filename }
 
         val filesToRemove = files.filter { it.name !in enames }
-        val entriesToRemove = entries.filter { it.filename!! !in fnames }
+        val entriesToRemove = entries.filter { it.filename != null && it.filename !in fnames }
         if (filesToRemove.isEmpty() && entriesToRemove.isEmpty()) {
             deleteIfSizeExceeded(prefs)
             return
@@ -252,6 +287,7 @@ class ClipboardDao private constructor(private val db: Database) {
 
     companion object {
         private const val TAG = "ClipboardDao"
+        const val MAX_UNPINNED_CLIPS = 30
 
         private const val TABLE = "CLIPBOARD"
         // it's possible timestamp is not unique, so we use a separate ID
@@ -282,9 +318,9 @@ class ClipboardDao private constructor(private val db: Database) {
         fun getInstance(context: Context): ClipboardDao? {
             if (instance == null)
                 try {
-                    instance = ClipboardDao(Database.getInstance(context))
                     clipFilesDir = File(context.filesDir, "clipboard")
                     clipFilesDir.mkdirs()
+                    instance = ClipboardDao(Database.getInstance(context))
                     instance?.cleanupFiles(context.prefs())
                 } catch (e: Throwable) {
                     Log.e(TAG, "can't create ClipboardDao", e)

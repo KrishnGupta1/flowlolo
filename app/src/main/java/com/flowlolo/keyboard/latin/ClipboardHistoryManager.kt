@@ -34,9 +34,13 @@ import com.flowlolo.keyboard.latin.utils.InputTypeUtils
 import com.flowlolo.keyboard.latin.utils.Log
 import com.flowlolo.keyboard.latin.utils.ToolbarKey
 import com.flowlolo.keyboard.latin.utils.prefs
-import kotlinx.coroutines.GlobalScope
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class ClipboardHistoryManager(
         private val latinIME: LatinIME
@@ -45,18 +49,26 @@ class ClipboardHistoryManager(
     private lateinit var clipboardManager: ClipboardManager
     private var clipboardSuggestionView: View? = null
     private var clipboardDao: ClipboardDao? = null
+    private var pendingListener: ClipboardDao.Listener? = null
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var tempPrimaryClip = false
 
     fun onCreate() {
         clipboardManager = latinIME.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         clipboardManager.addPrimaryClipChangedListener(this)
-        clipboardDao = ClipboardDao.getInstance(latinIME)
-        if (latinIME.mSettings.current.mClipboardHistoryEnabled)
-            fetchPrimaryClip()
+        scope.launch {
+            val dao = withContext(Dispatchers.IO) { ClipboardDao.getInstance(latinIME) }
+            clipboardDao = dao
+            pendingListener?.let { dao?.listener = it }
+            if (latinIME.mSettings.current.mClipboardHistoryEnabled) {
+                fetchPrimaryClip()
+            }
+        }
     }
 
     fun onDestroy() {
         clipboardManager.removePrimaryClipChangedListener(this)
+        scope.cancel()
     }
 
     override fun onPrimaryClipChanged() {
@@ -67,15 +79,24 @@ class ClipboardHistoryManager(
         }
     }
 
-    // todo for later
-    //  setting whether to store sensitive clip data?
-    //  care about other clip items than first?
     private fun fetchPrimaryClip() {
         if (tempPrimaryClip) return // avoid updating history
+        val currentSettings = runCatching { Settings.getValues() }.getOrNull()
+        val editorClass = com.flowlolo.keyboard.flowlolo.EditorClassifier.fromEditorInfo(
+            runCatching { latinIME.currentInputEditorInfo }.getOrNull(),
+            currentSettings?.mIncognitoModeEnabled == true
+        )
+        if (currentSettings?.mIncognitoModeEnabled == true ||
+            editorClass.isPasswordOrRestricted ||
+            editorClass.isIncognito
+        ) {
+            return
+        }
         val clipData = clipboardManager.primaryClip ?: return
         if (clipData.itemCount == 0) return
         val clipItem = clipData.getItemAt(0) ?: return
         val description = clipData.description ?: return
+        if (ClipboardManagerCompat.getClipSensitivity(description) == true) return
         val timeStamp = ClipboardManagerCompat.getClipTimestamp(clipData)
 
         if (description.hasMimeType("text/*")) {
@@ -114,15 +135,14 @@ class ClipboardHistoryManager(
         // we need to wait a little before switching back to the original primary clip
         // a. it can happen that we switch back before the pasting has started, in that case we only past the primary clip
         // b. if we switch while the clip is pasted, it might crash the app (tested with joplin and logseq)
-        // todo: replacing the current primary clip is far from ideal, try finding a different way
-        GlobalScope.launch {
+        scope.launch {
             delay(500)
             try {
                 clipboardManager.setPrimaryClip(primaryClip)
             } catch (e: Exception) {
                 Log.i(TAG, "could not go back to old primary clip", e)
-                // happens wen the clip was a file
-                // try to find it in out clipboard entries
+                // happens when the clip was a file
+                // try to find it in our clipboard entries
                 val clip = clipboardDao?.getAll()?.firstOrNull { it.timeStamp == ClipboardManagerCompat.getClipTimestamp(primaryClip) }
                 if (clip?.filename != null)
                     clipboardManager.setPrimaryClip(ClipData(
@@ -150,6 +170,8 @@ class ClipboardHistoryManager(
 
     fun canRemove(index: Int) = clipboardDao?.isPinned(index) == false
 
+    fun canRemoveById(id: Long) = clipboardDao?.get(id)?.isPinned == false
+
     fun removeEntry(index: Int) {
         if (canRemove(index))
             clipboardDao?.deleteClipAt(index)
@@ -169,11 +191,14 @@ class ClipboardHistoryManager(
 
     fun getHistorySize() = clipboardDao?.count() ?: 0
 
+    fun getAllHistoryEntries(): List<ClipboardHistoryEntry> = clipboardDao?.getAll() ?: emptyList()
+
     fun getHistoryEntry(position: Int) = clipboardDao?.getAt(position)
 
     fun getHistoryEntryContent(id: Long) = clipboardDao?.get(id)
 
     fun setHistoryChangeListener(listener: ClipboardDao.Listener?) {
+        pendingListener = listener
         clipboardDao?.listener = listener
     }
 

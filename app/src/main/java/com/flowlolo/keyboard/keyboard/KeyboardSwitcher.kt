@@ -176,7 +176,7 @@ class KeyboardSwitcher private constructor() {
             if (inputView != null) latinIME.setInputView(onCreateInputView(displayContext, isHardwareAcceleratedDrawingEnabled))
         } else if (inputView != null
             && (latinIME.hasSuggestionStripView() == (Settings.getValues().mToolbarMode == ToolbarMode.HIDDEN || latinIME.isEmojiSearch))) {
-            latinIME.updateSuggestionStripView(inputView!!.root)
+            inputView?.let { latinIME.updateSuggestionStripView(it.root) }
         }
     }
 
@@ -319,10 +319,11 @@ class KeyboardSwitcher private constructor() {
         isVoiceOnlyHidden = voiceOnly
         val inputView = inputView ?: return
         val effectiveVoiceOnly = voiceOnly && !shouldKeepKeysVisibleForEditor()
-        if (keyboardSwitchState == KeyboardSwitchState.OTHER) {
+        if (keyboardSwitchState == KeyboardSwitchState.OTHER || isVoiceOnlyHidden) {
             inputView.wrapperView.isGone = effectiveVoiceOnly || Settings.getInstance().readShowToolbarOnly()
+            inputView.stripContainer.isGone = effectiveVoiceOnly || !latinIME.hasSuggestionStripView()
         }
-        updateSoftInputWindowLayoutParameters()
+        inputView.root.post { updateSoftInputWindowLayoutParameters() }
     }
 
     fun updateSoftInputWindowLayoutParameters() = latinIME.updateSoftInputWindowLayoutParameters(inputView?.root)
@@ -331,11 +332,11 @@ class KeyboardSwitcher private constructor() {
         val inputView = inputView ?: return
         com.flowlolo.keyboard.flowlolo.FlowLoLoImeBridge.setEmojiPanelOpen(false)
         val isGone = isImeSuppressedByHardwareKeyboard(settingsValues, toggleState)
-        inputView.stripContainer.isVisible = latinIME.hasSuggestionStripView()
+        val effectiveVoiceOnly = isVoiceOnlyHidden && !shouldKeepKeysVisibleForEditor()
+        inputView.stripContainer.isVisible = latinIME.hasSuggestionStripView() && !(effectiveVoiceOnly && toggleState == KeyboardSwitchState.OTHER)
         PointerTracker.switchTo(inputView.keyboardView)
         inputView.keyboardView.isGone = isGone
         inputView.keyboardFrame.isGone = isGone
-        val effectiveVoiceOnly = isVoiceOnlyHidden && !shouldKeepKeysVisibleForEditor()
         inputView.wrapperView.isGone = (Settings.getInstance().readShowToolbarOnly() || effectiveVoiceOnly) && toggleState == KeyboardSwitchState.OTHER
         emojiPalettes?.isGone = true
         emojiPalettes?.stopEmojiPalettes()
@@ -350,7 +351,7 @@ class KeyboardSwitcher private constructor() {
         val currentState = keyboardSwitchState
         Log.w(TAG, "onToggleKeyboard() : Current = $currentState : Toggle = $toggleState")
         if (currentState == toggleState) {
-            if (!Settings.getInstance().readShowToolbarOnly()) {
+            if (Settings.getInstance().readShowToolbarOnly()) {
                 latinIME.stopShowingInputView()
                 latinIME.hideWindow()
             }
@@ -511,6 +512,8 @@ class KeyboardSwitcher private constructor() {
     fun switchToSubtype(subtype: InputMethodSubtype?) {
         latinIME.switchToSubtype(subtype)
     }
+
+    fun isInUtilityEditingMode(): Boolean = state.isInUtilityEditingMode()
 
     // TODO: Remove this method. Come up with a more comprehensive way to reset the keyboard layout
     // when a keyboard layout set doesn't get reloaded in LatinIME.onStartInputViewInternal().
@@ -713,7 +716,8 @@ class KeyboardSwitcher private constructor() {
             setMainKeyboardFrame(currentSettingsValues, toggleState)
             // TODO: pass this object to setKeyboard instead of getting the current values.
             val oldKeyboard = inputView.keyboardView.keyboard
-            val newKeyboard = keyboardLayoutSet!!.getKeyboard(keyboardElement)
+            val layoutSet = keyboardLayoutSet ?: return
+            val newKeyboard = layoutSet.getKeyboard(keyboardElement)
             inputView.keyboardView.setKeyboard(newKeyboard)
             inputView.root.setKeyboardTopPadding(newKeyboard.mTopPadding)
             inputView.keyboardView.setKeyPreviewPopupEnabled(currentSettingsValues.mKeyPreviewPopupOn)

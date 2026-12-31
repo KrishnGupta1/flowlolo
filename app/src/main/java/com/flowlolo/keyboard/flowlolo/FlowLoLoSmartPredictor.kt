@@ -126,7 +126,7 @@ object FlowLoLoSmartPredictor {
             "better", "important", "ready", "free", "available", "looking", "forward", "trying",
             "working", "going", "coming", "getting", "taking", "making", "doing", "saying",
             "telling", "asking", "waiting", "building", "fixing", "testing", "running",
-            "flowlolo", "rk", "gemini", "groq", "android", "whatsapp", "youtube", "gmail"
+            "flowlolo", "gemini", "groq", "android", "whatsapp", "youtube", "gmail"
         )
         // Top everyday Hinglish (Roman Hindi) words used daily in Indian chats
         addAll(
@@ -172,7 +172,7 @@ object FlowLoLoSmartPredictor {
         "wht" to listOf("What", "What is"),
         "wt" to listOf("What", "Wait"),
         "u" to listOf("you", "You"),
-        "r" to listOf("are", "RK"),
+        "r" to listOf("are", "right"),
         "ur" to listOf("your", "Your"),
         "hv" to listOf("have", "Have"),
         "cn" to listOf("can", "Can"),

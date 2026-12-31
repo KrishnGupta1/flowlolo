@@ -50,6 +50,14 @@ class KeyboardActionListenerImpl(private val latinIME: LatinIME, private val inp
     // language slide state
     private var initialSubtype: InputMethodSubtype? = null
     private var subtypeSwitchCount = 0
+    private var dpadShiftSelectActive = false
+
+    private fun clearDpadShiftSelectLock() {
+        if (dpadShiftSelectActive) {
+            dpadShiftSelectActive = false
+            keyboardSwitcher.mainKeyboardView?.updateLockState(KeyCode.SHIFT, false)
+        }
+    }
 
     override fun onPressKey(primaryCode: Int, repeatCount: Int, pointerCount: Int, hapticEvent: HapticEvent) {
         metaOnPressKey(primaryCode)
@@ -140,19 +148,30 @@ class KeyboardActionListenerImpl(private val latinIME: LatinIME, private val inp
         if (Settings.getValues().mIsLocked && KeyCode.isIsBlockedWhenLocked(primaryCode))
             return
         val mkv = keyboardSwitcher.mainKeyboardView
+        val inDpadMode = mkv?.keyboard?.mId?.element == KeyboardElement.DPAD
+        if (!inDpadMode) {
+            clearDpadShiftSelectLock()
+        } else if (primaryCode == KeyCode.SHIFT) {
+            dpadShiftSelectActive = !dpadShiftSelectActive
+            mkv?.updateLockState(KeyCode.SHIFT, dpadShiftSelectActive)
+            return
+        } else if (primaryCode in dpadClearShiftCodes) {
+            clearDpadShiftSelectLock()
+        }
+
+        val dpadShiftMeta = if (inDpadMode && dpadShiftSelectActive && primaryCode in dpadSelectionNavCodes) {
+            KeyEvent.META_SHIFT_ON
+        } else {
+            0
+        }
+        val effectiveMeta = metaState or dpadShiftMeta
 
         // checking if the character is a combining accent
         val event = if (primaryCode in combiningRange) { // todo: should this be done later, maybe in inputLogic?
-            Event.createSoftwareDeadEvent(primaryCode, 0, metaState,
+            Event.createSoftwareDeadEvent(primaryCode, 0, effectiveMeta,
                 mkv?.getKeyX(x) ?: Constants.NOT_A_COORDINATE, mkv?.getKeyY(y) ?: Constants.NOT_A_COORDINATE, null)
         } else {
-            // todo:
-            //  setting meta shift should only be done for arrow and similar cursor movement keys
-            //  should only be enabled once it works more reliably (currently depends on app for some reason)
-//            if (mkv.keyboard?.mId?.isAlphabetShiftedManually == true)
-//                Event.createSoftwareKeypressEvent(primaryCode, metaState or KeyEvent.META_SHIFT_ON, mkv.getKeyX(x), mkv.getKeyY(y), isKeyRepeat)
-//            else Event.createSoftwareKeypressEvent(primaryCode, metaState, mkv.getKeyX(x), mkv.getKeyY(y), isKeyRepeat)
-            Event.createSoftwareKeypressEvent(primaryCode, metaState,
+            Event.createSoftwareKeypressEvent(primaryCode, effectiveMeta,
                 mkv?.getKeyX(x) ?: Constants.NOT_A_COORDINATE, mkv?.getKeyY(y) ?: Constants.NOT_A_COORDINATE, isKeyRepeat)
         }
         latinIME.onEvent(event)
@@ -543,6 +562,36 @@ class KeyboardActionListenerImpl(private val latinIME: LatinIME, private val inp
             KeyCode.META_RIGHT              -> KeyEvent.META_META_RIGHT_ON
             else -> null
         }
+
+        private val dpadSelectionNavCodes = setOf(
+            KeyCode.ARROW_LEFT,
+            KeyCode.ARROW_RIGHT,
+            KeyCode.ARROW_UP,
+            KeyCode.ARROW_DOWN,
+            KeyCode.WORD_LEFT,
+            KeyCode.WORD_RIGHT,
+            KeyCode.MOVE_START_OF_LINE,
+            KeyCode.MOVE_END_OF_LINE,
+            KeyCode.MOVE_START_OF_PAGE,
+            KeyCode.MOVE_END_OF_PAGE,
+            KeyCode.PAGE_UP,
+            KeyCode.PAGE_DOWN
+        )
+
+        private val dpadClearShiftCodes = setOf(
+            KeyCode.CLIPBOARD_COPY,
+            KeyCode.CLIPBOARD_CUT,
+            KeyCode.CLIPBOARD_PASTE,
+            KeyCode.CLIPBOARD_SELECT_ALL,
+            KeyCode.UNDO,
+            KeyCode.REDO,
+            KeyCode.ALPHA,
+            KeyCode.SYMBOL,
+            KeyCode.EMOJI,
+            KeyCode.CLIPBOARD,
+            KeyCode.NUMPAD,
+            KeyCode.DPAD
+        )
 
         private fun Int.isMetaLock() = this == KeyCode.CTRL_LOCK || this == KeyCode.ALT_LOCK || this == KeyCode.FN_LOCK || this == KeyCode.META_LOCK
     }

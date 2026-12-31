@@ -11,6 +11,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.TextView
+import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
 import com.flowlolo.keyboard.latin.ClipboardHistoryEntry
 import com.flowlolo.keyboard.latin.ClipboardHistoryManager
@@ -23,13 +24,48 @@ class ClipboardAdapter(
        val keyEventListener: OnKeyEventListener
 ) : RecyclerView.Adapter<ClipboardAdapter.ViewHolder>() {
 
+    private data class ClipRowSnapshot(
+        val id: Long,
+        val isPinned: Boolean,
+        val text: String?,
+        val filename: String?
+    )
+
     var clipboardHistoryManager: ClipboardHistoryManager? = null
+    var onMenuClicked: ((ClipboardHistoryEntry) -> Unit)? = null
+    var pinnedOnlyFilter: Boolean = false
+
+    private val items = mutableListOf<ClipboardHistoryEntry>()
+    private var snapshots: List<ClipRowSnapshot> = emptyList()
 
     var pinnedIconResId = 0
     var itemBackgroundId = 0
     var itemTypeFace: Typeface? = null
     var itemTextColor = 0
     var itemTextSize = 0f
+
+    fun syncFromManager() {
+        val all = clipboardHistoryManager?.getAllHistoryEntries() ?: emptyList()
+        val nextEntries = if (pinnedOnlyFilter) all.filter { it.isPinned } else all.toList()
+        val nextSnapshots = nextEntries.map {
+            ClipRowSnapshot(id = it.id, isPinned = it.isPinned, text = it.text, filename = it.filename)
+        }
+        val oldSnapshots = snapshots
+        val diff = DiffUtil.calculateDiff(object : DiffUtil.Callback() {
+            override fun getOldListSize() = oldSnapshots.size
+            override fun getNewListSize() = nextSnapshots.size
+            override fun areItemsTheSame(oldItemPosition: Int, newItemPosition: Int) =
+                oldSnapshots[oldItemPosition].id == nextSnapshots[newItemPosition].id
+            override fun areContentsTheSame(oldItemPosition: Int, newItemPosition: Int) =
+                oldSnapshots[oldItemPosition] == nextSnapshots[newItemPosition]
+        })
+        items.clear()
+        items.addAll(nextEntries)
+        snapshots = nextSnapshots
+        diff.dispatchUpdatesTo(this)
+    }
+
+    fun getItemAt(position: Int): ClipboardHistoryEntry? = items.getOrNull(position)
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
         val view = LayoutInflater.from(parent.context)
@@ -38,19 +74,17 @@ class ClipboardAdapter(
     }
 
     override fun onBindViewHolder(holder: ViewHolder, position: Int) {
-        holder.setContent(getItem(position))
+        holder.setContent(getItemAt(position))
     }
 
-    private fun getItem(position: Int) = clipboardHistoryManager?.getHistoryEntry(position)
-
-    override fun getItemCount() = clipboardHistoryManager?.getHistorySize() ?: 0
+    override fun getItemCount() = items.size
 
     inner class ViewHolder(
             view: View
     ) : RecyclerView.ViewHolder(view), View.OnClickListener, View.OnTouchListener, View.OnLongClickListener {
 
         private val pinnedIconView: ImageView
-        private val deleteIconView: ImageView
+        private val menuIconView: ImageView
         private val contentTextView: TextView
         private val contentImageView: ImageView
 
@@ -72,22 +106,25 @@ class ClipboardAdapter(
                     clipboardHistoryManager?.toggleClipPinned(clipId)
                 }
             }
-            deleteIconView = view.findViewById<ImageView>(R.id.clipboard_entry_delete_icon).apply {
-                alpha = 0.6f
+            menuIconView = view.findViewById<ImageView>(R.id.clipboard_entry_menu_icon).apply {
+                alpha = 0.78f
                 setOnClickListener {
                     val clipId = itemView.tag as? Long ?: return@setOnClickListener
-                    clipboardHistoryManager?.removeEntryById(clipId)
+                    val entry = items.firstOrNull { it.id == clipId }
+                        ?: clipboardHistoryManager?.getHistoryEntryContent(clipId)
+                        ?: return@setOnClickListener
+                    onMenuClicked?.invoke(entry)
                 }
             }
             contentTextView = view.findViewById<TextView>(R.id.clipboard_entry_text_content).apply {
                 typeface = itemTypeFace
                 setTextColor(itemTextColor)
-                setTextSize(TypedValue.COMPLEX_UNIT_PX, itemTextSize * 0.90f)
+                setTextSize(TypedValue.COMPLEX_UNIT_PX, itemTextSize * 0.88f)
             }
             contentImageView = view.findViewById(R.id.clipboard_entry_image_content)
             clipboardLayoutParams.setItemProperties(view)
             colors.setColor(pinnedIconView, ColorType.CLIPBOARD_PIN)
-            colors.setColor(deleteIconView, ColorType.KEY_TEXT)
+            colors.setColor(menuIconView, ColorType.KEY_TEXT)
         }
 
         fun setContent(historyEntry: ClipboardHistoryEntry?) {
@@ -99,7 +136,7 @@ class ClipboardAdapter(
                 contentTextView.text = historyEntry.text?.take(1000) // truncate displayed text for performance reasons
             }
             pinnedIconView.visibility = View.VISIBLE
-            pinnedIconView.alpha = if (historyEntry.isPinned) 1.0f else 0.34f
+            pinnedIconView.alpha = if (historyEntry.isPinned) 1.0f else 0.28f
             contentImageView.visibility = if (historyEntry.filename != null) View.VISIBLE else View.GONE
             contentTextView.visibility = if (contentTextView.text.isNullOrEmpty()) View.GONE else View.VISIBLE
         }
@@ -107,17 +144,23 @@ class ClipboardAdapter(
         @SuppressLint("ClickableViewAccessibility")
         override fun onTouch(view: View, event: MotionEvent): Boolean {
             if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-                keyEventListener.onKeyDown(view.tag as Long)
+                val clipId = view.tag as? Long ?: return false
+                keyEventListener.onKeyDown(clipId)
             }
             return false
         }
 
         override fun onClick(view: View) {
-            keyEventListener.onKeyUp(view.tag as Long)
+            val clipId = view.tag as? Long ?: return
+            keyEventListener.onKeyUp(clipId)
         }
 
         override fun onLongClick(view: View): Boolean {
-            clipboardHistoryManager?.toggleClipPinned(view.tag as Long)
+            val clipId = view.tag as? Long ?: return false
+            val entry = items.firstOrNull { it.id == clipId }
+                ?: clipboardHistoryManager?.getHistoryEntryContent(clipId)
+                ?: return false
+            onMenuClicked?.invoke(entry)
             return true
         }
     }

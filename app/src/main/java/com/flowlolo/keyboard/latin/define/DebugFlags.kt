@@ -29,6 +29,23 @@ object DebugFlags {
         DEBUG_ENABLED = context.prefs().getBoolean(DebugSettings.PREF_DEBUG_MODE, Defaults.PREF_DEBUG_MODE)
         CrashReportExceptionHandler(context.applicationContext).install()
     }
+
+    fun findLatestCrashReport(context: Context): File? {
+        val candidates = listOfNotNull(
+            runCatching { context.getExternalFilesDir(null) }.getOrNull(),
+            runCatching { DeviceProtectedUtils.getFilesDir(context) }.getOrNull()
+        )
+        return candidates
+            .flatMap { dir -> dir.listFiles { _, name -> name.startsWith("crash_report_") && name.endsWith(".txt") }?.toList().orEmpty() }
+            .maxByOrNull { it.lastModified() }
+    }
+
+    fun readLatestCrashSummary(context: Context): String? {
+        val file = findLatestCrashReport(context) ?: return null
+        return runCatching {
+            file.readText().take(24_000)
+        }.getOrNull()
+    }
 }
 
 // basically copied from StreetComplete
@@ -58,7 +75,7 @@ $stackTrace
 Last log:
 ${Log.getLog(100).joinToString("\n")}
 """)
-        defaultUncaughtExceptionHandler!!.uncaughtException(t, e)
+        defaultUncaughtExceptionHandler?.uncaughtException(t, e)
     }
 
     private fun writeCrashReportToFile(text: String) {

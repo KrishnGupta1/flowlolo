@@ -68,6 +68,7 @@ class LiveAudioLevelNormalizer {
 sealed interface CaptureStopOutcome {
     data class Recorded(
         val wavFile: File,
+        val tailWavFile: File? = wavFile,
         val pcmSamples: ShortArray,
         val durationMs: Long,
         val peakAmplitude: Int,
@@ -104,6 +105,8 @@ class AudioCaptureController(context: Context) {
     private var totalSamplesCount: Long = 0L
     private var zeroRunMs: Long = 0L
     private var detectedHardwareMute: Boolean = false
+    @Volatile
+    private var lastAheadSentByteIndex: Int = 0
 
     val isRecording: Boolean
         get() = captureJob?.isActive == true
@@ -142,6 +145,7 @@ class AudioCaptureController(context: Context) {
         totalSamplesCount = 0L
         zeroRunMs = 0L
         detectedHardwareMute = false
+        lastAheadSentByteIndex = 0
         capturedSamplesStream = ByteArrayOutputStream(SAMPLE_RATE * 2 * 10)
         startedAtMs = System.currentTimeMillis()
         audioRecord = record
@@ -216,6 +220,7 @@ class AudioCaptureController(context: Context) {
                                 val tempChunk = createWavTempFile(appContext, "ahead_chunk", bytes)
                                 chunkBuffer.reset()
                                 lastChunkEmitAtMs = System.currentTimeMillis()
+                                lastAheadSentByteIndex = capturedSamplesStream?.size() ?: (lastAheadSentByteIndex + bytes.size)
                                 onAheadChunkWav(tempChunk)
                             }
                         }
@@ -260,6 +265,8 @@ class AudioCaptureController(context: Context) {
 
         val pcmBytes = capturedSamplesStream?.toByteArray() ?: ByteArray(0)
         capturedSamplesStream = null
+        val tailStart = lastAheadSentByteIndex.coerceIn(0, pcmBytes.size)
+        lastAheadSentByteIndex = 0
         val elapsedMs = (totalSamplesCount * 1000L) / SAMPLE_RATE
 
         if (detectedHardwareMute && peakSample == 0) {
@@ -277,11 +284,21 @@ class AudioCaptureController(context: Context) {
         }
 
         val wavFile = createWavTempFile(appContext, "flowlolo_cap", pcmBytes)
+        val tailWavFile = when {
+            tailStart == 0 -> wavFile
+            pcmBytes.size - tailStart >= 6_400 -> createWavTempFile(
+                appContext,
+                "flowlolo_tail",
+                pcmBytes.copyOfRange(tailStart, pcmBytes.size)
+            )
+            else -> null
+        }
         val shorts = ShortArray(pcmBytes.size / 2)
         ByteBuffer.wrap(pcmBytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(shorts)
 
         CaptureStopOutcome.Recorded(
             wavFile = wavFile,
+            tailWavFile = tailWavFile,
             pcmSamples = shorts,
             durationMs = elapsedMs,
             peakAmplitude = peakSample,

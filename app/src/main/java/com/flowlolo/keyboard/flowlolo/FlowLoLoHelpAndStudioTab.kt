@@ -95,6 +95,24 @@ fun FlowLoLoHelpTab(
                 DiagLine("Microphone Permission (RECORD_AUDIO)", setupState.micGranted)
                 DiagLine("Android Notifications Allowed", setupState.notificationsGranted)
                 DiagLine("Active Speech Engine (${settings.speechProvider.label})", true)
+                val latestCrashReport = remember { com.flowlolo.keyboard.latin.define.DebugFlags.readLatestCrashSummary(context) }
+                if (latestCrashReport != null) {
+                    OutlinedButton(
+                        onClick = {
+                            val share = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, "FlowLoLo Crash Report")
+                                putExtra(Intent.EXTRA_TEXT, latestCrashReport)
+                            }
+                            runCatching {
+                                context.startActivity(Intent.createChooser(share, "Share Crash Report"))
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Share Latest Crash Report")
+                    }
+                }
                 Text(
                     "Note: Password & OTP boxes automatically lock voice & AI history on Android for security. Every chat, email, browser, and note app works normally.",
                     fontSize = 11.sp,
@@ -220,13 +238,24 @@ fun PaperAndInkStudioDialog(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val ui by runtime.uiState.collectAsState()
+    val settings by FlowLoLoPrefs.snapshot.collectAsState()
+    val audioLevel by runtime.audioLevelFlow.collectAsState()
+    val elapsedSec by runtime.elapsedSecondsFlow.collectAsState()
     var letterText by remember { mutableStateOf("") }
+    var busyLabel by remember { mutableStateOf<String?>(null) }
+    var studioNotice by remember { mutableStateOf<String?>(null) }
 
     DisposableEffect(Unit) {
+        runtime.setStudioSessionActive(true)
         runtime.setCustomCommitCallback { dictated ->
-            letterText = if (letterText.isBlank()) dictated else "$letterText $dictated"
+            val clean = dictated.trim()
+            if (clean.isNotEmpty()) {
+                letterText = if (letterText.isBlank()) clean else "$letterText $clean"
+                studioNotice = null
+            }
         }
         onDispose {
+            runtime.setStudioSessionActive(false)
             runtime.setCustomCommitCallback(null)
             runtime.cancelActiveWork()
         }
@@ -244,7 +273,7 @@ fun PaperAndInkStudioDialog(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {
@@ -256,12 +285,91 @@ fun PaperAndInkStudioDialog(
                             color = Color(0xFF2B2118)
                         )
                         Text(
-                            "Tap mic, speak naturally in Hindi, Hinglish or English.",
+                            "Tap mic, pick tone/language, speak until Done.",
                             fontSize = 12.sp,
                             color = Color(0xFF6B5B4E)
                         )
                     }
                     OutlinedButton(onClick = onDismiss) { Text("Close") }
+                }
+
+                // Inline Tone & Language selector directly in Paper & Ink Studio
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    listOf(
+                        Triple("Natural", FlowLoLoConfig.VoiceStyle.NEUTRAL, true),
+                        Triple("Casual", FlowLoLoConfig.VoiceStyle.CASUAL, true),
+                        Triple("Formal", FlowLoLoConfig.VoiceStyle.FORMAL, true),
+                        Triple("Exact", settings.voiceStyle, false)
+                    ).forEach { (label, style, fixGram) ->
+                        val selected = if (!fixGram) !settings.fixGrammarAsISpeak else (settings.fixGrammarAsISpeak && settings.voiceStyle == style)
+                        Surface(
+                            color = if (selected) Color(0xFF7C3AED) else Color(0xFFEDE8DC),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                scope.launch {
+                                    FlowLoLoPrefs.update(context) {
+                                        it.copy(voiceStyle = style, fixGrammarAsISpeak = fixGram)
+                                    }
+                                }
+                            }
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp)
+                            ) {
+                                Text(
+                                    label,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (selected) Color.White else Color(0xFF2B2118)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FlowLoLoConfig.SpeakIn.entries.forEach { sp ->
+                        val selected = settings.speakIn == sp
+                        val shortLabel = when (sp) {
+                            FlowLoLoConfig.SpeakIn.AUTO -> "Auto"
+                            FlowLoLoConfig.SpeakIn.HINDI -> "Hi / Hing"
+                            FlowLoLoConfig.SpeakIn.ENGLISH -> "English"
+                        }
+                        Surface(
+                            color = if (selected) Color(0xFF1E1B4B) else Color(0xFFEDE8DC),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                scope.launch { FlowLoLoPrefs.update(context) { it.copy(speakIn = sp) } }
+                            }
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(vertical = 7.dp, horizontal = 4.dp)
+                            ) {
+                                Text(
+                                    shortLabel,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    fontWeight = FontWeight.Medium,
+                                    color = if (selected) Color.White else Color(0xFF2B2118)
+                                )
+                            }
+                        }
+                    }
                 }
 
                 OutlinedTextField(
@@ -280,9 +388,46 @@ fun PaperAndInkStudioDialog(
                     shape = RoundedCornerShape(14.dp)
                 )
 
-                if (ui.errorBanner != null || ui.statusBanner != null) {
+                val listening = ui.phase == DictationUiPhase.LISTENING
+                val processing = ui.phase == DictationUiPhase.PROCESSING
+                if (listening || processing) {
+                    Surface(
+                        color = Color(0xFFF3EFE6),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    if (processing) "Transcribing..." else "${ui.activeSttLabel.ifBlank { "Voice" }} · ${elapsedSec / 60}:${(elapsedSec % 60).toString().padStart(2, '0')} · level ${(audioLevel * 100).toInt()}%",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (listening) Color(0xFF991B1B) else Color(0xFF7C3AED)
+                                )
+                                Text(
+                                    "Tap Stop to finish",
+                                    fontSize = 11.sp,
+                                    color = Color(0xFF6B5B4E)
+                                )
+                            }
+                            if (ui.livePartialText.isNotBlank()) {
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    ui.livePartialText,
+                                    fontSize = 13.sp,
+                                    color = Color(0xFF1F1610),
+                                    maxLines = 2
+                                )
+                            }
+                        }
+                    }
+                } else if (ui.errorBanner != null || studioNotice != null || ui.statusBanner != null) {
                     Text(
-                        ui.errorBanner ?: ui.statusBanner.orEmpty(),
+                        ui.errorBanner ?: studioNotice ?: ui.statusBanner.orEmpty(),
                         fontSize = 12.sp,
                         color = if (ui.errorBanner != null) Color(0xFF991B1B) else Color(0xFF46745D)
                     )
@@ -293,9 +438,12 @@ fun PaperAndInkStudioDialog(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    val listening = ui.phase == DictationUiPhase.LISTENING
                     Button(
-                        onClick = { runtime.onAiMicTapped() },
+                        onClick = {
+                            studioNotice = null
+                            runtime.onAiMicTapped()
+                        },
+                        enabled = !processing,
                         shape = CircleShape,
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
                         colors = ButtonDefaults.buttonColors(
@@ -306,7 +454,7 @@ fun PaperAndInkStudioDialog(
                     ) {
                         Icon(
                             if (listening) Icons.Rounded.Stop else Icons.Rounded.Mic,
-                            contentDescription = "Mic",
+                            contentDescription = if (listening) "Stop Dictation" else "Start Dictation",
                             tint = Color.White,
                             modifier = Modifier.size(26.dp)
                         )
@@ -320,55 +468,128 @@ fun PaperAndInkStudioDialog(
                         val actionPad = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp, vertical = 6.dp)
                         FilledTonalButton(
                             onClick = {
-                                if (letterText.isNotBlank()) {
-                                    scope.launch {
-                                        val settings = FlowLoLoPrefs.snapshot.value
-                                        val router = runtime.buildRouter(settings)
-                                        when (val res = router.llm?.fixGrammar(letterText, settings.voiceStyle)) {
-                                            is EngineResult.Success -> letterText = res.value
-                                            is EngineResult.Failure -> Toast.makeText(context, res.message, Toast.LENGTH_SHORT).show()
-                                            else -> letterText = TranscriptGuards.cleanDeterministically(letterText, true, emptyList())
+                                if (letterText.isBlank()) {
+                                    studioNotice = "Speak or type text first."
+                                    return@FilledTonalButton
+                                }
+                                busyLabel = "Polish"
+                                studioNotice = null
+                                scope.launch {
+                                    val settingsNow = FlowLoLoPrefs.snapshot.value
+                                    val router = runtime.buildRouter(settingsNow)
+                                    val llm = router.llm
+                                    if (llm != null && (llm.kind == EngineKind.OFFLINE || router.canUseOnline())) {
+                                        when (val res = llm.fixGrammar(letterText, settingsNow.voiceStyle)) {
+                                            is EngineResult.Success -> {
+                                                letterText = TranscriptGuards.guardLlmCleanup(
+                                                    letterText, res.value, settingsNow.removeFillers, runtime.vocabStore.state.value.mappings
+                                                )
+                                                studioNotice = "Polished (${settingsNow.voiceStyle.label})"
+                                            }
+                                            is EngineResult.Failure -> {
+                                                letterText = TranscriptGuards.cleanDeterministically(letterText, true, runtime.vocabStore.state.value.mappings)
+                                                studioNotice = "${res.message} — applied basic cleanup"
+                                            }
+                                            else -> {
+                                                letterText = TranscriptGuards.cleanDeterministically(letterText, true, runtime.vocabStore.state.value.mappings)
+                                                studioNotice = "Applied offline cleanup (add free API key for AI polish)"
+                                            }
                                         }
+                                    } else {
+                                        letterText = TranscriptGuards.cleanDeterministically(letterText, true, runtime.vocabStore.state.value.mappings)
+                                        studioNotice = "Applied offline cleanup"
                                     }
+                                    busyLabel = null
                                 }
                             },
+                            enabled = busyLabel == null,
                             contentPadding = actionPad,
                             modifier = Modifier.weight(1f)
                         ) {
                             Icon(Icons.Rounded.AutoFixHigh, contentDescription = null, modifier = Modifier.size(14.dp))
                             Spacer(Modifier.width(3.dp))
-                            Text("Polish", fontSize = 11.sp, maxLines = 1, softWrap = false)
+                            Text(if (busyLabel == "Polish") "..." else "Polish", fontSize = 11.sp, maxLines = 1, softWrap = false)
                         }
 
                         FilledTonalButton(
                             onClick = {
-                                if (letterText.isNotBlank()) {
-                                    val hasDev = letterText.any { it in '\u0900'..'\u097F' }
-                                    letterText = if (hasDev) TranscriptGuards.devanagariToRoman(letterText) else letterText
-                                    scope.launch {
-                                        val router = runtime.buildRouter(FlowLoLoPrefs.snapshot.value)
-                                        val res = router.llm?.translate(letterText, if (hasDev) "English" else "Hinglish Roman")
-                                        if (res is EngineResult.Success) letterText = res.value
+                                if (letterText.isBlank()) {
+                                    studioNotice = "Speak or type text first."
+                                    return@FilledTonalButton
+                                }
+                                val hasDev = letterText.any { it in '\u0900'..'\u097F' }
+                                val target = if (hasDev) "natural English" else "Hinglish Roman"
+                                busyLabel = "Trans"
+                                studioNotice = null
+                                scope.launch {
+                                    val settingsNow = FlowLoLoPrefs.snapshot.value
+                                    val router = runtime.buildRouter(settingsNow)
+                                    val llm = router.llm
+                                    if (llm != null && (llm.kind == EngineKind.OFFLINE || router.canUseOnline())) {
+                                        when (val res = llm.translate(letterText, target)) {
+                                            is EngineResult.Success -> {
+                                                letterText = TranscriptGuards.stripReasoningBlocks(res.value).trim()
+                                                studioNotice = "Translated -> $target"
+                                            }
+                                            is EngineResult.Failure -> {
+                                                if (hasDev) {
+                                                    letterText = TranscriptGuards.devanagariToRoman(letterText)
+                                                    studioNotice = "Converted to Hinglish Roman (AI error: ${res.message})"
+                                                } else {
+                                                    studioNotice = res.message
+                                                }
+                                            }
+                                            EngineResult.NotConfigured -> {
+                                                if (hasDev) {
+                                                    letterText = TranscriptGuards.devanagariToRoman(letterText)
+                                                    studioNotice = "Converted to Hinglish (add API key for full translation)"
+                                                } else {
+                                                    studioNotice = "Add Groq, OpenRouter Free, or Gemini key in Voice tab to translate"
+                                                }
+                                            }
+                                            EngineResult.OfflineOnly -> {
+                                                if (hasDev) {
+                                                    letterText = TranscriptGuards.devanagariToRoman(letterText)
+                                                    studioNotice = "Offline transliteration -> Hinglish Roman"
+                                                } else {
+                                                    studioNotice = "Turn off Offline-Only mode to translate"
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        if (hasDev) {
+                                            letterText = TranscriptGuards.devanagariToRoman(letterText)
+                                            studioNotice = "Converted to Hinglish Roman"
+                                        } else {
+                                            studioNotice = "Add Groq / OpenRouter / Gemini key for translation"
+                                        }
                                     }
+                                    busyLabel = null
                                 }
                             },
+                            enabled = busyLabel == null,
                             contentPadding = actionPad,
                             modifier = Modifier.weight(1.15f)
                         ) {
                             Icon(Icons.Rounded.Translate, contentDescription = null, modifier = Modifier.size(14.dp))
                             Spacer(Modifier.width(3.dp))
-                            Text("Translate", fontSize = 11.sp, maxLines = 1, softWrap = false)
+                            Text(if (busyLabel == "Trans") "..." else "Translate", fontSize = 11.sp, maxLines = 1, softWrap = false)
                         }
 
                         FilledTonalButton(
                             onClick = {
                                 if (ui.phase == DictationUiPhase.SPEAKING) runtime.stopSpeech()
                                 else if (letterText.isNotBlank()) runtime.speakText(letterText)
+                                else studioNotice = "Write or dictate text first."
                             },
                             contentPadding = actionPad,
                             modifier = Modifier.weight(1f)
                         ) {
-                            Icon(Icons.Rounded.VolumeUp, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Icon(
+                                if (ui.phase == DictationUiPhase.SPEAKING) Icons.Rounded.Stop else Icons.Rounded.VolumeUp,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp)
+                            )
                             Spacer(Modifier.width(3.dp))
                             Text(
                                 if (ui.phase == DictationUiPhase.SPEAKING) "Stop" else "Read",
@@ -380,9 +601,12 @@ fun PaperAndInkStudioDialog(
 
                         FilledTonalButton(
                             onClick = {
-                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                cm?.setPrimaryClip(ClipData.newPlainText("Paper Studio Note", letterText))
-                                Toast.makeText(context, "Copied note", Toast.LENGTH_SHORT).show()
+                                if (letterText.isNotBlank()) {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    cm?.setPrimaryClip(ClipData.newPlainText("Paper Studio Note", letterText))
+                                    studioNotice = "Copied note"
+                                    Toast.makeText(context, "Copied note", Toast.LENGTH_SHORT).show()
+                                }
                             },
                             contentPadding = actionPad,
                             modifier = Modifier.weight(1f)

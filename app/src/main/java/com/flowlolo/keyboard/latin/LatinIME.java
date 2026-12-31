@@ -748,7 +748,10 @@ public class LatinIME extends InputMethodService implements
         if (hasSuggestionStripView()) {
             mSuggestionStripView.setRtl(mRichImm.getCurrentSubtype().isRtlSubtype());
         }
-        mSettings.saveSubtypeForApp(mRichImm.getCurrentSubtype(), getCurrentInputEditorInfo().packageName);
+        final EditorInfo editorInfo = getCurrentInputEditorInfo();
+        if (editorInfo != null && editorInfo.packageName != null) {
+            mSettings.saveSubtypeForApp(mRichImm.getCurrentSubtype(), editorInfo.packageName);
+        }
     }
 
     /** alias to onCurrentInputMethodSubtypeChanged with a better name, as it's also used for internal switching */
@@ -889,14 +892,10 @@ public class LatinIME extends InputMethodService implements
                 // later call will be done in #retryResetCaches.
                 mKeyboardSwitcher.saveKeyboardState();
             }
-        } else if (restarting) {
-            // TODO: Come up with a more comprehensive way to reset the keyboard layout when
-            // a keyboard layout set doesn't get reloaded in this method.
+        } else if (restarting && !mKeyboardSwitcher.isInUtilityEditingMode()) {
+            // Keep DPAD editing pad and Clipboard panel open across host cursor/selection updates
+            // until the user explicitly taps ABC or switches to a different field.
             mKeyboardSwitcher.resetKeyboardStateToAlphabet();
-            // In apps like Talk, we come here when the text is sent and the field gets emptied and
-            // we need to re-evaluate the shift state, but not the whole layout which would be
-            // disruptive.
-            // Space state must be updated before calling updateShiftState
             mKeyboardSwitcher.updateShiftState(getCurrentAutoCapsState(), getCurrentRecapitalizeState());
         }
         // Set neutral suggestions and show the toolbar if the "Auto show toolbar" setting is enabled.
@@ -1157,7 +1156,9 @@ public class LatinIME extends InputMethodService implements
         // Without this function the inline autofill suggestions will not be visible
         mHandler.cancelResumeSuggestions();
 
-        mSuggestionStripView.setExternalSuggestionView(inlineSuggestionView, true);
+        if (mSuggestionStripView != null) {
+            mSuggestionStripView.setExternalSuggestionView(inlineSuggestionView, true);
+        }
 
         return true;
     }
