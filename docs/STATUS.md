@@ -11,7 +11,7 @@
 | Check | Status | Proof / Exact Finding |
 |---|---|---|
 | Local `./gradlew --offline :app:testRunTestsUnitTest` | **BLOCKED (Sandbox Network)** | Sandbox DNS blocks `services.gradle.org` (`UnknownHostException`); `/home/antigravity/.gradle` wrapper cache unavailable offline. Verification runs through `.github/workflows/build-apk.yml`. |
-| GitHub Actions CI (`v2.5.1-flowlolo`, latest commit pending push) | **PENDING / VERIFYING NEXT** | Will execute `:app:testRunTestsUnitTest`, `:app:lintDebug`, `:app:assembleDebug`, `:app:assembleRelease`, 16KB ELF alignment check (`useLegacyPackaging = false`), and publish `v2.5.1-flowlolo` / `v2.5.0-latest` release APKs. |
+| GitHub Actions CI (`v2.5.1-flowlolo` PR `#1`, Run `52963797613`) | **WORKS (CI build, lint & unit tests only — NOT TESTED on phone)** | `gh run view 52963797613` confirmed `conclusion: success` for `Verify 16 KB ELF alignment on arm64-v8a libraries`, `Run unit tests` (`:app:testRunTestsUnitTest`, 253 `@Test` annotations across existing + new `Phase2To5ReliabilityAndSecurityTest`), `Run Android Lint` (`:app:lintDebug`), `Build Debug and Release APKs`, `Verify APK outputs`, and `Upload APK and report artifacts`. |
 | Real Phone Device Execution (ADB / Physical Phone) | **NOT TESTED** | No ADB/emulator/phone attached in remote cloud VM. Owner must run final checklist on Android 11–16 phone after downloading CI Release APK. |
 
 ---
