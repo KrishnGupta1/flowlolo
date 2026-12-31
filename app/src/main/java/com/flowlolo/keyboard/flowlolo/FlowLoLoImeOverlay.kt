@@ -1073,7 +1073,7 @@ private fun VoiceOnlyDock(
                     .height(44.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(subtleCard)
-                    .clickable { onDeleteChar() }
+                    .repeatOnPress { onDeleteChar() }
                     .padding(horizontal = 10.dp),
                 contentAlignment = Alignment.Center
             ) {

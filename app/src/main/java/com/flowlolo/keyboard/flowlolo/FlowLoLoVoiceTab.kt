@@ -220,9 +220,11 @@ fun FlowLoLoVoiceTab(
             ModelCatalog.STT_MODELS.forEach { spec ->
                 OfflineModelRow(
                     spec = spec,
-                    isSelected = settings.offlineWhisperId == spec.id,
+                    isSelected = settings.speechProvider == FlowLoLoConfig.SpeechProvider.OFFLINE_WHISPER &&
+                        settings.offlineWhisperId == spec.id,
                     wifiOnly = settings.wifiOnlyDownloads,
                     deviceRamMb = deviceRamMb,
+                    refreshTick = refreshTick,
                     onSelect = {
                         scope.launch {
                             FlowLoLoPrefs.update(context) {
@@ -231,6 +233,20 @@ fun FlowLoLoVoiceTab(
                                     speechProvider = FlowLoLoConfig.SpeechProvider.OFFLINE_WHISPER
                                 )
                             }
+                            refreshTick++
+                        }
+                    },
+                    onDeactivate = {
+                        scope.launch {
+                            FlowLoLoPrefs.update(context) {
+                                it.copy(speechProvider = FlowLoLoConfig.SpeechProvider.ANDROID_SYSTEM)
+                            }
+                            refreshTick++
+                            Toast.makeText(
+                                context,
+                                "Paused ${spec.displayName} — using Android Built-in Speech",
+                                Toast.LENGTH_SHORT
+                            ).show()
                         }
                     },
                     onStateChanged = { refreshTick++ }
@@ -246,9 +262,11 @@ fun FlowLoLoVoiceTab(
             ModelCatalog.TTS_MODELS.forEach { spec ->
                 OfflineModelRow(
                     spec = spec,
-                    isSelected = settings.offlinePiperId == spec.id,
+                    isSelected = settings.ttsProvider == FlowLoLoConfig.TtsProvider.OFFLINE_PIPER &&
+                        settings.offlinePiperId == spec.id,
                     wifiOnly = settings.wifiOnlyDownloads,
                     deviceRamMb = deviceRamMb,
+                    refreshTick = refreshTick,
                     onSelect = {
                         scope.launch {
                             FlowLoLoPrefs.update(context) {
@@ -257,6 +275,20 @@ fun FlowLoLoVoiceTab(
                                     ttsProvider = FlowLoLoConfig.TtsProvider.OFFLINE_PIPER
                                 )
                             }
+                            refreshTick++
+                        }
+                    },
+                    onDeactivate = {
+                        scope.launch {
+                            FlowLoLoPrefs.update(context) {
+                                it.copy(ttsProvider = FlowLoLoConfig.TtsProvider.ANDROID_SYSTEM)
+                            }
+                            refreshTick++
+                            Toast.makeText(
+                                context,
+                                "Paused ${spec.displayName} — using Android System TTS",
+                                Toast.LENGTH_SHORT
+                            ).show()
                         }
                     },
                     onStateChanged = { refreshTick++ }
@@ -375,13 +407,15 @@ private fun OfflineModelRow(
     isSelected: Boolean,
     wifiOnly: Boolean,
     deviceRamMb: Int,
+    refreshTick: Int,
     onSelect: () -> Unit,
+    onDeactivate: () -> Unit,
     onStateChanged: () -> Unit
 ) {
     val context = LocalContext.current
     val progressFlow = remember(spec.id) { ModelDownloadWorker.observeProgress(context, spec.id) }
     val progress by progressFlow.collectAsState(initial = null)
-    val installed = remember(spec.id, progress?.state) {
+    val installed = remember(spec.id, progress?.state, refreshTick) {
         ModelCatalog.isInstalled(context, spec.id)
     }
 
@@ -406,6 +440,7 @@ private fun OfflineModelRow(
         lowRamWarn = lowRamWarn,
         failMessage = if (progress?.state == WorkInfo.State.FAILED) progress?.errorMessage else null,
         onSelect = onSelect,
+        onDeactivate = onDeactivate,
         onDownload = {
             ModelDownloadWorker.enqueueDownload(context, spec.id, wifiOnly)
             val msg = if (wifiOnly) {
@@ -417,10 +452,18 @@ private fun OfflineModelRow(
         },
         onCancel = { ModelDownloadWorker.cancelDownload(context, spec.id) },
         onDelete = {
-            if (ModelCatalog.deleteModel(context, spec.id)) {
-                onStateChanged()
-                Toast.makeText(context, "Removed ${spec.displayName}", Toast.LENGTH_SHORT).show()
+            ModelDownloadWorker.cancelDownload(context, spec.id)
+            val removed = ModelCatalog.deleteModel(context, spec.id)
+            if (isSelected) {
+                onDeactivate()
             }
+            onStateChanged()
+            val msg = if (removed) {
+                "Removed ${spec.displayName}"
+            } else {
+                "Could not remove ${spec.displayName}"
+            }
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
         }
     )
 }

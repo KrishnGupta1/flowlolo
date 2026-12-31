@@ -412,8 +412,25 @@ object ModelCatalog {
     }
 
     fun deleteModel(context: Context, modelId: String): Boolean {
-        val dir = modelDir(context, modelId) ?: return false
-        return dir.deleteRecursively()
+        val root = modelsRootDir(context)
+        val dir = modelDir(context, modelId)
+        val dirDeleted = if (dir != null && dir.exists()) dir.deleteRecursively() else true
+        if (root != null) {
+            val tmpDir = File(root, "$modelId.tmp")
+            if (tmpDir.exists()) tmpDir.deleteRecursively()
+            val downloadsDir = File(root, "_downloads")
+            if (downloadsDir.exists()) {
+                downloadsDir.listFiles()?.forEach { file ->
+                    if (file.name == "$modelId.part" ||
+                        file.name == "$modelId.part.etag" ||
+                        file.name.startsWith("${modelId}_")
+                    ) {
+                        file.deleteRecursively()
+                    }
+                }
+            }
+        }
+        return dirDeleted && (dir == null || !dir.exists())
     }
 
     fun totalStorageUsedBytes(context: Context): Long {
