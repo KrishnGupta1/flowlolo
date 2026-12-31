@@ -58,6 +58,108 @@ object TranscriptGuards {
      * Validates LLM output against the raw speech input (`distrustEmpty`, `echoesPrompt`, `executedInstruction`).
      * Never throws away user speech when an LLM glitches.
      */
+    private val HINGLISH_TTS_MAP = mapOf(
+        "kya" to "क्या", "hai" to "है", "hain" to "हैं", "ho" to "हो", "hun" to "हूँ", "hoon" to "हूँ",
+        "nahi" to "नहीं", "nhi" to "नहीं", "na" to "ना", "haan" to "हाँ", "han" to "हाँ",
+        "theek" to "ठीक", "thik" to "ठीक", "achha" to "अच्छा", "accha" to "अच्छा", "acha" to "अच्छा",
+        "bahut" to "बहुत", "badhiya" to "बढ़िया", "badiya" to "बढ़िया", "mast" to "मस्त", "sahi" to "सही",
+        "bhai" to "भाई", "yaar" to "यार", "dost" to "दोस्त", "aaj" to "आज", "kal" to "कल", "abhi" to "अभी",
+        "baad" to "बाद", "subah" to "सुबह", "shaam" to "शाम", "sham" to "शाम", "raat" to "रात", "ghar" to "घर",
+        "kaam" to "काम", "kar" to "कर", "karo" to "करो", "karna" to "करना", "karta" to "करता", "karti" to "करती",
+        "kiya" to "किया", "hoga" to "होगा", "hogi" to "होगी", "honge" to "होंगे", "hua" to "हुआ", "hui" to "हुई",
+        "chalo" to "चलो", "chahiye" to "चाहिए", "milega" to "मिलेगा", "milte" to "मिलते",
+        "bhej" to "भेज", "bhejo" to "भेजो", "bheja" to "भेजा", "dekh" to "देख", "dekho" to "देखो", "dekha" to "देखा",
+        "sun" to "सुन", "suno" to "सुनो", "bolo" to "बोलो", "bol" to "बोल", "baat" to "बात",
+        "samajh" to "समझ", "samjho" to "समझो", "samjha" to "समझा", "pata" to "पता", "sab" to "सब",
+        "kuch" to "कुछ", "koi" to "कोई", "tum" to "तुम", "aap" to "आप", "main" to "मैं", "hum" to "हम",
+        "woh" to "वो", "yeh" to "यह", "mera" to "मेरा", "meri" to "मेरी", "mere" to "मेरे",
+        "tera" to "तेरा", "teri" to "तेरी", "tere" to "तेरे", "humara" to "हमारा", "hamara" to "हमारा",
+        "tumhara" to "तुम्हारा", "aapka" to "आपका", "apna" to "अपना", "apni" to "अपनी", "apne" to "अपने",
+        "isliye" to "इसलिए", "kyunki" to "क्योंकि", "lekin" to "लेकिन", "agar" to "अगर",
+        "phir" to "फिर", "fir" to "फिर", "bhi" to "भी", "toh" to "तो", "aur" to "और",
+        "par" to "पर", "se" to "से", "ko" to "को", "ka" to "का", "ki" to "की", "ke" to "के",
+        "mein" to "में", "tak" to "तक", "liye" to "लिए", "wala" to "वाला", "wali" to "वाली", "wale" to "वाले",
+        "namaste" to "नमस्ते", "shukriya" to "शुक्रिया", "dhanyawad" to "धन्यवाद", "jaldi" to "जल्दी",
+        "aao" to "आओ", "jao" to "जाओ", "ruko" to "रुको", "bata" to "बता", "batao" to "बताओ", "batana" to "बताना",
+        "likho" to "लिखो", "padho" to "पढ़ो", "socho" to "सोचो", "khush" to "खुश", "zaroor" to "ज़रूर",
+        "bilkul" to "बिल्कुल", "matlab" to "मतलब", "shayad" to "शायद", "waise" to "वैसे", "pakka" to "पक्का",
+        "haal" to "हाल", "chalta" to "चलता", "raha" to "रहा", "rahi" to "रही", "rahe" to "रहे",
+        "dunga" to "दूँगा", "dungi" to "दूँगी", "dena" to "देना", "diya" to "दिया", "liya" to "लिया",
+        "zyada" to "ज़्यादा", "kam" to "कम", "thoda" to "थोड़ा", "thodi" to "थोड़ी",
+        "pehle" to "पहले", "aage" to "आगे", "piche" to "पीछे", "upar" to "ऊपर", "niche" to "नीचे",
+        "andar" to "अंदर", "bahar" to "बाहर", "saath" to "साथ", "bina" to "बिना",
+        "kahan" to "कहाँ", "kab" to "कब", "kaun" to "कौन", "kyu" to "क्यूँ", "kyun" to "क्यों",
+        "kaise" to "कैसे", "kaisa" to "कैसा", "kaisi" to "कैसी", "kitna" to "कितना", "kitni" to "कितनी",
+        "sakta" to "सकता", "sakti" to "सकती", "sakte" to "सकते", "padega" to "पड़ेगा",
+        "jayega" to "जायेगा", "aayega" to "आयेगा", "aaya" to "आया", "aayi" to "आयी",
+        "gaya" to "गया", "gayi" to "गयी", "gaye" to "गये", "paise" to "पैसे", "paisa" to "पैसा",
+        "karle" to "कर ले", "karlo" to "कर लो", "lagta" to "लगता", "lagti" to "लगती",
+        "mujhe" to "मुझे", "hume" to "हमें", "unhe" to "उन्हें", "isko" to "इसको", "usko" to "उसको"
+    )
+
+    fun collapseRepetitionLoops(input: String): String {
+        val tokens = input.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        if (tokens.size < 4) return input.trim()
+        val dedupedWords = ArrayList<String>(tokens.size)
+        var runCount = 0
+        for (tok in tokens) {
+            val prev = dedupedWords.lastOrNull()
+            if (prev != null && prev.equals(tok, ignoreCase = true)) {
+                runCount++
+                if (runCount < 2) dedupedWords.add(tok)
+            } else {
+                runCount = 0
+                dedupedWords.add(tok)
+            }
+        }
+        // Collapse repeated 2- or 3-word phrase loops (e.g. "haan theek hai haan theek hai haan theek hai")
+        var current = dedupedWords.toList()
+        for (ngram in listOf(3, 2)) {
+            if (current.size < ngram * 3) continue
+            val out = ArrayList<String>(current.size)
+            var i = 0
+            while (i < current.size) {
+                if (i + ngram * 2 <= current.size) {
+                    val pat = current.subList(i, i + ngram).map { it.lowercase() }
+                    var reps = 1
+                    while (i + (reps + 1) * ngram <= current.size &&
+                        current.subList(i + reps * ngram, i + (reps + 1) * ngram).map { it.lowercase() } == pat
+                    ) {
+                        reps++
+                    }
+                    if (reps >= 2) {
+                        out.addAll(current.subList(i, i + ngram))
+                        i += reps * ngram
+                        continue
+                    }
+                }
+                out.add(current[i])
+                i++
+            }
+            current = out
+        }
+        return current.joinToString(" ")
+    }
+
+    fun isPredominantlyHinglish(input: String): Boolean {
+        val tokens = Regex("[A-Za-z]+").findAll(input.lowercase()).map { it.value }.toList()
+        if (tokens.isEmpty()) return false
+        val hits = tokens.count { it in HINGLISH_TTS_MAP }
+        return hits >= 2 || (tokens.size <= 3 && hits >= 1) || hits * 3 >= tokens.size
+    }
+
+    fun hinglishToDevanagariForTts(input: String): String {
+        if (input.isBlank()) return input
+        return Regex("([A-Za-z]+)|([^A-Za-z]+)").findAll(input).joinToString("") { match ->
+            val word = match.groups[1]?.value
+            if (word != null) {
+                HINGLISH_TTS_MAP[word.lowercase()] ?: word
+            } else {
+                match.value
+            }
+        }
+    }
+
     fun guardLlmCleanup(
         rawTranscript: String,
         llmCandidate: String?,
@@ -67,9 +169,11 @@ object TranscriptGuards {
         val cleanedRaw = cleanDeterministically(rawTranscript, removeFillers, vocabMappings)
         if (llmCandidate.isNullOrBlank()) return cleanedRaw
 
-        val candidate = stripReasoningBlocks(llmCandidate)
-            .removeSurrounding("\"")
-            .trim()
+        val candidate = collapseRepetitionLoops(
+            stripReasoningBlocks(llmCandidate)
+                .removeSurrounding("\"")
+                .trim()
+        )
 
         if (candidate.isBlank()) return cleanedRaw
 
@@ -94,7 +198,7 @@ object TranscriptGuards {
         removeFillers: Boolean,
         vocabMappings: List<TermMapping>
     ): String {
-        var text = stripReasoningBlocks(rawText).trim()
+        var text = collapseRepetitionLoops(stripReasoningBlocks(rawText).trim())
         if (text.isEmpty()) return ""
         if (removeFillers) {
             text = FILLER_REGEX.replace(text, " ").replace(Regex("\\s{2,}"), " ").trim()

@@ -79,10 +79,13 @@ public final class InputAttributes {
             mInputTypeShouldAutoCorrect = false;
             mApplicationSpecifiedCompletionOn = false;
             mShouldInsertSpacesAutomatically = false;
-            mShouldShowVoiceInputKey = !isMaskedPassword;
+            final boolean noVoiceForNumeric = (mInputType & InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_NUMBER
+                    || (mInputType & InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_PHONE;
+            mShouldShowVoiceInputKey = !isMaskedPassword && !noVoiceForNumeric && !hasNoMicrophoneKeyOption();
             mDisableGestureFloatingPreviewText = false;
             mIsGeneralTextInput = false;
-            mNoLearning = false;
+            mNoLearning = isMaskedPassword || (editorInfo != null
+                    && (editorInfo.imeOptions & EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0);
             return;
         }
 

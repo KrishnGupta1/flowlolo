@@ -319,10 +319,11 @@ class KeyboardSwitcher private constructor() {
         isVoiceOnlyHidden = voiceOnly
         val inputView = inputView ?: return
         val effectiveVoiceOnly = voiceOnly && !shouldKeepKeysVisibleForEditor()
-        if (keyboardSwitchState == KeyboardSwitchState.OTHER) {
+        if (keyboardSwitchState == KeyboardSwitchState.OTHER || isVoiceOnlyHidden) {
             inputView.wrapperView.isGone = effectiveVoiceOnly || Settings.getInstance().readShowToolbarOnly()
+            inputView.stripContainer.isGone = effectiveVoiceOnly || !latinIME.hasSuggestionStripView()
         }
-        updateSoftInputWindowLayoutParameters()
+        inputView.root.post { updateSoftInputWindowLayoutParameters() }
     }
 
     fun updateSoftInputWindowLayoutParameters() = latinIME.updateSoftInputWindowLayoutParameters(inputView?.root)
@@ -331,11 +332,11 @@ class KeyboardSwitcher private constructor() {
         val inputView = inputView ?: return
         com.flowlolo.keyboard.flowlolo.FlowLoLoImeBridge.setEmojiPanelOpen(false)
         val isGone = isImeSuppressedByHardwareKeyboard(settingsValues, toggleState)
-        inputView.stripContainer.isVisible = latinIME.hasSuggestionStripView()
+        val effectiveVoiceOnly = isVoiceOnlyHidden && !shouldKeepKeysVisibleForEditor()
+        inputView.stripContainer.isVisible = latinIME.hasSuggestionStripView() && !(effectiveVoiceOnly && toggleState == KeyboardSwitchState.OTHER)
         PointerTracker.switchTo(inputView.keyboardView)
         inputView.keyboardView.isGone = isGone
         inputView.keyboardFrame.isGone = isGone
-        val effectiveVoiceOnly = isVoiceOnlyHidden && !shouldKeepKeysVisibleForEditor()
         inputView.wrapperView.isGone = (Settings.getInstance().readShowToolbarOnly() || effectiveVoiceOnly) && toggleState == KeyboardSwitchState.OTHER
         emojiPalettes?.isGone = true
         emojiPalettes?.stopEmojiPalettes()
