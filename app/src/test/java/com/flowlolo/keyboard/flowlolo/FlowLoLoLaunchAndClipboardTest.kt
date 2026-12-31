@@ -104,7 +104,7 @@ class FlowLoLoLaunchAndClipboardTest {
         val secondId = dao.getAll().first { it.text == "Older clip two" }.id
 
         dao.togglePinned(firstId)
-        assertTrue(dao.get(firstId).isPinned)
+        assertTrue(dao.get(firstId)?.isPinned == true)
 
         dao.deleteClipById(secondId)
         assertEquals(2, dao.count())
