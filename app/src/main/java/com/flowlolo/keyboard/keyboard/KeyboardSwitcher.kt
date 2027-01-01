@@ -656,7 +656,7 @@ class KeyboardSwitcher private constructor() {
             inputView.clipboardStripScrollView.post { inputView.clipboardStripScrollView.fullScroll(HorizontalScrollView.FOCUS_RIGHT) }
             inputView.clipboardStripScrollView.isGone = false
             emojiPalettes?.isGone = true
-            clipView?.isGone = false
+            clipView.isGone = false
             inputView.keyboardView.isGone = true
         }
 

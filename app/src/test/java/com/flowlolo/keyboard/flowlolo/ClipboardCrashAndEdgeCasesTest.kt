@@ -155,7 +155,7 @@ class ClipboardCrashAndEdgeCasesTest {
         val giantDbString = "Z".repeat(2_500_000)
         db.execSQL(
             "INSERT INTO CLIPBOARD (TIMESTAMP, PINNED, TEXT, FILE, MIME_TYPE) VALUES (?, 0, ?, NULL, NULL)",
-            arrayOf(System.currentTimeMillis(), giantDbString)
+            arrayOf<Any>(System.currentTimeMillis(), giantDbString)
         )
         ClipboardDao.resetInstanceForTests()
 

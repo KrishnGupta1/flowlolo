@@ -184,11 +184,14 @@ class ClipboardHistoryManager(
                                 ClipData.Item(uri)
                             ))
                         }
-                    } else if (!clip?.text.isNullOrEmpty()) {
-                        clipboardManager.setPrimaryClip(ClipData(
-                            ClipDescription("", arrayOf("text/*")),
-                            ClipData.Item(clip!!.text!!.take(ClipboardDao.MAX_STORED_CLIP_TEXT_CHARS))
-                        ))
+                    } else {
+                        val clipText = clip?.text
+                        if (!clipText.isNullOrEmpty()) {
+                            clipboardManager.setPrimaryClip(ClipData(
+                                ClipDescription("", arrayOf("text/*")),
+                                ClipData.Item(clipText.take(ClipboardDao.MAX_STORED_CLIP_TEXT_CHARS))
+                            ))
+                        }
                     }
                 }
             }
