@@ -33,6 +33,7 @@ class ClipboardAdapter(
 
     var clipboardHistoryManager: ClipboardHistoryManager? = null
     var onMenuClicked: ((ClipboardHistoryEntry) -> Unit)? = null
+    var onItemsChanged: ((Int) -> Unit)? = null
     var pinnedOnlyFilter: Boolean = false
 
     private val items = mutableListOf<ClipboardHistoryEntry>()
@@ -63,6 +64,7 @@ class ClipboardAdapter(
         items.addAll(nextEntries)
         snapshots = nextSnapshots
         diff.dispatchUpdatesTo(this)
+        onItemsChanged?.invoke(items.size)
     }
 
     fun getItemAt(position: Int): ClipboardHistoryEntry? = items.getOrNull(position)
@@ -93,14 +95,18 @@ class ClipboardAdapter(
                 setOnClickListener(this@ViewHolder)
                 setOnTouchListener(this@ViewHolder)
                 setOnLongClickListener(this@ViewHolder)
-                setBackgroundResource(itemBackgroundId)
+                if (itemBackgroundId != 0) {
+                    runCatching { setBackgroundResource(itemBackgroundId) }
+                }
                 isHapticFeedbackEnabled = false
             }
-            val colors = Settings.getValues().mColors
-            colors.setBackground(view, ColorType.KEY_BACKGROUND)
+            val colors = runCatching { Settings.getValues().mColors }.getOrNull()
+            colors?.setBackground(view, ColorType.KEY_BACKGROUND)
             pinnedIconView = view.findViewById<ImageView>(R.id.clipboard_entry_pinned_icon).apply {
                 visibility = View.VISIBLE
-                setImageResource(pinnedIconResId)
+                if (pinnedIconResId != 0) {
+                    runCatching { setImageResource(pinnedIconResId) }
+                }
                 setOnClickListener {
                     val clipId = itemView.tag as? Long ?: return@setOnClickListener
                     clipboardHistoryManager?.toggleClipPinned(clipId)
@@ -118,22 +124,36 @@ class ClipboardAdapter(
             }
             contentTextView = view.findViewById<TextView>(R.id.clipboard_entry_text_content).apply {
                 typeface = itemTypeFace
-                setTextColor(itemTextColor)
-                setTextSize(TypedValue.COMPLEX_UNIT_PX, itemTextSize * 0.88f)
+                if (itemTextColor != 0) setTextColor(itemTextColor)
+                if (itemTextSize > 0f) setTextSize(TypedValue.COMPLEX_UNIT_PX, itemTextSize * 0.88f)
             }
             contentImageView = view.findViewById(R.id.clipboard_entry_image_content)
             clipboardLayoutParams.setItemProperties(view)
-            colors.setColor(pinnedIconView, ColorType.CLIPBOARD_PIN)
-            colors.setColor(menuIconView, ColorType.KEY_TEXT)
+            colors?.setColor(pinnedIconView, ColorType.CLIPBOARD_PIN)
+            colors?.setColor(menuIconView, ColorType.KEY_TEXT)
         }
 
         fun setContent(historyEntry: ClipboardHistoryEntry?) {
-            if (historyEntry == null) return
+            if (historyEntry == null) {
+                itemView.tag = null
+                contentTextView.text = null
+                contentImageView.setImageDrawable(null)
+                contentImageView.visibility = View.GONE
+                contentTextView.visibility = View.GONE
+                return
+            }
             itemView.tag = historyEntry.id
             if (historyEntry.filename != null) {
-                historyEntry.setImageAndDescription(contentImageView, contentTextView)
+                runCatching {
+                    historyEntry.setImageAndDescription(contentImageView, contentTextView)
+                }.onFailure {
+                    contentImageView.visibility = View.GONE
+                    contentTextView.text = historyEntry.text?.take(300) ?: "Clip unavailable"
+                }
             } else {
-                contentTextView.text = historyEntry.text?.take(1000) // truncate displayed text for performance reasons
+                val raw = historyEntry.text.orEmpty()
+                contentImageView.setImageDrawable(null)
+                contentTextView.text = if (raw.length > 1000) raw.take(1000) + "…" else raw
             }
             pinnedIconView.visibility = View.VISIBLE
             pinnedIconView.alpha = if (historyEntry.isPinned) 1.0f else 0.28f

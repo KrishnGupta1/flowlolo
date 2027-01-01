@@ -56,18 +56,21 @@ class ClipboardHistoryRecyclerView @JvmOverloads constructor(
         override fun onItemRangeRemoved(positionStart: Int, itemCount: Int) {
             checkAdapterContentChange()
         }
+
+        override fun onItemRangeMoved(fromPosition: Int, toPosition: Int, itemCount: Int) {
+            checkAdapterContentChange()
+        }
+    }
+
+    fun updateEmptyState() {
+        checkAdapterContentChange()
     }
 
     private fun checkAdapterContentChange() {
         val placeholder = placeholderView ?: return
         val adapterIsEmpty = adapter == null || adapter?.itemCount == 0
-        if (isVisible && adapterIsEmpty) {
-            placeholder.visibility = VISIBLE
-            visibility = INVISIBLE
-        } else if (isInvisible && !adapterIsEmpty) {
-            placeholder.visibility = INVISIBLE
-            visibility = VISIBLE
-        }
+        placeholder.visibility = if (adapterIsEmpty) VISIBLE else INVISIBLE
+        visibility = if (adapterIsEmpty) INVISIBLE else VISIBLE
     }
 
     override fun setAdapter(adapter: Adapter<*>?) {

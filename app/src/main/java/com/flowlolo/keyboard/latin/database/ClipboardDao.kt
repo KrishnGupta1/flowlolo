@@ -10,6 +10,7 @@ import android.os.SystemClock
 import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
 import androidx.core.database.getStringOrNull
+import com.flowlolo.keyboard.compat.isUserLocked
 import com.flowlolo.keyboard.latin.ClipboardHistoryEntry
 import com.flowlolo.keyboard.latin.common.FileUtils
 import com.flowlolo.keyboard.latin.settings.Defaults
@@ -21,7 +22,6 @@ import java.io.File
 import kotlin.collections.joinToString
 
 /** Class providing cached access to the clipboard table */
-// currently we should not need to worry about synchronizing access (though maybe we could addClip in a coroutine, then it might be relevant)
 class ClipboardDao private constructor(private val db: Database) {
     interface Listener {
         fun onClipInserted(position: Int)
@@ -34,27 +34,37 @@ class ClipboardDao private constructor(private val db: Database) {
     // we clean up old clips when a new clip is added, but not too frequently
     private var lastClearOldClips = 0L
 
-    // cache is loaded at start and never dropped
+    // cache is loaded at start and never dropped; CASE+SUBSTR prevents CursorWindow SQLiteBlobTooBigException
     private val cache = mutableListOf<ClipboardHistoryEntry>().apply {
-        db.readableDatabase.query(
-            TABLE,
-            arrayOf(COLUMN_ID, COLUMN_TIMESTAMP, COLUMN_PINNED, COLUMN_TEXT, COLUMN_FILE, COLUMN_MIME_TYPE),
-            null,
-            null,
-            null,
-            null,
-            "$COLUMN_PINNED, $COLUMN_TIMESTAMP DESC" // was only relevant in the initial approach of using a cursor instead of a cache
-        ).use {
-            while (it.moveToNext()) {
-                add(ClipboardHistoryEntry(
-                    it.getLong(0),
-                    it.getLong(1),
-                    it.getInt(2) != 0,
-                    it.getStringOrNull(3),
-                    it.getStringOrNull(4),
-                    it.getStringOrNull(5)?.split('§')?.filter { it.isNotEmpty() },
-                ))
+        val textExpr = "CASE WHEN LENGTH($COLUMN_TEXT) > $MAX_STORED_CLIP_TEXT_CHARS " +
+            "THEN SUBSTR($COLUMN_TEXT, 1, $MAX_STORED_CLIP_TEXT_CHARS) ELSE $COLUMN_TEXT END"
+        runCatching {
+            db.readableDatabase.query(
+                TABLE,
+                arrayOf(COLUMN_ID, COLUMN_TIMESTAMP, COLUMN_PINNED, textExpr, COLUMN_FILE, COLUMN_MIME_TYPE),
+                null,
+                null,
+                null,
+                null,
+                "$COLUMN_PINNED, $COLUMN_TIMESTAMP DESC"
+            ).use {
+                while (it.moveToNext()) {
+                    val parsedMimes = it.getStringOrNull(5)
+                        ?.split('§')
+                        ?.filter { m -> m.isNotBlank() }
+                        ?.takeIf { list -> list.isNotEmpty() }
+                    add(ClipboardHistoryEntry(
+                        it.getLong(0),
+                        it.getLong(1),
+                        it.getInt(2) != 0,
+                        it.getStringOrNull(3),
+                        it.getStringOrNull(4)?.takeIf { f -> f.isNotBlank() },
+                        parsedMimes
+                    ))
+                }
             }
+        }.onFailure { err ->
+            Log.e(TAG, "error loading clipboard cache", err)
         }
         sort()
     }
@@ -64,28 +74,42 @@ class ClipboardDao private constructor(private val db: Database) {
     }
 
     fun addClip(timestamp: Long, pinned: Boolean, text: String) = synchronized(this) {
+        val safeText = normalizeClipText(text) ?: return@synchronized
         clearOldClips()
-        val existingIndex = cache.indexOfFirst { it.text == text }
+        val existingIndex = cache.indexOfFirst { it.text == safeText }
         if (existingIndex >= 0 && cache[existingIndex].timeStamp == timestamp)
             return@synchronized // nothing to do
         if (existingIndex >= 0) {
             updateTimestampAt(existingIndex, timestamp)
             return@synchronized
         }
-        insertNewEntry(timestamp, pinned, text, null, null, null)
+        insertNewEntry(timestamp, pinned, safeText, null, null, null)
     }
 
     fun addClipUri(timestamp: Long, pinned: Boolean, uri: Uri, description: ClipDescription, context: Context) = synchronized(this) {
         clearOldClips()
-        val extension = if (description.mimeTypeCount == 0) ""
-            else ".${MimeTypeMap.getSingleton().getExtensionFromMimeType(description.getMimeType(0))}"
-        val tempFile = File(context.filesDir, "temp_clip")
+        val extRaw = if (description.mimeTypeCount == 0) null
+            else MimeTypeMap.getSingleton().getExtensionFromMimeType(description.getMimeType(0))
+        val extension = if (!extRaw.isNullOrBlank()) ".$extRaw" else ""
+        val dir = resolveClipFilesDir(context)
+        val tempFile = File(dir, "temp_clip_${System.nanoTime()}")
         tempFile.delete()
-        runCatching { FileUtils.copyContentUriToNewFile(uri, context, tempFile) }.onFailure { return@synchronized }
+        runCatching { FileUtils.copyContentUriToNewFile(uri, context, tempFile) }.onFailure {
+            tempFile.delete()
+            return@synchronized
+        }
+        if (!tempFile.exists() || tempFile.length() <= 0L) {
+            tempFile.delete()
+            return@synchronized
+        }
 
         // we set the file name to the sha256 of the content to have virtually unique names and an easy way to find duplicates
-        val sha256 = ChecksumCalculator.checksum(tempFile)
-        val file = File(clipFilesDir, sha256 + extension)
+        val sha256 = runCatching { ChecksumCalculator.checksum(tempFile) }.getOrNull()
+        if (sha256.isNullOrBlank()) {
+            tempFile.delete()
+            return@synchronized
+        }
+        val file = File(dir, sha256 + extension)
 
         val existingIndex = cache.indexOfFirst { it.filename == file.name }
         if (existingIndex >= 0) {
@@ -94,10 +118,18 @@ class ClipboardDao private constructor(private val db: Database) {
             tempFile.delete()
             return@synchronized
         }
-        tempFile.renameTo(file)
-        // we could try getting a thumbnail using context.contentResolver.loadThumbnail(uri, Size(a, b), null)
-        // but currently we don't cache them anyway, so no use for that
-        insertNewEntry(timestamp, pinned, description.label?.toString(), file.name, description.getMimeTypes(), context)
+        if (!tempFile.renameTo(file)) {
+            tempFile.delete()
+            return@synchronized
+        }
+        insertNewEntry(
+            timestamp,
+            pinned,
+            description.label?.toString()?.let { normalizeClipText(it) },
+            file.name,
+            description.getMimeTypes(),
+            context
+        )
     }
 
     // keep pinned and the first non-pinned, others can be deleted
@@ -122,18 +154,25 @@ class ClipboardDao private constructor(private val db: Database) {
 
     /** only public for restoring backups */
     fun insertNewEntry(timestamp: Long, pinned: Boolean, text: String?, filename: String?, mimeTypes: List<String>?, context: Context?) = synchronized(this) {
+        val normalizedText = if (filename == null) normalizeClipText(text) else text?.take(MAX_STORED_CLIP_TEXT_CHARS)
+        val safeMimes = mimeTypes?.filter { it.isNotBlank() }?.takeIf { it.isNotEmpty() }
+        val safeFilename = filename?.takeIf { it.isNotBlank() }?.let { File(it).name }
         val cv = ContentValues(5)
         cv.put(COLUMN_TIMESTAMP, timestamp)
         cv.put(COLUMN_PINNED, pinned)
-        cv.put(COLUMN_TEXT, text)
-        cv.put(COLUMN_FILE, filename)
+        cv.put(COLUMN_TEXT, normalizedText)
+        cv.put(COLUMN_FILE, safeFilename)
         // § should be a safe separator, not allowed in mime types: https://datatracker.ietf.org/doc/html/rfc6838#section-4.2
-        cv.put(COLUMN_MIME_TYPE, mimeTypes?.joinToString("§"))
-        val rowId = db.writableDatabase.insert(TABLE, null, cv)
+        cv.put(COLUMN_MIME_TYPE, safeMimes?.joinToString("§"))
+        val rowId = runCatching { db.writableDatabase.insert(TABLE, null, cv) }.getOrElse {
+            Log.e(TAG, "insertNewEntry sqlite insert failed", it)
+            -1L
+        }
+        if (rowId < 0) return@synchronized
 
-        val entry = ClipboardHistoryEntry(rowId, timestamp, pinned, text, filename, mimeTypes)
-        if (filename != null && context != null)
-            deleteIfSizeExceeded(context.prefs())
+        val entry = ClipboardHistoryEntry(rowId, timestamp, pinned, normalizedText, safeFilename, safeMimes)
+        if (safeFilename != null && context != null)
+            runCatching { deleteIfSizeExceeded(context.prefs()) }
         cache.add(entry)
         cache.sort()
         val insertedIdx = cache.indexOf(entry)
@@ -154,7 +193,11 @@ class ClipboardDao private constructor(private val db: Database) {
         }
         val cv = ContentValues(1)
         cv.put(COLUMN_TIMESTAMP, timestamp)
-        db.writableDatabase.update(TABLE, cv, "$COLUMN_ID = ${entry.id}", null)
+        runCatching {
+            db.writableDatabase.update(TABLE, cv, "$COLUMN_ID = ?", arrayOf(entry.id.toString()))
+        }.onFailure {
+            Log.w(TAG, "updateTimestampAt sqlite failed", it)
+        }
     }
 
     fun isPinned(index: Int): Boolean = synchronized(this) { cache.getOrNull(index)?.isPinned == true }
@@ -186,7 +229,11 @@ class ClipboardDao private constructor(private val db: Database) {
         val cv = ContentValues(2)
         cv.put(COLUMN_PINNED, entry.isPinned)
         cv.put(COLUMN_TIMESTAMP, entry.timeStamp)
-        db.writableDatabase.update(TABLE, cv, "$COLUMN_ID = ${entry.id}", null)
+        runCatching {
+            db.writableDatabase.update(TABLE, cv, "$COLUMN_ID = ?", arrayOf(entry.id.toString()))
+        }.onFailure {
+            Log.w(TAG, "togglePinned sqlite failed", it)
+        }
         if (!entry.isPinned) {
             pruneExcessUnpinnedLocked()
         }
@@ -209,8 +256,20 @@ class ClipboardDao private constructor(private val db: Database) {
     private fun delete(entries: List<ClipboardHistoryEntry>) = synchronized(this) {
         if (entries.isEmpty()) return@synchronized
         cache.removeAll(entries)
-        db.writableDatabase.delete(TABLE, "$COLUMN_ID IN (${entries.joinToString(",") { it.id.toString() }})", null)
-        entries.forEach { if (it.filename != null) File(clipFilesDir, it.filename).delete() }
+        val ids = entries.joinToString(",") { it.id.toString() }
+        runCatching {
+            db.writableDatabase.delete(TABLE, "$COLUMN_ID IN ($ids)", null)
+        }.onFailure {
+            Log.w(TAG, "delete sqlite failed", it)
+        }
+        if (::clipFilesDir.isInitialized) {
+            entries.forEach {
+                val safeName = it.filename?.takeIf { n -> n.isNotBlank() }?.let { n -> File(n).name }
+                if (safeName != null) {
+                    runCatching { File(clipFilesDir, safeName).delete() }
+                }
+            }
+        }
     }
 
     private fun pruneExcessUnpinnedLocked() {
@@ -232,7 +291,7 @@ class ClipboardDao private constructor(private val db: Database) {
             return@synchronized
 
         lastClearOldClips = SystemClock.elapsedRealtime()
-        val retentionTime = Settings.getValues()?.mClipboardHistoryRetentionTime ?: 121L
+        val retentionTime = runCatching { Settings.getValues()?.mClipboardHistoryRetentionTime }.getOrNull() ?: 121L
         if (retentionTime > 120) return@synchronized
         val minTime = System.currentTimeMillis() - retentionTime * 60 * 1000L
         // Pinned clips are NEVER auto-deleted by retention timer or count limit.
@@ -257,7 +316,8 @@ class ClipboardDao private constructor(private val db: Database) {
         if (removedCount == 0) return@synchronized
         cache.clear()
         listener?.onClipsRemoved(0, removedCount)
-        db.writableDatabase.delete(TABLE, null, null)
+        runCatching { db.writableDatabase.delete(TABLE, null, null) }
+            .onFailure { Log.w(TAG, "clear sqlite failed", it) }
     }
 
     fun cleanupFiles(prefs: SharedPreferences) {
@@ -265,7 +325,7 @@ class ClipboardDao private constructor(private val db: Database) {
             delete(cache.filter { it.filename != null && !it.isPinned })
             return
         }
-
+        if (!::clipFilesDir.isInitialized) return
         val files = clipFilesDir.listFiles()?.toMutableList() ?: return
         val fnames = files.mapTo(HashSet()) { it.name }
         val entries = cache.filter { it.filename != null }
@@ -279,7 +339,7 @@ class ClipboardDao private constructor(private val db: Database) {
         }
 
         Log.w(TAG, "deleting ${filesToRemove.size} files and ${entriesToRemove.size} clipboard entries")
-        filesToRemove.forEach { it.delete() }
+        filesToRemove.forEach { runCatching { it.delete() } }
         delete(entriesToRemove)
 
         deleteIfSizeExceeded(prefs)
@@ -288,6 +348,7 @@ class ClipboardDao private constructor(private val db: Database) {
     companion object {
         private const val TAG = "ClipboardDao"
         const val MAX_UNPINNED_CLIPS = 30
+        const val MAX_STORED_CLIP_TEXT_CHARS = 100_000
 
         private const val TABLE = "CLIPBOARD"
         // it's possible timestamp is not unique, so we use a separate ID
@@ -314,8 +375,24 @@ class ClipboardDao private constructor(private val db: Database) {
         lateinit var clipFilesDir: File
             private set
 
+        fun normalizeClipText(text: String?): String? {
+            if (text.isNullOrEmpty()) return null
+            return if (text.length > MAX_STORED_CLIP_TEXT_CHARS) {
+                text.take(MAX_STORED_CLIP_TEXT_CHARS)
+            } else {
+                text
+            }
+        }
+
+        fun resolveClipFilesDir(context: Context): File {
+            if (::clipFilesDir.isInitialized) return clipFilesDir
+            return File(context.filesDir, "clipboard").apply { mkdirs() }
+        }
+
         /** Returns the instance or creates a new one. Returns null if instance can't be created (e.g. no access to db due to device being locked) */
+        @Synchronized
         fun getInstance(context: Context): ClipboardDao? {
+            if (isUserLocked(context)) return null
             if (instance == null)
                 try {
                     clipFilesDir = File(context.filesDir, "clipboard")
@@ -328,10 +405,17 @@ class ClipboardDao private constructor(private val db: Database) {
             return instance
         }
 
+        @androidx.annotation.VisibleForTesting
+        @Synchronized
+        fun resetInstanceForTests() {
+            instance = null
+        }
+
         private fun ClipDescription.getMimeTypes(): List<String> {
             val types = mutableListOf<String>()
             for (i in 0..<mimeTypeCount) {
-                types.add(getMimeType(i))
+                val type = getMimeType(i)
+                if (!type.isNullOrBlank()) types.add(type)
             }
             if (types.isEmpty())
                 types.add("*/*")

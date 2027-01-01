@@ -1,7 +1,7 @@
 # FlowLoLo — Feature & Verification Status Matrix (`docs/STATUS.md`)
 
-**Current Version:** `v2.5.2-flowlolo` (`versionCode 4802`) — Phase A UI Insets, Offline Pack Delete/Pause, SwiftKey 2-Col Clipboard & Editing Pad Release  
-**Updated:** 2026-12-31  
+**Current Version:** `v2.5.3-flowlolo` (`versionCode 4803`) — Urgent Item 40 Clipboard Crash, Paste Reliability & Crash-Report Surfacing Hotfix  
+**Updated:** 2027-01-01  
 **Strict Rule (`AGENTS.md` Sec 1 & 15):** Every item uses one honest status: `WORKS` (only when proven on target), `CODE FIXED (NOT TESTED on phone)`, `BROKEN`, `NOT TESTED`, or `BLOCKED`. Pure JVM/Robolectric unit tests and CI APK builds NEVER count as physical phone verification.
 
 ---
@@ -10,9 +10,9 @@
 
 | Check | Status | Proof / Exact Finding |
 |---|---|---|
-| Local `./gradlew --offline :app:testRunTestsUnitTest` | **BLOCKED (Sandbox Network)** | Sandbox DNS blocks `services.gradle.org` (`UnknownHostException`); `/home/antigravity/.gradle` wrapper cache unavailable offline. Verification runs through `.github/workflows/build-apk.yml`. |
-| GitHub Actions CI (`v2.5.2-flowlolo` Phase A) | **Pending latest run** *(Prior `v2.5.1` run `52965287687` green)* | Will update with live Phase A CI run link, lint status, unit test count, and Release APK verification once green. |
-| Real Phone Device Execution (ADB / Physical Phone) | **NOT TESTED** | No ADB/emulator/phone attached in remote cloud VM. Owner must run final checklist on Android 11–16 phone after downloading CI Release APK. |
+| Local `./gradlew --offline :app:testRunTestsUnitTest` | **BLOCKED (Sandbox Network)** | Sandbox DNS blocks `services.gradle.org` (`UnknownHostException`); full Gradle wrapper distribution is only cached on GitHub Actions CI. |
+| GitHub Actions CI (`v2.5.3-flowlolo` Item 40) | **Pending latest run** *(Prior `v2.5.2-phase-a` run `53007374892` green)* | Will update with exact CI run URL, unit test count (including 8 Item 40 clipboard scenarios), lint status, and Release APK verification once green. |
+| Real Phone Device Execution (ADB / Physical Phone) | **NOT TESTED** | No ADB/emulator/phone attached in remote cloud VM. Owner must install `v2.5.3-flowlolo` APK and test Item 40 Clipboard / Paste on phone before Phase C proceeds. |
 
 ---
 

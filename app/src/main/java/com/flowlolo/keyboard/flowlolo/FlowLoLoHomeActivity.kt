@@ -104,6 +104,13 @@ class FlowLoLoHomeActivity : ComponentActivity() {
                     )
                 }
                 var showPaperStudio by remember { mutableStateOf(false) }
+                var latestCrashReport by remember {
+                    mutableStateOf(
+                        runCatching {
+                            com.flowlolo.keyboard.latin.define.DebugFlags.readLatestCrashSummary(this)
+                        }.getOrNull()
+                    )
+                }
 
                 val lifecycleOwner = LocalLifecycleOwner.current
                 androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
@@ -111,6 +118,9 @@ class FlowLoLoHomeActivity : ComponentActivity() {
                         if (event == Lifecycle.Event.ON_RESUME) {
                             setupState = runCatching { SetupStatus.readLive(this@FlowLoLoHomeActivity) }
                                 .getOrDefault(setupState)
+                            latestCrashReport = runCatching {
+                                com.flowlolo.keyboard.latin.define.DebugFlags.readLatestCrashSummary(this@FlowLoLoHomeActivity)
+                            }.getOrNull()
                         }
                     }
                     lifecycleOwner.lifecycle.addObserver(observer)
@@ -270,10 +280,64 @@ class FlowLoLoHomeActivity : ComponentActivity() {
                     }
                 }
 
+                var crashDialogDismissed by remember { mutableStateOf(false) }
                 if (showPaperStudio) {
                     PaperAndInkStudioDialog(
                         runtime = runtime,
                         onDismiss = { showPaperStudio = false }
+                    )
+                }
+
+                val pendingCrash = latestCrashReport
+                if (pendingCrash != null && !crashDialogDismissed) {
+                    androidx.compose.material3.AlertDialog(
+                        onDismissRequest = { crashDialogDismissed = true },
+                        title = { Text("FlowLoLo Crash Report Found") },
+                        text = {
+                            Text(
+                                text = pendingCrash.take(900),
+                                fontSize = 11.sp
+                            )
+                        },
+                        confirmButton = {
+                            FilledTonalButton(onClick = {
+                                val cm = getSystemService(android.content.ClipboardManager::class.java)
+                                runCatching {
+                                    cm?.setPrimaryClip(
+                                        android.content.ClipData.newPlainText(
+                                            "FlowLoLo Crash Report",
+                                            pendingCrash
+                                        )
+                                    )
+                                }
+                                android.widget.Toast.makeText(
+                                    this@FlowLoLoHomeActivity,
+                                    "Crash report copied",
+                                    android.widget.Toast.LENGTH_SHORT
+                                ).show()
+                                crashDialogDismissed = true
+                            }) {
+                                Text("Copy Log")
+                            }
+                        },
+                        dismissButton = {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                androidx.compose.material3.TextButton(onClick = {
+                                    val share = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_SUBJECT, "FlowLoLo Crash Report")
+                                        putExtra(Intent.EXTRA_TEXT, pendingCrash)
+                                    }
+                                    runCatching { startActivity(Intent.createChooser(share, "Share Crash Report")) }
+                                    crashDialogDismissed = true
+                                }) {
+                                    Text("Share")
+                                }
+                                androidx.compose.material3.TextButton(onClick = { crashDialogDismissed = true }) {
+                                    Text("Dismiss")
+                                }
+                            }
+                        }
                     )
                 }
             }

@@ -48,8 +48,11 @@ class Database private constructor(context: Context, name: String = NAME) : SQLi
                     if (clipDao == null) {
                         Log.e(TAG, "can't transfer clipboard data because ClipboardDao is null")
                     } else {
-                        otherDb.readableDatabase.rawQuery("SELECT TIMESTAMP, PINNED, TEXT, FILE, MIME_TYPE FROM CLIPBOARD", null)
-                            .use {
+                        val maxLen = ClipboardDao.MAX_STORED_CLIP_TEXT_CHARS
+                        otherDb.readableDatabase.rawQuery(
+                            "SELECT TIMESTAMP, PINNED, CASE WHEN LENGTH(TEXT) > $maxLen THEN SUBSTR(TEXT, 1, $maxLen) ELSE TEXT END, FILE, MIME_TYPE FROM CLIPBOARD",
+                            null
+                        ).use {
                                 clipDao.clear()
                                 while (it.moveToNext()) {
                                     clipDao.insertNewEntry(
@@ -57,7 +60,7 @@ class Database private constructor(context: Context, name: String = NAME) : SQLi
                                         it.getInt(1) != 0,
                                         it.getStringOrNull(2),
                                         it.getStringOrNull(3),
-                                        it.getStringOrNull(4)?.split("§"),
+                                        it.getStringOrNull(4)?.split("§")?.filter { m -> m.isNotBlank() },
                                         null
                                     )
                                 }

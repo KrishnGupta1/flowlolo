@@ -106,7 +106,7 @@ class KeyboardSwitcher private constructor() {
     val isShowingPopupKeysPanel get () = !isShowingEmojiPalettes && !isShowingClipboardHistory && mainKeyboardView?.isShowingPopupKeysPanel == true
     val visibleKeyboardView get() = when {
         isShowingEmojiPalettes -> inputView?.emojiPalettesView
-        isShowingClipboardHistory -> inputView?.clipboardHistoryView
+        isShowingClipboardHistory -> clipboardHistory
         else -> mainKeyboardView
     }
     val keyboardCapsMode get() = keyboard?.mId?.element?.capsMode ?: CapsMode.OFF
@@ -624,8 +624,13 @@ class KeyboardSwitcher private constructor() {
                 Log.d(TAG, "setClipboardKeyboard")
             }
             val editorInfo = latinIME.currentInputEditorInfo ?: android.view.inputmethod.EditorInfo()
-            val started = runCatching {
-                inputView.clipboardHistoryView.startClipboardHistory(
+            val clipView = runCatching {
+                inputView.clipboardHistoryView
+            }.onFailure { error ->
+                Log.e(TAG, "Failed to inflate ClipboardHistoryView", error)
+            }.getOrNull()
+            val started = clipView != null && runCatching {
+                clipView.startClipboardHistory(
                     latinIME.clipboardHistoryManager, inputView.keyboardView.keyVisualAttribute,
                     editorInfo, latinIME.mKeyboardActionListener
                 )
@@ -634,8 +639,12 @@ class KeyboardSwitcher private constructor() {
             }.isSuccess
             if (!started) {
                 com.flowlolo.keyboard.flowlolo.FlowLoLoImeBridge.setEmojiPanelOpen(false)
-                inputView.clipboardHistoryView.isGone = true
+                clipboardHistory?.isGone = true
+                emojiPalettes?.isGone = true
+                inputView.wrapperView.isGone = false
+                inputView.keyboardFrame.isGone = false
                 inputView.keyboardView.isGone = false
+                showToast("Could not open clipboard", true)
                 return
             }
             com.flowlolo.keyboard.flowlolo.FlowLoLoImeBridge.setEmojiPanelOpen(false)
@@ -647,7 +656,7 @@ class KeyboardSwitcher private constructor() {
             inputView.clipboardStripScrollView.post { inputView.clipboardStripScrollView.fullScroll(HorizontalScrollView.FOCUS_RIGHT) }
             inputView.clipboardStripScrollView.isGone = false
             emojiPalettes?.isGone = true
-            inputView.clipboardHistoryView.isGone = false
+            clipView?.isGone = false
             inputView.keyboardView.isGone = true
         }
 

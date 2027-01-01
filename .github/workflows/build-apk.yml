@@ -224,9 +224,9 @@ jobs:
         run: |
           TAG="${GITHUB_REF_NAME}"
           if ! [[ "$TAG" == v* ]]; then
-            TAG="v2.5.2-phase-a"
+            TAG="v2.5.3-clipboard-fix"
           fi
-          NOTES="FlowLoLo $TAG APKs — Phase A UI insets, Settings model bottom sheet, offline pack Pause/Delete, SwiftKey 2-col Clipboard with ⋮ menu & 30-unpinned/permanent-pin retention, direct Copy/Cut/Select All/Sticky Select Editing Pad, held Backspace word-delete, and multiline Enter fallbacks (Unit-tested + Lint + 16KB ELF verified in CI; phone check pending)."
+          NOTES="FlowLoLo $TAG APKs — Unit tests + Android Lint + 16KB arm64-v8a ELF check passed in CI; device verification pending."
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist-apks/*.apk --clobber
           else

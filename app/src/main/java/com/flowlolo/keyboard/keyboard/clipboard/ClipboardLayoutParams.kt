@@ -4,7 +4,7 @@ package com.flowlolo.keyboard.keyboard.clipboard
 
 import android.content.Context
 import android.view.View
-import android.widget.FrameLayout
+import android.view.ViewGroup
 import androidx.recyclerview.widget.RecyclerView
 import com.flowlolo.keyboard.keyboard.internal.KeyboardParams
 import com.flowlolo.keyboard.latin.R
@@ -41,19 +41,17 @@ class ClipboardLayoutParams(ctx: Context) {
     }
 
     fun setListProperties(recycler: RecyclerView) {
-        (recycler.layoutParams as FrameLayout.LayoutParams).apply {
-            height = FrameLayout.LayoutParams.MATCH_PARENT
-            recycler.layoutParams = this
-        }
+        val lp = recycler.layoutParams ?: return
+        lp.height = ViewGroup.LayoutParams.MATCH_PARENT
+        recycler.layoutParams = lp
     }
 
     fun setItemProperties(view: View) {
-        (view.layoutParams as RecyclerView.LayoutParams).apply {
-            topMargin = keyHorizontalGap / 2
-            bottomMargin = keyVerticalGap / 2
-            marginStart = keyHorizontalGap / 2
-            marginEnd = keyHorizontalGap / 2
-            view.layoutParams = this
-        }
+        val lp = view.layoutParams as? ViewGroup.MarginLayoutParams ?: return
+        lp.topMargin = keyHorizontalGap / 2
+        lp.bottomMargin = keyVerticalGap / 2
+        lp.marginStart = keyHorizontalGap / 2
+        lp.marginEnd = keyHorizontalGap / 2
+        view.layoutParams = lp
     }
 }

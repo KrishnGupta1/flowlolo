@@ -262,7 +262,7 @@ public final class InputLogic {
         if (SpaceState.PHANTOM == mSpaceState) {
             insertAutomaticSpaceIfOptionsAndTextAllow(settingsValues);
         }
-        mConnection.commitText(text, 1);
+        commitTextInSafeChunks(text);
         mConnection.endBatchEdit();
         // Space state must be updated before calling updateShiftState
         mSpaceState = SpaceState.NONE;
@@ -750,12 +750,16 @@ public final class InputLogic {
                 // If disabled, current clipboard content is committed.
                 if (!sv.mClipboardHistoryEnabled) {
                     final android.view.inputmethod.EditorInfo ei = mLatinIME.getCurrentInputEditorInfo();
-                    paste(ei != null && ei.packageName != null ? ei.packageName : "");
+                    if (paste(ei != null && ei.packageName != null ? ei.packageName : "")) {
+                        inputTransaction.setDidAffectContents();
+                    }
                 }
                 break;
             case KeyCode.CLIPBOARD_PASTE:
                 final android.view.inputmethod.EditorInfo pasteEi = mLatinIME.getCurrentInputEditorInfo();
-                paste(pasteEi != null && pasteEi.packageName != null ? pasteEi.packageName : "");
+                if (paste(pasteEi != null && pasteEi.packageName != null ? pasteEi.packageName : "")) {
+                    inputTransaction.setDidAffectContents();
+                }
                 break;
             case KeyCode.SHIFT_ENTER:
                 // todo: try using sendDownUpKeyEventWithMetaState() and remove the key code maybe
@@ -2650,22 +2654,58 @@ public final class InputLogic {
         return mWordComposer.size();
     }
 
-    private void paste(String packageName) {
+    private void commitTextInSafeChunks(final String text) {
+        if (text == null || text.isEmpty() || !mConnection.isConnected()) return;
+        final int chunkSize = 4000;
+        if (text.length() <= chunkSize) {
+            mConnection.commitText(text, 1);
+            return;
+        }
+        int pos = 0;
+        final int len = text.length();
+        while (pos < len) {
+            int end = Math.min(len, pos + chunkSize);
+            if (end < len && Character.isHighSurrogate(text.charAt(end - 1)) && Character.isLowSurrogate(text.charAt(end))) {
+                end--;
+            }
+            mConnection.commitText(text.subSequence(pos, end), 1);
+            pos = end;
+        }
+    }
+
+    private boolean paste(String packageName) {
         // some apps ignore KeyEvent.KEYCODE_PASTE, other apps ignore CRTL+V
         // we try to deal with this by committing the text if the clipboard content is simply text,
         // and use context menu paste / KeyEvent.KEYCODE_PASTE otherwise except for apps that are known to ignore it
-        String primaryClip = mLatinIME.getClipboardHistoryManager().getPrimaryClipIfText();
-        if (primaryClip != null) {
-            mConnection.commitText(primaryClip, 1);
-            return;
+        final String primaryClip = mLatinIME.getClipboardHistoryManager().getPrimaryClipIfText();
+        if (primaryClip != null && !primaryClip.isEmpty()) {
+            if (mConnection.isConnected()) {
+                mConnection.beginBatchEdit();
+                if (mWordComposer.isComposingWord()) {
+                    mConnection.finishComposingText();
+                    resetComposingState(false);
+                }
+                commitTextInSafeChunks(primaryClip);
+                mConnection.endBatchEdit();
+                mSuggestionStripViewAccessor.setNeutralSuggestionStrip();
+                KeyboardSwitcher.getInstance().showToast("Pasted", true);
+                return true;
+            }
         }
         Log.d(TAG, "pasting non-text content");
         if (mConnection.pasteFromContextMenu()) {
-            return;
+            KeyboardSwitcher.getInstance().showToast("Pasted", true);
+            return true;
+        }
+        if (!mLatinIME.getClipboardHistoryManager().hasPrimaryClip()) {
+            KeyboardSwitcher.getInstance().showToast("Clipboard is empty", true);
+            return false;
         }
         if (AppWorkarounds.INSTANCE.doesntCareAboutKeycodePaste(packageName) || Build.VERSION.SDK_INT < Build.VERSION_CODES.N)
             sendDownUpKeyEventWithMetaState(KeyEvent.KEYCODE_V, KeyEvent.META_CTRL_ON);
         else sendDownUpKeyEvent(KeyEvent.KEYCODE_PASTE);
+        KeyboardSwitcher.getInstance().showToast("Pasted", true);
+        return true;
     }
 
     private void enterInlineEmojiSearchIfNeeded(int codePoint, SettingsValues settingsValues) {

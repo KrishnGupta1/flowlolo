@@ -16,7 +16,6 @@ import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
-import android.widget.Toast
 import androidx.recyclerview.widget.StaggeredGridLayoutManager
 import com.flowlolo.keyboard.event.HapticEvent
 import com.flowlolo.keyboard.keyboard.KeyboardActionListener
@@ -116,6 +115,7 @@ class ClipboardHistoryView @JvmOverloads constructor(
             itemBackgroundId = keyBackgroundId
             pinnedIconResId = pinIconId
             onMenuClicked = { entry -> showCardMenu(entry) }
+            onItemsChanged = { updateEmptyHint() }
         }
         placeholderView = findViewById(R.id.clipboard_empty_view)
         headerTitleView = findViewById(R.id.clipboard_header_title)
@@ -140,17 +140,19 @@ class ClipboardHistoryView @JvmOverloads constructor(
             closeCardMenu()
             clipboardAdapter.pinnedOnlyFilter = false
             updateHeaderAndFilterStyles()
+            updateEmptyHint()
             syncAdapter(scrollToTop = true)
         }
         filterPinnedView.setOnClickListener {
             closeCardMenu()
             clipboardAdapter.pinnedOnlyFilter = true
             updateHeaderAndFilterStyles()
+            updateEmptyHint()
             syncAdapter(scrollToTop = true)
         }
         clearUnpinnedButton.setOnClickListener {
             closeCardMenu()
-            clipboardHistoryManager.clearHistory()
+            runCatching { clipboardHistoryManager.clearHistory() }
             syncAdapter()
         }
         cardMenuOverlay.setOnClickListener { closeCardMenu() }
@@ -164,7 +166,7 @@ class ClipboardHistoryView @JvmOverloads constructor(
         menuPinView.setOnClickListener {
             val entry = activeMenuEntry ?: return@setOnClickListener
             closeCardMenu()
-            clipboardHistoryManager.toggleClipPinned(entry.id)
+            runCatching { clipboardHistoryManager.toggleClipPinned(entry.id) }
             syncAdapter()
         }
         menuSearchView.setOnClickListener {
@@ -172,7 +174,7 @@ class ClipboardHistoryView @JvmOverloads constructor(
             val q = entry.text?.trim().orEmpty()
             closeCardMenu()
             if (q.isEmpty()) {
-                Toast.makeText(context, "Select a text clip to search", Toast.LENGTH_SHORT).show()
+                KeyboardSwitcher.getInstance().showToast("Select a text clip to search", true)
                 return@setOnClickListener
             }
             val searchIntent = Intent(
@@ -180,19 +182,20 @@ class ClipboardHistoryView @JvmOverloads constructor(
                 Uri.parse("https://www.google.com/search?q=" + Uri.encode(q.take(300)))
             ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             runCatching { context.startActivity(searchIntent) }.onFailure {
-                Toast.makeText(context, "No browser found to search", Toast.LENGTH_SHORT).show()
+                KeyboardSwitcher.getInstance().showToast("No browser found to search", true)
             }
         }
         menuDeleteView.setOnClickListener {
             val entry = activeMenuEntry ?: return@setOnClickListener
             closeCardMenu()
-            clipboardHistoryManager.removeEntryById(entry.id)
+            runCatching { clipboardHistoryManager.removeEntryById(entry.id) }
+            syncAdapter()
         }
 
         clipboardRecyclerView = findViewById<ClipboardHistoryRecyclerView>(R.id.clipboard_list).apply {
             val colCount = resources.getInteger(R.integer.config_clipboard_keyboard_col_count)
             layoutManager = StaggeredGridLayoutManager(colCount, StaggeredGridLayoutManager.VERTICAL)
-            @Suppress("deprecation") // "no cache" should be fine according to warning in https://developer.android.com/reference/android/view/ViewGroup#setPersistentDrawingCache(int)
+            @Suppress("deprecation")
             persistentDrawingCache = PERSISTENT_NO_CACHE
             clipboardLayoutParams.setListProperties(this)
             placeholderView = this@ClipboardHistoryView.placeholderView
@@ -208,6 +211,22 @@ class ClipboardHistoryView @JvmOverloads constructor(
             toolbarKeys.add(key)
         }
         updateHeaderAndFilterStyles()
+        updateEmptyHint()
+    }
+
+    private fun updateEmptyHint() {
+        if (!this::placeholderView.isInitialized) return
+        val locked = com.flowlolo.keyboard.compat.isUserLocked(context) ||
+            com.flowlolo.keyboard.compat.isDeviceLocked(context)
+        when {
+            locked -> placeholderView.text = "Unlock your screen to view clipboard history."
+            this::clipboardAdapter.isInitialized && clipboardAdapter.pinnedOnlyFilter ->
+                placeholderView.text = "No pinned clips yet.\nTap the pin icon on any clip to keep it."
+            else -> placeholderView.setText(R.string.clipboard_empty_hint)
+        }
+        if (this::clipboardRecyclerView.isInitialized) {
+            clipboardRecyclerView.updateEmptyState()
+        }
     }
 
     private fun updateHeaderAndFilterStyles() {
@@ -248,7 +267,7 @@ class ClipboardHistoryView @JvmOverloads constructor(
         val preview = entry.text?.replace('\n', ' ')?.trim()?.takeIf { it.isNotEmpty() }
             ?: entry.filename
             ?: "Clipboard item"
-        menuPreviewView.text = preview
+        menuPreviewView.text = preview.take(180)
         menuPinView.text = context.getString(
             if (entry.isPinned) R.string.clipboard_action_unpin else R.string.clipboard_action_pin
         )
@@ -276,6 +295,7 @@ class ClipboardHistoryView @JvmOverloads constructor(
     private fun syncAdapter(scrollToTop: Boolean = false) {
         runSafeRecyclerUpdate {
             clipboardAdapter.syncFromManager()
+            clipboardRecyclerView.updateEmptyState()
             if (scrollToTop && clipboardAdapter.itemCount > 0) {
                 clipboardRecyclerView.scrollToPosition(0)
             }
@@ -299,11 +319,15 @@ class ClipboardHistoryView @JvmOverloads constructor(
 
     private fun setupBottomRowKeyboard(editorInfo: EditorInfo, listener: KeyboardActionListener) {
         val keyboardView = findViewById<MainKeyboardView?>(R.id.bottom_row_keyboard) ?: return
-        keyboardView.setKeyboardActionListener(listener)
-        PointerTracker.switchTo(keyboardView)
-        val kls = KeyboardLayoutSet.Builder.buildEmojiClipBottomRow(context, editorInfo)
-        val keyboard = kls.getKeyboard(KeyboardElement.CLIPBOARD_BOTTOM_ROW)
-        keyboardView.setKeyboard(keyboard)
+        runCatching {
+            keyboardView.setKeyboardActionListener(listener)
+            PointerTracker.switchTo(keyboardView)
+            val kls = KeyboardLayoutSet.Builder.buildEmojiClipBottomRow(context, editorInfo)
+            val keyboard = kls.getKeyboard(KeyboardElement.CLIPBOARD_BOTTOM_ROW)
+            keyboardView.setKeyboard(keyboard)
+        }.onFailure {
+            com.flowlolo.keyboard.latin.utils.Log.w("ClipboardHistoryView", "Could not configure bottom row keyboard", it)
+        }
     }
 
     fun setHardwareAcceleratedDrawingEnabled(enabled: Boolean) {
@@ -320,8 +344,8 @@ class ClipboardHistoryView @JvmOverloads constructor(
         clipboardHistoryManager = historyManager
         initialize()
         closeCardMenu()
-        setupToolbarKeys()
-        historyManager.prepareClipboardHistory()
+        if (toolbarKeys.isNotEmpty()) setupToolbarKeys()
+        runCatching { historyManager.prepareClipboardHistory() }
         historyManager.setHistoryChangeListener(this)
         clipboardAdapter.clipboardHistoryManager = historyManager
 
@@ -336,25 +360,29 @@ class ClipboardHistoryView @JvmOverloads constructor(
         placeholderView.apply {
             KeyboardTypeface.applyToTextView(this)
             setTextColor(params.mTextColor)
-            setTextSize(TypedValue.COMPLEX_UNIT_PX, params.mLabelSize.toFloat() * 1.15f)
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, (params.mLabelSize.toFloat().takeIf { it > 0f } ?: 32f) * 1.05f)
         }
+        updateEmptyHint()
         clipboardRecyclerView.apply {
             adapter = clipboardAdapter
             val keyboardWidth = ResourceUtils.getKeyboardWidth(context, settings.current)
             layoutParams.width = keyboardWidth
-            ClipboardLayoutParams(context).setListProperties(this)
+            clipboardLayoutParams.setListProperties(this)
 
             // set side padding
             val keyboardAttr = context.obtainStyledAttributes(
                 null, R.styleable.Keyboard, R.attr.keyboardStyle, R.style.Keyboard)
-            val leftPadding = (keyboardAttr.getFraction(R.styleable.Keyboard_keyboardLeftPadding,
-                keyboardWidth, keyboardWidth, 0f)
-                    * settings.current.mSidePaddingScale).toInt()
-            val rightPadding =  (keyboardAttr.getFraction(R.styleable.Keyboard_keyboardRightPadding,
-                keyboardWidth, keyboardWidth, 0f)
-                    * settings.current.mSidePaddingScale).toInt()
-            keyboardAttr.recycle()
-            setPadding(leftPadding, paddingTop, rightPadding, paddingBottom)
+            try {
+                val leftPadding = (keyboardAttr.getFraction(R.styleable.Keyboard_keyboardLeftPadding,
+                    keyboardWidth, keyboardWidth, 0f)
+                        * settings.current.mSidePaddingScale).toInt()
+                val rightPadding = (keyboardAttr.getFraction(R.styleable.Keyboard_keyboardRightPadding,
+                    keyboardWidth, keyboardWidth, 0f)
+                        * settings.current.mSidePaddingScale).toInt()
+                setPadding(leftPadding, paddingTop, rightPadding, paddingBottom)
+            } finally {
+                keyboardAttr.recycle()
+            }
         }
         syncAdapter()
 
@@ -366,7 +394,9 @@ class ClipboardHistoryView @JvmOverloads constructor(
         closeCardMenu()
         if (!this::clipboardAdapter.isInitialized) return
         clipboardRecyclerView.adapter = null
-        clipboardHistoryManager.setHistoryChangeListener(null)
+        if (this::clipboardHistoryManager.isInitialized) {
+            clipboardHistoryManager.setHistoryChangeListener(null)
+        }
         clipboardAdapter.clipboardHistoryManager = null
     }
 
@@ -393,14 +423,28 @@ class ClipboardHistoryView @JvmOverloads constructor(
     }
 
     override fun onKeyUp(clipId: Long) {
-        val clipContent = clipboardHistoryManager.getHistoryEntryContent(clipId)
-        if (clipContent?.filename != null) {
-            keyboardActionListener.onContent(clipContent.getContentInfo(context))
-        } else if (!clipContent?.text.isNullOrEmpty()) {
-            keyboardActionListener.onTextInput(clipContent.text)
+        val clipContent = if (this::clipboardHistoryManager.isInitialized) {
+            clipboardHistoryManager.getHistoryEntryContent(clipId)
+        } else null
+        if (clipContent != null) {
+            if (clipContent.filename != null) {
+                val info = clipContent.getContentInfo(context)
+                if (info != null) {
+                    runCatching { keyboardActionListener.onContent(info) }
+                    KeyboardSwitcher.getInstance().showToast("Pasted", true)
+                } else if (!clipContent.text.isNullOrEmpty()) {
+                    runCatching { keyboardActionListener.onTextInput(clipContent.text) }
+                    KeyboardSwitcher.getInstance().showToast("Pasted", true)
+                } else {
+                    KeyboardSwitcher.getInstance().showToast("Clip file unavailable", true)
+                }
+            } else if (!clipContent.text.isNullOrEmpty()) {
+                runCatching { keyboardActionListener.onTextInput(clipContent.text) }
+                KeyboardSwitcher.getInstance().showToast("Pasted", true)
+            }
         }
         keyboardActionListener.onReleaseKey(KeyCode.NOT_SPECIFIED, false)
-        if (Settings.getValues().mAlphaAfterClipHistoryEntry)
+        if (runCatching { Settings.getValues().mAlphaAfterClipHistoryEntry }.getOrDefault(false))
             keyboardActionListener.onCodeInput(KeyCode.ALPHA, Constants.NOT_A_COORDINATE, Constants.NOT_A_COORDINATE, false)
     }
 

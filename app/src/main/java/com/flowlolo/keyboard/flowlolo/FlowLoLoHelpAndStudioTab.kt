@@ -95,22 +95,61 @@ fun FlowLoLoHelpTab(
                 DiagLine("Microphone Permission (RECORD_AUDIO)", setupState.micGranted)
                 DiagLine("Android Notifications Allowed", setupState.notificationsGranted)
                 DiagLine("Active Speech Engine (${settings.speechProvider.label})", true)
-                val latestCrashReport = remember { com.flowlolo.keyboard.latin.define.DebugFlags.readLatestCrashSummary(context) }
-                if (latestCrashReport != null) {
-                    OutlinedButton(
-                        onClick = {
-                            val share = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(Intent.EXTRA_SUBJECT, "FlowLoLo Crash Report")
-                                putExtra(Intent.EXTRA_TEXT, latestCrashReport)
-                            }
-                            runCatching {
-                                context.startActivity(Intent.createChooser(share, "Share Crash Report"))
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("Share Latest Crash Report")
+                val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+                var latestCrashReport by remember {
+                    mutableStateOf(com.flowlolo.keyboard.latin.define.DebugFlags.readLatestCrashSummary(context))
+                }
+                DisposableEffect(lifecycleOwner) {
+                    val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+                        if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                            latestCrashReport = com.flowlolo.keyboard.latin.define.DebugFlags.readLatestCrashSummary(context)
+                        }
+                    }
+                    lifecycleOwner.lifecycle.addObserver(observer)
+                    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+                }
+                val reportText = latestCrashReport
+                if (reportText != null) {
+                    Text(
+                        text = reportText.take(600),
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.error,
+                        maxLines = 8,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f))
+                            .padding(8.dp)
+                    )
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                runCatching {
+                                    cm?.setPrimaryClip(ClipData.newPlainText("FlowLoLo Crash Report", reportText))
+                                }
+                                Toast.makeText(context, "Crash report copied", Toast.LENGTH_SHORT).show()
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Copy Report", fontSize = 12.sp, maxLines = 1, softWrap = false)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                val share = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_SUBJECT, "FlowLoLo Crash Report")
+                                    putExtra(Intent.EXTRA_TEXT, reportText)
+                                }
+                                runCatching {
+                                    context.startActivity(Intent.createChooser(share, "Share Crash Report"))
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Share Report", fontSize = 12.sp, maxLines = 1, softWrap = false)
+                        }
                     }
                 }
                 Text(

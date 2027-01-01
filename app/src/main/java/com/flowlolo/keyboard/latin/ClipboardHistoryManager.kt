@@ -53,34 +53,56 @@ class ClipboardHistoryManager(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var tempPrimaryClip = false
 
+    private fun getOrInitDao(): ClipboardDao? {
+        if (com.flowlolo.keyboard.compat.isUserLocked(latinIME)) return null
+        clipboardDao?.let { return it }
+        val dao = ClipboardDao.getInstance(latinIME) ?: return null
+        clipboardDao = dao
+        pendingListener?.let { dao.listener = it }
+        return dao
+    }
+
     fun onCreate() {
         clipboardManager = latinIME.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        clipboardManager.addPrimaryClipChangedListener(this)
+        runCatching { clipboardManager.addPrimaryClipChangedListener(this) }
         scope.launch {
-            val dao = withContext(Dispatchers.IO) { ClipboardDao.getInstance(latinIME) }
-            clipboardDao = dao
-            pendingListener?.let { dao?.listener = it }
-            if (latinIME.mSettings.current.mClipboardHistoryEnabled) {
+            val dao = withContext(Dispatchers.IO) { getOrInitDao() }
+            if (dao != null && runCatching { latinIME.mSettings.current.mClipboardHistoryEnabled }.getOrDefault(true)) {
                 fetchPrimaryClip()
             }
         }
     }
 
     fun onDestroy() {
-        clipboardManager.removePrimaryClipChangedListener(this)
+        runCatching { clipboardManager.removePrimaryClipChangedListener(this) }
         scope.cancel()
     }
 
     override fun onPrimaryClipChanged() {
         // Make sure we read clipboard content only if history settings is set
-        if (latinIME.mSettings.current.mClipboardHistoryEnabled) {
+        if (runCatching { latinIME.mSettings.current.mClipboardHistoryEnabled }.getOrDefault(false)) {
             fetchPrimaryClip()
             dontShowCurrentSuggestion = false
         }
     }
 
+    private fun readPrimaryClipSafe(): ClipData? {
+        if (!::clipboardManager.isInitialized) return null
+        return runCatching { clipboardManager.primaryClip }.onFailure {
+            Log.w(TAG, "could not read primaryClip", it)
+        }.getOrNull()
+    }
+
+    fun hasPrimaryClip(): Boolean {
+        val clip = readPrimaryClipSafe() ?: return false
+        return clip.itemCount > 0
+    }
+
     private fun fetchPrimaryClip() {
         if (tempPrimaryClip) return // avoid updating history
+        if (com.flowlolo.keyboard.compat.isUserLocked(latinIME) || com.flowlolo.keyboard.compat.isDeviceLocked(latinIME)) {
+            return
+        }
         val currentSettings = runCatching { Settings.getValues() }.getOrNull()
         val editorClass = com.flowlolo.keyboard.flowlolo.EditorClassifier.fromEditorInfo(
             runCatching { latinIME.currentInputEditorInfo }.getOrNull(),
@@ -92,110 +114,127 @@ class ClipboardHistoryManager(
         ) {
             return
         }
-        val clipData = clipboardManager.primaryClip ?: return
+        val clipData = readPrimaryClipSafe() ?: return
         if (clipData.itemCount == 0) return
         val clipItem = clipData.getItemAt(0) ?: return
         val description = clipData.description ?: return
         if (ClipboardManagerCompat.getClipSensitivity(description) == true) return
         val timeStamp = ClipboardManagerCompat.getClipTimestamp(clipData)
 
-        if (description.hasMimeType("text/*")) {
-            val content = clipItem.coerceToText(latinIME)
+        val dao = getOrInitDao() ?: return
+        if (description.hasMimeType("text/*") || (!clipItem.text.isNullOrEmpty() && clipItem.uri == null)) {
+            val content = runCatching { clipItem.coerceToText(latinIME) }.getOrNull()
             if (TextUtils.isEmpty(content)) return
-            clipboardDao?.addClip(timeStamp, false, content.toString())
+            dao.addClip(timeStamp, false, content.toString())
         } else if (maySaveFromUri(clipItem.uri, latinIME)) {
-            clipboardDao?.addClipUri(timeStamp, false, clipItem.uri, description, latinIME)
+            dao.addClipUri(timeStamp, false, clipItem.uri, description, latinIME)
         }
     }
 
     fun getPrimaryClipIfText(): String? {
         if (tempPrimaryClip) return null // avoid updating history
-        val clipData = clipboardManager.primaryClip ?: return null
+        if (com.flowlolo.keyboard.compat.isUserLocked(latinIME)) return null
+        val clipData = readPrimaryClipSafe() ?: return null
         if (clipData.itemCount == 0) return null
         val clipItem = clipData.getItemAt(0) ?: return null
-        return if (clipData.description?.hasMimeType("text/*") == true)
-            clipItem.coerceToText(latinIME).toString().takeIf { it.isNotEmpty() }
-        else null
+        val desc = clipData.description
+        val isTextMime = desc?.hasMimeType("text/*") == true
+        val hasDirectText = !clipItem.text.isNullOrEmpty()
+        val hasNoUri = clipItem.uri == null
+        if (!isTextMime && !hasDirectText && !hasNoUri) return null
+        return runCatching { clipItem.coerceToText(latinIME)?.toString() }
+            .getOrNull()
+            ?.takeIf { it.isNotEmpty() }
     }
 
     // fallback method because in some apps there is no supported mime type and commitContend does nothing,
     // but KeyEvent.KEYCODE_PASTE for pasting from primary clip works fine
     // (actually we do change the primary clip, but (try to) revert immediately)
-    fun pasteWithoutChangingClips(content: InputContentInfoCompat) {
+    fun pasteWithoutChangingClips(content: InputContentInfoCompat?) {
+        if (content == null || !::clipboardManager.isInitialized) return
         Log.d(TAG, "trying fallback pasting with system clipboard")
-        val primaryClip = clipboardManager.primaryClip
+        val primaryClip = readPrimaryClipSafe()
         val tempClip = ClipData(content.description, ClipData.Item(content.contentUri))
         tempPrimaryClip = true
-        clipboardManager.setPrimaryClip(tempClip)
+        runCatching {
+            clipboardManager.setPrimaryClip(tempClip)
+        }.onFailure {
+            tempPrimaryClip = false
+            return
+        }
         latinIME.onEvent(Event.createSoftwareKeypressEvent(KeyCode.CLIPBOARD_PASTE, 0,
             Constants.NOT_A_COORDINATE, Constants.NOT_A_COORDINATE, false))
         tempPrimaryClip = false
         if (primaryClip == null)
             return
         // we need to wait a little before switching back to the original primary clip
-        // a. it can happen that we switch back before the pasting has started, in that case we only past the primary clip
-        // b. if we switch while the clip is pasted, it might crash the app (tested with joplin and logseq)
         scope.launch {
             delay(500)
             try {
                 clipboardManager.setPrimaryClip(primaryClip)
             } catch (e: Exception) {
                 Log.i(TAG, "could not go back to old primary clip", e)
-                // happens when the clip was a file
-                // try to find it in our clipboard entries
                 val clip = clipboardDao?.getAll()?.firstOrNull { it.timeStamp == ClipboardManagerCompat.getClipTimestamp(primaryClip) }
-                if (clip?.filename != null)
-                    clipboardManager.setPrimaryClip(ClipData(
-                        ClipDescription(clip.text, clip.mimeTypes?.toTypedArray()),
-                        ClipData.Item(clip.getContentUri(latinIME))
-                    ))
-                else if (clip != null)
-                    clipboardManager.setPrimaryClip(ClipData(
-                        ClipDescription("", arrayOf("text/*")),
-                        ClipData.Item(clip.text)
-                    ))
+                runCatching {
+                    if (clip?.filename != null) {
+                        val uri = clip.getContentUri(latinIME)
+                        if (uri != null) {
+                            clipboardManager.setPrimaryClip(ClipData(
+                                ClipDescription(clip.text ?: "", clip.mimeTypes?.toTypedArray() ?: arrayOf("*/*")),
+                                ClipData.Item(uri)
+                            ))
+                        }
+                    } else if (!clip?.text.isNullOrEmpty()) {
+                        clipboardManager.setPrimaryClip(ClipData(
+                            ClipDescription("", arrayOf("text/*")),
+                            ClipData.Item(clip!!.text!!.take(ClipboardDao.MAX_STORED_CLIP_TEXT_CHARS))
+                        ))
+                    }
+                }
             }
         }
     }
 
     fun toggleClipPinned(id: Long) {
-        clipboardDao?.togglePinned(id)
+        getOrInitDao()?.togglePinned(id)
     }
 
     fun clearHistory() {
-        clipboardDao?.clearNonPinned()
-        ClipboardManagerCompat.clearPrimaryClip(clipboardManager)
+        getOrInitDao()?.clearNonPinned()
+        if (::clipboardManager.isInitialized) {
+            runCatching { ClipboardManagerCompat.clearPrimaryClip(clipboardManager) }
+        }
         removeClipboardSuggestion()
     }
 
-    fun canRemove(index: Int) = clipboardDao?.isPinned(index) == false
+    fun canRemove(index: Int) = getOrInitDao()?.isPinned(index) == false
 
-    fun canRemoveById(id: Long) = clipboardDao?.get(id)?.isPinned == false
+    fun canRemoveById(id: Long) = getOrInitDao()?.get(id)?.isPinned == false
 
     fun removeEntry(index: Int) {
         if (canRemove(index))
-            clipboardDao?.deleteClipAt(index)
+            getOrInitDao()?.deleteClipAt(index)
     }
 
     fun removeEntryById(id: Long) {
-        clipboardDao?.deleteClipById(id)
+        getOrInitDao()?.deleteClipById(id)
     }
 
     fun sortHistoryEntries() {
-        clipboardDao?.sort()
+        getOrInitDao()?.sort()
     }
 
     // We do not want to update history while user is visualizing it, so we check retention only
     // when history is about to be shown
-    fun prepareClipboardHistory() = clipboardDao?.clearOldClips(true)
+    fun prepareClipboardHistory() = getOrInitDao()?.clearOldClips(true)
 
-    fun getHistorySize() = clipboardDao?.count() ?: 0
+    fun getHistorySize() = getOrInitDao()?.count() ?: 0
 
-    fun getAllHistoryEntries(): List<ClipboardHistoryEntry> = clipboardDao?.getAll() ?: emptyList()
+    fun getAllHistoryEntries(): List<ClipboardHistoryEntry> = getOrInitDao()?.getAll() ?: emptyList()
 
-    fun getHistoryEntry(position: Int) = clipboardDao?.getAt(position)
+    fun getHistoryEntry(position: Int) = getOrInitDao()?.getAt(position)
 
-    fun getHistoryEntryContent(id: Long) = clipboardDao?.get(id)
+    fun getHistoryEntryContent(id: Long) = getOrInitDao()?.get(id)
 
     fun setHistoryChangeListener(listener: ClipboardDao.Listener?) {
         pendingListener = listener
@@ -203,20 +242,22 @@ class ClipboardHistoryManager(
     }
 
     private fun isClipSensitive(inputType: Int): Boolean {
-        ClipboardManagerCompat.getClipSensitivity(clipboardManager.primaryClip?.description)?.let { return it }
+        val desc = readPrimaryClipSafe()?.description
+        ClipboardManagerCompat.getClipSensitivity(desc)?.let { return it }
         return InputTypeUtils.isPasswordInputType(inputType)
     }
 
     fun getClipboardSuggestionView(editorInfo: EditorInfo?, parent: ViewGroup?): View? {
-        // maybe no need to create a new view
-        // but a cache has to consider a few possible changes, so better don't implement without need
         clipboardSuggestionView = null
+        if (com.flowlolo.keyboard.compat.isUserLocked(latinIME) || com.flowlolo.keyboard.compat.isDeviceLocked(latinIME)) {
+            return null
+        }
 
         // get the content, or return null
-        if (!latinIME.mSettings.current.mSuggestClipboardContent) return null
+        if (!runCatching { latinIME.mSettings.current.mSuggestClipboardContent }.getOrDefault(false)) return null
         if (dontShowCurrentSuggestion) return null
         if (parent == null) return null
-        val clipData = clipboardManager.primaryClip ?: return null
+        val clipData = readPrimaryClipSafe() ?: return null
         if (clipData.itemCount == 0) return null
         val clipItem = clipData.getItemAt(0) ?: return null
         val hasText = clipData.description?.hasMimeType("text/*") == true
@@ -224,10 +265,11 @@ class ClipboardHistoryManager(
         if (!hasText && !hasImage) return null
         val timeStamp = ClipboardManagerCompat.getClipTimestamp(clipData)
         if (System.currentTimeMillis() - timeStamp > RECENT_TIME_MILLIS) return null
-        val content = clipItem.coerceToText(latinIME)
+        val content = runCatching { clipItem.coerceToText(latinIME) }.getOrNull() ?: ""
 
         // create the view
-        val binding = ClipboardSuggestionBinding.inflate(LayoutInflater.from(latinIME), parent, false)
+        val binding = runCatching { ClipboardSuggestionBinding.inflate(LayoutInflater.from(latinIME), parent, false) }.getOrNull()
+            ?: return null
         val textView = binding.clipboardSuggestionText
         val clipIcon = KeyboardIconsSet.instance.getIconDrawable(ToolbarKey.PASTE.name.lowercase())
         clipIcon?.setBounds(0, 0, textView.lineHeight, textView.lineHeight) // scale the icon to the text
@@ -256,8 +298,8 @@ class ClipboardHistoryManager(
             imageView.isVisible = true
             try {
                 imageView.setImageURI(clipItem.uri)
-            } catch (e: Exception) {
-                Log.w(TAG, "error setting clipboard image", e) // happens with SecurityException: Permission Denial
+            } catch (t: Throwable) {
+                Log.w(TAG, "error setting clipboard image", t) // happens with SecurityException / bad URI
                 return null
             }
             imageView.setOnClickListener(onClickListener)
@@ -265,10 +307,6 @@ class ClipboardHistoryManager(
 
         val closeButton = binding.clipboardSuggestionClose
         closeButton.setImageDrawable(KeyboardIconsSet.instance.getIconDrawable(ToolbarKey.CLOSE_HISTORY.name.lowercase()))
-        // don't, because this makes the button harder to hit (but the size is nice)
-        // closeButton.layoutParams.width = textView.lineHeight // scale the icon to the text
-        // closeButton.layoutParams.height = textView.lineHeight
-        // just shrink the image a little, but don't change button size
         closeButton.scaleX = 0.8f
         closeButton.scaleY = 0.8f
         closeButton.setOnClickListener { removeClipboardSuggestion() }

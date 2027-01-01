@@ -33,48 +33,87 @@ class ClipboardHistoryEntry(
         return result
     }
 
-    fun getContentInfo(context: Context): InputContentInfoCompat =
-        InputContentInfoCompat(getContentUri(context)!!, ClipDescription(text, mimeTypes?.toTypedArray()), null)
+    fun getContentInfo(context: Context): InputContentInfoCompat? {
+        val uri = getContentUri(context) ?: return null
+        val safeMimes = mimeTypes?.filter { it.isNotBlank() }?.takeIf { it.isNotEmpty() } ?: listOf("*/*")
+        return runCatching {
+            InputContentInfoCompat(uri, ClipDescription(text ?: "", safeMimes.toTypedArray()), null)
+        }.onFailure {
+            Log.w("ClipboardHistoryEntry", "could not build InputContentInfo for clip $id", it)
+        }.getOrNull()
+    }
 
-    fun getContentUri(context: Context) = filename?.let { FileProvider.getUriForFile(
-        context,
-        context.getString(R.string.clipboard_provider_authority),
-        File(ClipboardDao.clipFilesDir, it)
-    ) }
+    fun getContentUri(context: Context): android.net.Uri? {
+        val safeName = filename?.takeIf { it.isNotBlank() }?.let { File(it).name } ?: return null
+        val dir = ClipboardDao.resolveClipFilesDir(context)
+        return runCatching {
+            FileProvider.getUriForFile(
+                context,
+                context.getString(R.string.clipboard_provider_authority),
+                File(dir, safeName)
+            )
+        }.onFailure {
+            Log.w("ClipboardHistoryEntry", "could not resolve content Uri for clip $id", it)
+        }.getOrNull()
+    }
 
     // todo: if slow we could decode images it in a coroutine, or use cached preview images
     @SuppressLint("SetTextI18n")
     fun setImageAndDescription(imageView: ImageView, textView: TextView) {
-        if (mimeTypes == null || filename == null) return // should never happen
-        try {
-            val path = File(ClipboardDao.clipFilesDir, filename).absolutePath
-            val opt = BitmapFactory.Options()
-            opt.inJustDecodeBounds = true
-            BitmapFactory.decodeFile(path, opt)
-            // reduce size of images larger than the screen, only needs to fit half screen width
-            val scale = opt.outWidth / (imageView.resources.displayMetrics.widthPixels * 2)
-            opt.inSampleSize = scale
-            opt.inJustDecodeBounds = false
-            val bitmap = BitmapFactory.decodeFile(path, opt)
-            if (bitmap != null) {
-                imageView.setImageBitmap(bitmap)
-                textView.text = null
+        imageView.setImageDrawable(null)
+        val safeName = filename?.takeIf { it.isNotBlank() }?.let { File(it).name }
+        if (safeName == null) {
+            textView.text = text?.take(1000)
+            return
+        }
+        val file = File(ClipboardDao.resolveClipFilesDir(imageView.context), safeName)
+        if (file.isFile) {
+            try {
+                val opt = BitmapFactory.Options()
+                opt.inJustDecodeBounds = true
+                BitmapFactory.decodeFile(file.absolutePath, opt)
+                if (opt.outWidth > 0 && opt.outHeight > 0) {
+                    val widthPx = imageView.resources.displayMetrics.widthPixels.takeIf { it > 0 } ?: 720
+                    val targetMax = (widthPx / 2).coerceIn(180, 540)
+                    var sample = 1
+                    while (opt.outWidth / sample > targetMax || opt.outHeight / sample > targetMax) {
+                        sample *= 2
+                    }
+                    opt.inSampleSize = sample
+                    opt.inJustDecodeBounds = false
+                    val bitmap = BitmapFactory.decodeFile(file.absolutePath, opt)
+                    if (bitmap != null) {
+                        imageView.setImageBitmap(bitmap)
+                        textView.text = null
+                        return
+                    }
+                }
+            } catch (t: Throwable) {
+                Log.w("ClipboardHistoryEntry", "could not load image for clip $id", t)
+            }
+        }
+        val primaryMime = mimeTypes?.firstOrNull { it.isNotBlank() } ?: "*/*"
+        val description = if (text.isNullOrBlank()) ""
+            else "\n" + textView.context.getString(R.string.item_description, text.take(300))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val typeInfo = runCatching {
+                imageView.context.contentResolver.getTypeInfo(primaryMime)
+            }.getOrNull()
+            if (typeInfo != null) {
+                runCatching {
+                    val icon = typeInfo.icon
+                    icon.setTint(Settings.getValues().mColors.get(ColorType.EMOJI_CATEGORY))
+                    imageView.setImageIcon(icon)
+                }.onFailure {
+                    imageView.setImageResource(R.drawable.ic_dictionary)
+                    Settings.getValues().mColors.setColor(imageView, ColorType.EMOJI_CATEGORY)
+                }
+                textView.text = textView.context.getString(R.string.item_type, typeInfo.label.toString()) + description
                 return
             }
-        } catch (e: Exception) {
-            Log.w("ClipboardHistoryEntry", "could not load image for clip $id", e)
-        }
-        val description = if (text.isNullOrBlank()) ""
-            else "\n" + textView.context.getString(R.string.item_description, text)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val info = imageView.context.contentResolver.getTypeInfo(mimeTypes[0])
-            info.icon.setTint(Settings.getValues().mColors.get(ColorType.EMOJI_CATEGORY))
-            imageView.setImageIcon(info.icon)
-            textView.text = textView.context.getString(R.string.item_type, info.label.toString()) + description
-            return
         }
         imageView.setImageResource(R.drawable.ic_dictionary)
         Settings.getValues().mColors.setColor(imageView, ColorType.EMOJI_CATEGORY)
-        textView.text = textView.context.getString(R.string.item_type, mimeTypes.first()) + description
+        textView.text = textView.context.getString(R.string.item_type, primaryMime) + description
     }
 }

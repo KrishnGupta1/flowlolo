@@ -151,14 +151,17 @@ object FlowLoLoImeBridge {
 
         runCatching {
             val cm = ime.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-            cm?.setPrimaryClip(ClipData(ClipDescription(label, arrayOf(mimeType)), ClipData.Item(uri)))
+            cm?.setPrimaryClip(ClipData(ClipDescription(label.take(120), arrayOf(mimeType)), ClipData.Item(uri)))
+        }
+        val launched = runCatching {
             val share = Intent(Intent.ACTION_SEND).apply {
                 type = mimeType
                 putExtra(Intent.EXTRA_STREAM, uri)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             ime.startActivity(Intent.createChooser(share, label).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        }.onFailure {
+        }.isSuccess
+        if (!launched) {
             Toast.makeText(ime, "Copied image to clipboard", Toast.LENGTH_SHORT).show()
         }
     }

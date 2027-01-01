@@ -330,3 +330,28 @@
 - **Severity:** High (Scheduled next in **Group C** after Phase A phone sign-off)
 - **Status:** DIAGNOSED -> Pending Group C
 
+---
+
+## 9. Jan 1 Item 40 Urgent Fix (`v2.5.3-flowlolo` — Clipboard Crash & Paste Failures)
+
+### BUG-029: Tapping Clipboard Crashes IME (`"FlowLoLo keeps stopping"`) + Clipboard Edge-Case Crashes & Paste Failures (`photo-20270101-155458-yo78v5.jpg`)
+- **Screen / Surface:** Keyboard -> Clipboard History (`ClipboardHistoryView`, `ClipboardAdapter`, `ClipboardDao`, `ClipboardHistoryEntry`, `ClipboardHistoryManager`, `KeyboardSwitcher`, `InputLogic.paste()`, `RichInputConnection`, `FlowLoLoHelpAndStudioTab`, `FlowLoLoHomeActivity`)
+- **Steps to Reproduce:** Tap Clipboard icon on keyboard toolbar/Voice dock (`yo78v5.jpg`), or trigger edge states (empty MIME list, >2MB text row in SQLite, Direct Boot lock screen, missing clip file, oversized paste/copy, or password/restricted fields).
+- **Actual:** System shows `"FlowLoLo keeps stopping"` / keyboard disappears and restarts; pasting via toolbar `Paste` fails or gives no feedback; crash report button stayed stale without `ON_RESUME` refresh or 1-tap copy dialog.
+- **Root Causes (`file:line`):**
+  1. **`InflateException` + Double-Inflate Outside `runCatching` (Main Crash Trigger on Clipboard Tap):**
+     - `app/src/main/res/layout/clipboard_history_view.xml:32, 89, 160` and `app/src/main/res/layout/clipboard_entry_key.xml:55, 71` referenced AppCompat `?attr/selectableItemBackground` / `?attr/selectableItemBackgroundBorderless`. `KeyboardTheme.*` styles in `themes-common.xml` have NO `Theme.AppCompat` parent, so `ContextThemeWrapper(LatinIME, theme.mStyleId)` fails attribute lookup during `ViewStub.inflate()`.
+     - `KeyboardSwitcher.kt:627-638`: `setClipboardKeyboard()` caught inflation failure at line 628 and immediately invoked `inputView.clipboardHistoryView.isGone = true` **outside `runCatching`** at line 637, re-inflating `ViewStub` and crashing `LatinIME`.
+  2. **`IndexOutOfBoundsException` & `NullPointerException` & `OOM` (`ClipboardHistoryEntry.kt:37, 48, 55, 70, 78`):**
+     - `ClipboardDao.kt:55`: empty `MIME_TYPE` column parsed to `emptyList()`, bypassing `mimeTypes == null`, causing `mimeTypes[0]` / `mimeTypes.first()` to throw `IndexOutOfBoundsException`.
+     - `getContentUri(context)!!` threw `NPE` if URI or `FileProvider` failed; `widthPixels == 0` divided by zero or decoded huge bitmaps without safe power-of-two `inSampleSize`; direct access to `lateinit ClipboardDao.clipFilesDir` before init threw `UninitializedPropertyAccessException`.
+  3. **SQLite `CursorWindow` `SQLiteBlobTooBigException` (`ClipboardDao.kt:39-58`, `Database.kt:51`):**
+     - Text clips >2MB could be inserted into SQLite and then permanently crash every subsequent `ClipboardDao` cache load (`CursorWindow` 2MB limit).
+  4. **Direct Boot / Locked Screen & IPC `SecurityException` (`ClipboardDao.kt:318`, `ClipboardHistoryManager.kt:56-260`, `LatinIME` `directBootAware="true"`):**
+     - If `LatinIME.onCreate()` ran while locked, `ClipboardHistoryManager` cached `clipboardDao = null` permanently even after user unlocked; `clipboardManager.primaryClip`, `setPrimaryClip`, and `coerceToText` lacked IPC/security exception guards.
+  5. **Paste & Copy UX Failures (`ClipboardHistoryManager.kt:111-119`, `InputLogic.java:2657-2673`, `RichInputConnection.java:845-912`):**
+     - `getPrimaryClipIfText()` missed clips lacking `text/*` MIME with direct text; `InputLogic.paste()` didn't finish composing words, lacked Binder-safe text chunking for huge pastes, didn't mark `didAffectContents()`, and showed no `"Pasted"` / `"Clipboard is empty"` / `"Copied"` toast feedback across Android 13+.
+  6. **Crash Report Surfacing Gap (`FlowLoLoHelpAndStudioTab.kt:98`, `FlowLoLoHomeActivity.kt`):**
+     - `latestCrashReport` used bare `remember {}` without `ON_RESUME` refresh, and `FlowLoLoHomeActivity` showed no crash recovery prompt when a report was saved on disk.
+- **Severity:** Critical
+- **Status:** CODE FIXED (`2.5.3-flowlolo` — Robolectric 8-scenario clipboard crash & inflation tests added in `ClipboardCrashAndEdgeCasesTest.kt`; **NOT TESTED on phone**)

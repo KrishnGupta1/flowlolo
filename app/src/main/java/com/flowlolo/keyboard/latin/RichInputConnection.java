@@ -848,13 +848,14 @@ public final class RichInputConnection implements PrivateCommandPerformer {
         if (getSelection) {
             text = getSelectedText(InputConnection.GET_TEXT_WITH_STYLES);
             if ((text == null || text.length() == 0) && mIC.performContextMenuAction(android.R.id.copy)) {
+                KeyboardSwitcher.getInstance().showToast(mParent.getString(R.string.toast_msg_clipboard_copy), true);
                 return true;
             }
         }
         if (text == null || text.length() == 0) {
             final ExtractedTextRequest etr = new ExtractedTextRequest();
             etr.flags = InputConnection.GET_TEXT_WITH_STYLES;
-            etr.hintMaxChars = Integer.MAX_VALUE;
+            etr.hintMaxChars = 100_000;
             final ExtractedText et = mIC.getExtractedText(etr, 0);
             if (et != null && et.text != null) {
                 if (getSelection && et.selectionStart >= 0 && et.selectionEnd >= 0 && et.selectionStart != et.selectionEnd) {
@@ -874,10 +875,15 @@ public final class RichInputConnection implements PrivateCommandPerformer {
         }
         final ClipboardManager cm = (ClipboardManager) mParent.getSystemService(Context.CLIPBOARD_SERVICE);
         if (cm == null) return false;
-        cm.setPrimaryClip(ClipData.newPlainText("copied text", text));
-        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.S_V2) {
-            KeyboardSwitcher.getInstance().showToast(mParent.getString(R.string.toast_msg_clipboard_copy), true);
+        final CharSequence safeCopy = text.length() > 100_000 ? text.subSequence(0, 100_000) : text;
+        try {
+            cm.setPrimaryClip(ClipData.newPlainText("copied text", safeCopy));
+        } catch (Throwable t) {
+            Log.w(TAG, "copyText setPrimaryClip failed", t);
+            KeyboardSwitcher.getInstance().showToast("Could not copy text", true);
+            return false;
         }
+        KeyboardSwitcher.getInstance().showToast(mParent.getString(R.string.toast_msg_clipboard_copy), true);
         return true;
     }
 
@@ -900,15 +906,29 @@ public final class RichInputConnection implements PrivateCommandPerformer {
         if (sel != null && sel.length() > 0) {
             final ClipboardManager cm = (ClipboardManager) mParent.getSystemService(Context.CLIPBOARD_SERVICE);
             if (cm != null) {
-                cm.setPrimaryClip(ClipData.newPlainText("cut text", sel));
+                final CharSequence safeCut = sel.length() > 100_000 ? sel.subSequence(0, 100_000) : sel;
+                try {
+                    cm.setPrimaryClip(ClipData.newPlainText("cut text", safeCut));
+                } catch (Throwable t) {
+                    Log.w(TAG, "cutText setPrimaryClip failed", t);
+                }
             }
         }
-        return mIC.performContextMenuAction(android.R.id.cut);
+        final boolean ok = mIC.performContextMenuAction(android.R.id.cut);
+        if (ok) {
+            KeyboardSwitcher.getInstance().showToast("Cut to clipboard", true);
+        }
+        return ok;
     }
 
     public boolean pasteFromContextMenu() {
         if (!isConnected()) return false;
-        return mIC.performContextMenuAction(android.R.id.paste);
+        try {
+            return mIC.performContextMenuAction(android.R.id.paste);
+        } catch (Throwable t) {
+            Log.w(TAG, "pasteFromContextMenu failed", t);
+            return false;
+        }
     }
 
     public void commitCorrection(final CorrectionInfo correctionInfo) {
@@ -1301,8 +1321,14 @@ public final class RichInputConnection implements PrivateCommandPerformer {
 
     // doesn't work in many apps that support normal clipboard pasting, possibly just because they don't have mime types in editorInfo
     public void commitContent(InputContentInfoCompat contentInfo, @NonNull EditorInfo editorInfo) {
+        if (contentInfo == null) return;
         mIC = mParent.getCurrentInputConnection();
-        if (isConnected())
-            InputConnectionCompat.commitContent(mIC, editorInfo, contentInfo, InputConnectionCompat.INPUT_CONTENT_GRANT_READ_URI_PERMISSION, null);
+        if (isConnected()) {
+            try {
+                InputConnectionCompat.commitContent(mIC, editorInfo, contentInfo, InputConnectionCompat.INPUT_CONTENT_GRANT_READ_URI_PERMISSION, null);
+            } catch (Throwable t) {
+                Log.w(TAG, "commitContent failed", t);
+            }
+        }
     }
 }

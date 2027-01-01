@@ -223,6 +223,9 @@ fun FlowLoLoClipboardCard() {
 
 private fun copyClipText(context: Context, text: String) {
     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-    cm.setPrimaryClip(ClipData.newPlainText("FlowLoLo clip", text))
-    Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+    val bounded = if (text.length > 100_000) text.take(100_000) else text
+    val ok = runCatching {
+        cm.setPrimaryClip(ClipData.newPlainText("FlowLoLo clip", bounded))
+    }.isSuccess
+    Toast.makeText(context, if (ok) "Copied" else "Could not copy clip", Toast.LENGTH_SHORT).show()
 }
