@@ -1088,9 +1088,14 @@ public class LatinIME extends InputMethodService implements
 
     public void startShowingInputView(final boolean needsToLoadKeyboard) {
         mIsExecutingStartShowingInputView = true;
-        // showWindow(boolean) will eventually call back onEvaluateInputViewShown().
-        showWindow(true);
-        mIsExecutingStartShowingInputView = false;
+        try {
+            // showWindow(boolean) will eventually call back onEvaluateInputViewShown().
+            showWindow(true);
+        } catch (final IllegalStateException | android.view.WindowManager.BadTokenException e) {
+            android.util.Log.w(TAG, "Ignoring showWindow before valid IME token", e);
+        } finally {
+            mIsExecutingStartShowingInputView = false;
+        }
         if (needsToLoadKeyboard) {
             loadKeyboard();
         }

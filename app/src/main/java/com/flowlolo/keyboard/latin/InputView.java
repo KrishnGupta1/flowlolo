@@ -104,9 +104,12 @@ public final class InputView extends FrameLayout {
         }
         if (!Settings.getValues().mIsFloatingKeyboard) {
             final View frame = findViewById(R.id.main_keyboard_frame);
-            if (frame != null && frame.getVisibility() == View.VISIBLE && frame.getHeight() > 0) {
-                final Rect frameRect = new Rect();
-                if (frame.getGlobalVisibleRect(frameRect) && frameRect.contains(x, y)) {
+            if (frame != null && frame.getVisibility() == View.VISIBLE && frame.getWidth() > 0 && frame.getHeight() > 0) {
+                final Rect localFrame = new Rect(0, 0, frame.getWidth(), frame.getHeight());
+                offsetDescendantRectToMyCoords(frame, localFrame);
+                final int localX = (int)me.getX(index);
+                final int localY = (int)me.getY(index);
+                if (localFrame.contains(localX, localY)) {
                     return true;
                 }
             }

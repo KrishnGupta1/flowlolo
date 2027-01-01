@@ -51,6 +51,7 @@ class Part1FixesVerificationTest {
     private lateinit var ctx: Context
     private lateinit var latinIME: LatinIME
     private lateinit var keyboardSwitcher: KeyboardSwitcher
+    private lateinit var inputRoot: View
 
     @Before
     fun setUp() {
@@ -73,7 +74,7 @@ class Part1FixesVerificationTest {
 
         latinIME = Robolectric.setupService(LatinIME::class.java)
         keyboardSwitcher = KeyboardSwitcher.getInstance()
-        val inputRoot = keyboardSwitcher.onCreateInputView(latinIME, true)
+        inputRoot = keyboardSwitcher.onCreateInputView(latinIME, true)!!
         Robolectric.buildActivity(android.app.Activity::class.java).setup().get().setContentView(inputRoot)
         keyboardSwitcher.reloadMainKeyboard()
     }
@@ -104,15 +105,13 @@ class Part1FixesVerificationTest {
 
         assertEquals("tyosfgcq", ShadowInputMethodService.text)
 
-        val root = keyboardSwitcher.wrapperView?.parent?.parent as? View
-        val frame = root?.findViewById<View>(R.id.main_keyboard_frame)
-        if (root != null && frame != null) {
-            frame.layout(0, 400, 1080, 1000)
-            root.layout(0, 0, 1080, 1000)
-            val down = MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_DOWN, 50f, 450f, 0)
-            assertTrue("Expected InputView to consume touch inside mainKeyboardFrame", root.onTouchEvent(down))
-            down.recycle()
-        }
+        val frame = inputRoot.findViewById<View>(R.id.main_keyboard_frame)!!
+        frame.visibility = View.VISIBLE
+        inputRoot.layout(0, 0, 1080, 1000)
+        frame.layout(0, 400, 1080, 1000)
+        val down = MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_DOWN, 50f, 450f, 0)
+        assertTrue("Expected InputView to consume touch inside mainKeyboardFrame", inputRoot.onTouchEvent(down))
+        down.recycle()
     }
 
     @Test
