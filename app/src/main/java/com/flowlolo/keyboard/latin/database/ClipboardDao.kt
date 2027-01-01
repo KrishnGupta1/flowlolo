@@ -134,13 +134,14 @@ class ClipboardDao private constructor(private val db: Database) {
 
     // keep pinned and the first non-pinned, others can be deleted
     private fun deleteIfSizeExceeded(prefs: SharedPreferences) {
+        if (!isClipFilesDirInitialized()) return
         val sizeLimit = prefs.getInt(Settings.PREF_CLIPBOARD_FILES_SIZE_LIMIT, Defaults.PREF_CLIPBOARD_FILES_SIZE_LIMIT) * 1000000
         var size = 0L
         var keepMin = 1
         val toRemove = mutableListOf<ClipboardHistoryEntry>()
         cache.forEach {
-            if (it.filename == null) return@forEach
-            val file = File(clipFilesDir, it.filename)
+            val fname = it.filename?.takeIf { n -> n.isNotBlank() }?.let { n -> File(n).name } ?: return@forEach
+            val file = File(clipFilesDir, fname)
             size += file.length()
             if (it.isPinned)
                 return@forEach
@@ -262,7 +263,7 @@ class ClipboardDao private constructor(private val db: Database) {
         }.onFailure {
             Log.w(TAG, "delete sqlite failed", it)
         }
-        if (::clipFilesDir.isInitialized) {
+        if (isClipFilesDirInitialized()) {
             entries.forEach {
                 val safeName = it.filename?.takeIf { n -> n.isNotBlank() }?.let { n -> File(n).name }
                 if (safeName != null) {
@@ -325,7 +326,7 @@ class ClipboardDao private constructor(private val db: Database) {
             delete(cache.filter { it.filename != null && !it.isPinned })
             return
         }
-        if (!::clipFilesDir.isInitialized) return
+        if (!isClipFilesDirInitialized()) return
         val files = clipFilesDir.listFiles()?.toMutableList() ?: return
         val fnames = files.mapTo(HashSet()) { it.name }
         val entries = cache.filter { it.filename != null }
@@ -375,6 +376,8 @@ class ClipboardDao private constructor(private val db: Database) {
         lateinit var clipFilesDir: File
             private set
 
+        private fun isClipFilesDirInitialized(): Boolean = ::clipFilesDir.isInitialized
+
         fun normalizeClipText(text: String?): String? {
             if (text.isNullOrEmpty()) return null
             return if (text.length > MAX_STORED_CLIP_TEXT_CHARS) {
@@ -385,7 +388,7 @@ class ClipboardDao private constructor(private val db: Database) {
         }
 
         fun resolveClipFilesDir(context: Context): File {
-            if (::clipFilesDir.isInitialized) return clipFilesDir
+            if (isClipFilesDirInitialized()) return clipFilesDir
             return File(context.filesDir, "clipboard").apply { mkdirs() }
         }
 
