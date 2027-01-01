@@ -68,8 +68,12 @@ class ClipboardCrashAndEdgeCasesTest {
     private lateinit var latinIME: LatinIME
     private lateinit var keyboardSwitcher: KeyboardSwitcher
 
+    private var hostActivity: android.app.Activity? = null
+
     @Before
     fun setUp() {
+        org.robolectric.shadows.ShadowLog.setupLogging()
+        org.robolectric.shadows.ShadowLog.stream = System.out
         ctx = RuntimeEnvironment.getApplication()
         ShadowInputMethodService.reset()
         Shadows.shadowOf(ctx.getSystemService(UserManager::class.java)).setUserUnlocked(true)
@@ -90,12 +94,16 @@ class ClipboardCrashAndEdgeCasesTest {
 
         latinIME = Robolectric.setupService(LatinIME::class.java)
         keyboardSwitcher = KeyboardSwitcher.getInstance()
-        keyboardSwitcher.onCreateInputView(latinIME, true)
+        val inputRoot = keyboardSwitcher.onCreateInputView(latinIME, true)
+        hostActivity = Robolectric.buildActivity(android.app.Activity::class.java).setup().get().apply {
+            setContentView(inputRoot)
+        }
         keyboardSwitcher.reloadMainKeyboard()
     }
 
     @After
     fun tearDown() {
+        hostActivity = null
         Shadows.shadowOf(ctx.getSystemService(UserManager::class.java)).setUserUnlocked(true)
         ClipboardDao.getInstance(ctx)?.clear()
         ClipboardDao.resetInstanceForTests()
@@ -134,7 +142,12 @@ class ClipboardCrashAndEdgeCasesTest {
 
         // Tap Clipboard icon -> switches to ClipboardHistoryView cleanly
         latinIME.onCodeInput(KeyCode.CLIPBOARD, Constants.NOT_A_COORDINATE, Constants.NOT_A_COORDINATE, false)
-        assertTrue(keyboardSwitcher.isShowingClipboardHistory)
+        assertTrue(
+            "Expected clipboard showing (state=${keyboardSwitcher.keyboardSwitchState}, " +
+                "utility=${keyboardSwitcher.isInUtilityEditingMode()}, " +
+                "mainVisible=${keyboardSwitcher.mainKeyboardView?.visibility})",
+            keyboardSwitcher.isShowingClipboardHistory
+        )
 
         // Tap Paste when both system clipboard and history DB are empty -> safe no-op
         ShadowInputMethodService.text = "keep"
