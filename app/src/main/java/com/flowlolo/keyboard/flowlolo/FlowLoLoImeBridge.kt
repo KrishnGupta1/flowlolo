@@ -30,6 +30,7 @@ object FlowLoLoImeBridge {
 
     private var lifecycleOwner: ImeComposeLifecycleOwner? = null
     val isEmojiPanelOpen = MutableStateFlow(false)
+    val isClipboardPanelOpen = MutableStateFlow(false)
 
     @JvmStatic
     fun setEmojiPanelOpen(open: Boolean) {
@@ -41,6 +42,11 @@ object FlowLoLoImeBridge {
                 }
             }
         }
+    }
+
+    @JvmStatic
+    fun setClipboardPanelOpen(open: Boolean) {
+        isClipboardPanelOpen.value = open
     }
 
     @JvmStatic
@@ -59,6 +65,7 @@ object FlowLoLoImeBridge {
 
         composeView.setContent {
             val showingEmoji by isEmojiPanelOpen.collectAsState()
+            val showingClipboard by isClipboardPanelOpen.collectAsState()
             val settings by FlowLoLoPrefs.snapshot.collectAsState()
             val isSystemDark = (ime.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
                 Configuration.UI_MODE_NIGHT_YES
@@ -71,6 +78,7 @@ object FlowLoLoImeBridge {
                 runtime = runtime,
                 isDarkSurface = useDarkSurface,
                 isShowingEmojiView = showingEmoji,
+                isShowingClipboardView = showingClipboard,
                 onInsertEmoji = { emoji -> runCatching { ime.onTextInput(emoji) } },
                 onInsertMediaUri = { uri, label, mime, textFallback ->
                     commitMediaContent(ime, uri, label, mime, textFallback)
@@ -78,8 +86,12 @@ object FlowLoLoImeBridge {
                 onSwitchVoiceOnlyUi = { voiceOnly ->
                     runCatching { KeyboardSwitcher.getInstance().setVoiceOnlyKeyboardHidden(voiceOnly) }
                 },
+                onRestoreFullKeyboard = {
+                    runCatching { KeyboardSwitcher.getInstance().restoreMainKeyboard() }
+                },
                 onOpenClipboard = {
                     runCatching {
+                        KeyboardSwitcher.getInstance().setVoiceOnlyKeyboardHidden(false)
                         ime.onCodeInput(
                             com.flowlolo.keyboard.keyboard.internal.keyboard_parser.floris.KeyCode.CLIPBOARD,
                             com.flowlolo.keyboard.latin.common.Constants.NOT_A_COORDINATE,
@@ -90,6 +102,7 @@ object FlowLoLoImeBridge {
                 },
                 onOpenEmoji = {
                     runCatching {
+                        KeyboardSwitcher.getInstance().setVoiceOnlyKeyboardHidden(false)
                         ime.onCodeInput(
                             com.flowlolo.keyboard.keyboard.internal.keyboard_parser.floris.KeyCode.EMOJI,
                             com.flowlolo.keyboard.latin.common.Constants.NOT_A_COORDINATE,
@@ -100,6 +113,7 @@ object FlowLoLoImeBridge {
                 },
                 onSwitchToAlpha = {
                     runCatching {
+                        KeyboardSwitcher.getInstance().setVoiceOnlyKeyboardHidden(false)
                         ime.onCodeInput(
                             com.flowlolo.keyboard.keyboard.internal.keyboard_parser.floris.KeyCode.ALPHA,
                             com.flowlolo.keyboard.latin.common.Constants.NOT_A_COORDINATE,

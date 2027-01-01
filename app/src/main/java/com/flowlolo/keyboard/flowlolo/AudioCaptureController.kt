@@ -374,6 +374,28 @@ class AudioCaptureController(context: Context) {
             return buf.array()
         }
 
+        /** Validates RIFF/WAVE header, 16kHz sample rate, mono channel, 16-bit PCM, and non-empty payload. */
+        fun isValidPcm16MonoWav(file: File?): Boolean {
+            if (file == null || !file.exists() || !file.isFile || file.length() <= 44L) return false
+            return runCatching {
+                val header = ByteArray(44)
+                file.inputStream().use { inp ->
+                    if (inp.read(header) < 44) return@runCatching false
+                }
+                val isRiff = header[0] == 'R'.code.toByte() && header[1] == 'I'.code.toByte() &&
+                    header[2] == 'F'.code.toByte() && header[3] == 'F'.code.toByte()
+                val isWave = header[8] == 'W'.code.toByte() && header[9] == 'A'.code.toByte() &&
+                    header[10] == 'V'.code.toByte() && header[11] == 'E'.code.toByte()
+                if (!isRiff || !isWave) return@runCatching false
+                val bb = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN)
+                val audioFormat = bb.getShort(20).toInt()
+                val channels = bb.getShort(22).toInt()
+                val sampleRate = bb.getInt(24)
+                val bitsPerSample = bb.getShort(34).toInt()
+                audioFormat == 1 && channels == 1 && sampleRate == SAMPLE_RATE && bitsPerSample == 16
+            }.getOrDefault(false)
+        }
+
         /** Utility to slice ahead PCM cleanly if chunk WAVs were saved */
         fun deleteQuietly(file: File?) {
             runCatching { file?.delete() }

@@ -255,6 +255,25 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
         }
     }
 
+    fun dispatchEnterOrAction() {
+        val ic = activeInputConnectionProvider?.invoke() ?: return
+        val ei = activeEditorInfoProvider?.invoke()
+        ic.finishComposingText()
+        if (ei != null) {
+            val action = ei.imeOptions and EditorInfo.IME_MASK_ACTION
+            val isMultiLine = (ei.inputType and android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE) != 0 &&
+                (ei.imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION) == 0
+            val isExplicitAction = action == EditorInfo.IME_ACTION_SEARCH ||
+                action == EditorInfo.IME_ACTION_SEND ||
+                action == EditorInfo.IME_ACTION_GO ||
+                action == EditorInfo.IME_ACTION_DONE
+            if (!isMultiLine && isExplicitAction) {
+                if (ic.performEditorAction(action)) return
+            }
+        }
+        ic.commitText("\n", 1)
+    }
+
     fun setInlineSearchCapturing(active: Boolean, target: InlineSearchTarget) {
         val normalizedTarget = if (active) target else _uiState.value.inlineSearchTarget
         _uiState.value = _uiState.value.copy(
@@ -616,9 +635,11 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
             statusBanner = if (sessionForceDirectRaw) "Live Speech · Speak continuously" else null,
             activeSttLabel = FlowLoLoConfig.SpeechProvider.ANDROID_SYSTEM.shortLabel
         )
+        val silenceMs = (5_000L + (settings.vadSensitivity * 7_000L).toLong()).coerceIn(5_000L, 12_000L)
         systemStt.startListening(
             languageTag = settings.speakIn.langCode,
             continuous = continuous,
+            silenceMs = silenceMs,
             onLevel = { lvl ->
                 if (activeSessionId == capturedSessionId && usingAndroidSystemThisSession) {
                     _audioLevelFlow.value = lvl
@@ -966,6 +987,13 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
     ) {
         val forceDirectRaw = sessionForceDirectRaw
         sessionForceDirectRaw = false
+        if (rawTranscript.isBlank()) {
+            _uiState.value = _uiState.value.copy(
+                phase = DictationUiPhase.IDLE,
+                statusBanner = "No clear speech detected — speak closer to the mic."
+            )
+            return
+        }
         val startedAt = System.currentTimeMillis()
         val ic = activeInputConnectionProvider?.invoke()
         if (forceDirectRaw) {
@@ -1060,10 +1088,10 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
             return
         }
 
-        // 4) Standard Voice Typing + Optional Grammar / Script Cleanup
-        val needsLlmCleanup = settings.fixGrammarAsISpeak ||
-            settings.writeAs != FlowLoLoConfig.WriteAs.EXACTLY_AS_SPOKEN ||
-            settings.voiceStyle != FlowLoLoConfig.VoiceStyle.NEUTRAL
+        // 4) Standard Voice Typing + Rambler Natural / Tone / Script Cleanup
+        // Exact pill (fixGrammarAsISpeak = false) preserves exact spoken words unless user also chose a script transform.
+        val needsScriptConversion = settings.writeAs != FlowLoLoConfig.WriteAs.EXACTLY_AS_SPOKEN
+        val needsLlmCleanup = settings.fixGrammarAsISpeak || needsScriptConversion
 
         if (needsLlmCleanup && router.canUseOnline() && router.llm?.kind == EngineKind.ONLINE) {
             val sysPrompt = PromptCatalog.cleanupSystemPrompt(
@@ -1072,7 +1100,8 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
                 speakIn = settings.speakIn,
                 appContextHint = currentEditor.appContextHint,
                 vocabHints = PersonalVocabularyEngine.formatPromptHints(vocabData),
-                businessProfile = rkProfile
+                businessProfile = rkProfile,
+                fixGrammar = settings.fixGrammarAsISpeak
             )
             when (val res = router.complete(sysPrompt, rawTranscript, 512)) {
                 is EngineResult.Success -> {
@@ -1080,7 +1109,7 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
                     finalOut = TranscriptGuards.guardLlmCleanup(
                         rawTranscript = rawTranscript,
                         llmCandidate = res.value,
-                        removeFillers = settings.removeFillers,
+                        removeFillers = settings.removeFillers && settings.fixGrammarAsISpeak,
                         vocabMappings = vocabData.mappings
                     )
                 }
@@ -1116,7 +1145,19 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
         settings: FlowLoLoSettings,
         vocabData: PersonalVocabularyData
     ): String {
-        var text = TranscriptGuards.cleanDeterministically(raw, settings.removeFillers, vocabData.mappings)
+        var text = if (!settings.fixGrammarAsISpeak) {
+            // Exact mode: keep exact phrasing + apply only personal dictionary exact spellings
+            PersonalVocabularyEngine.applyMappings(TranscriptGuards.stripReasoningBlocks(raw).trim(), vocabData.mappings)
+        } else {
+            var cleaned = TranscriptGuards.cleanDeterministically(raw, settings.removeFillers, vocabData.mappings)
+            if (settings.voiceStyle == FlowLoLoConfig.VoiceStyle.FORMAL &&
+                cleaned.isNotBlank() &&
+                cleaned.last().isLetterOrDigit()
+            ) {
+                cleaned = "$cleaned."
+            }
+            cleaned
+        }
         if (settings.writeAs == FlowLoLoConfig.WriteAs.HINGLISH_ROMAN ||
             settings.voiceStyle == FlowLoLoConfig.VoiceStyle.HINDI_ROMAN
         ) {
@@ -1366,8 +1407,14 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
             DictationUiPhase.SPEAKING -> stopSpeech()
             DictationUiPhase.PROCESSING -> cancelActiveWork()
             DictationUiPhase.IDLE, DictationUiPhase.ERROR -> {
-                sessionForceDirectRaw = true
                 val settings = FlowLoLoPrefs.snapshot.value
+                val effective = resolveEffectiveSpeechProvider(settings)
+                if (effective != FlowLoLoConfig.SpeechProvider.ANDROID_SYSTEM) {
+                    sessionForceDirectRaw = false
+                    startCapture()
+                    return
+                }
+                sessionForceDirectRaw = true
                 val capturedSessionId = ++sessionCounter
                 activeSessionId = capturedSessionId
                 pendingHiddenOriginToken = null
@@ -1442,6 +1489,9 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
                         aiAnswer = clean,
                         aiError = null
                     )
+                    if (settings.readRepliesAloud && clean.isNotBlank()) {
+                        speakText(clean)
+                    }
                 }
                 is EngineResult.Failure -> {
                     _searchUiState.value = _searchUiState.value.copy(
@@ -1679,6 +1729,12 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
     fun onTrimMemory() {
         offlineSherpaStt.unloadMemory()
         offlinePiperTts.unloadMemory()
+    }
+
+    fun invalidateDeletedModel(modelId: String) {
+        offlineSherpaStt.invalidateModel(modelId)
+        offlinePiperTts.invalidateModel(modelId)
+        ModelCatalog.refreshInstalledModels(appContext)
     }
 
     companion object {

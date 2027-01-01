@@ -258,6 +258,7 @@ class ModelDownloadWorker(
             targetDir.deleteRecursively()
             throw IllegalStateException("Could not finalize verified model folder for ${spec.displayName}")
         }
+        ModelCatalog.refreshInstalledModels(applicationContext)
     }
 
     private suspend fun downloadUrlToFileWithResume(

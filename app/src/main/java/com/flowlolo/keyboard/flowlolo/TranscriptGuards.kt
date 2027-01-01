@@ -193,6 +193,11 @@ object TranscriptGuards {
         return PersonalVocabularyEngine.applyMappings(candidate, vocabMappings)
     }
 
+    private val SELF_CORRECTION_REGEX = Regex(
+        """(?i)(?:^|[.!?]\s+|,\s+).*?\b(?:nahi\s+wait|nhi\s+wait|sorry\s+make\s+it|make\s+that|actually\s+make\s+it|galat\s+bol\s+diya)\b[,:\s]+"""
+    )
+    private val HINGLISH_FILLER_REGEX = Regex("(?i)\\b(?:matlab|jaise\\s+ki|toh\\s+basically|basically|you\\s+know)\\b[,\\s]*")
+
     fun cleanDeterministically(
         rawText: String,
         removeFillers: Boolean,
@@ -200,8 +205,11 @@ object TranscriptGuards {
     ): String {
         var text = collapseRepetitionLoops(stripReasoningBlocks(rawText).trim())
         if (text.isEmpty()) return ""
+        text = applyDeterministicSelfCorrections(text)
         if (removeFillers) {
-            text = FILLER_REGEX.replace(text, " ").replace(Regex("\\s{2,}"), " ").trim()
+            text = FILLER_REGEX.replace(text, " ")
+            text = HINGLISH_FILLER_REGEX.replace(text, " ")
+            text = text.replace(Regex("\\s{2,}"), " ").trim(' ', ',', ';')
         }
         text = PersonalVocabularyEngine.applyMappings(text, vocabMappings)
         if (text.isEmpty()) return ""
@@ -209,6 +217,12 @@ object TranscriptGuards {
             text = text.replaceFirstChar { it.uppercase() }
         }
         return text
+    }
+
+    internal fun applyDeterministicSelfCorrections(input: String): String {
+        val m = SELF_CORRECTION_REGEX.find(input) ?: return input
+        val after = input.substring(m.range.last + 1).trim()
+        return if (after.isNotBlank()) after else input
     }
 
     /**
@@ -295,7 +309,8 @@ object PromptCatalog {
         speakIn: FlowLoLoConfig.SpeakIn,
         appContextHint: String,
         vocabHints: String,
-        businessProfile: BusinessProfile?
+        businessProfile: BusinessProfile?,
+        fixGrammar: Boolean = true
     ): String {
         val scriptRule = when (writeAs) {
             FlowLoLoConfig.WriteAs.DEVANAGARI -> "Output strictly in Hindi Devanagari (हिन्दी) script."
@@ -303,14 +318,29 @@ object PromptCatalog {
             FlowLoLoConfig.WriteAs.ENGLISH_TRANSLATE -> "Translate and polish into clear natural English."
             FlowLoLoConfig.WriteAs.EXACTLY_AS_SPOKEN -> "Preserve the speaker's natural language mix (${speakIn.label}). Do not translate unless asked."
         }
+        val toneRule = if (!fixGrammar) {
+            "Mode: EXACT — preserve the speaker's exact wording with only light script/spelling fidelity. Do NOT paraphrase or rewrite."
+        } else when (style) {
+            FlowLoLoConfig.VoiceStyle.CASUAL ->
+                "Mode: CASUAL — natural relaxed conversational chat phrasing, friendly flow and contractions suited for messaging."
+            FlowLoLoConfig.VoiceStyle.FORMAL ->
+                "Mode: FORMAL — crisp, polite, structured executive phrasing suitable for email and client communication; avoid slang."
+            FlowLoLoConfig.VoiceStyle.NEUTRAL ->
+                "Mode: NATURAL (Rambler Dictation) — clean hesitations and self-corrections, add crisp punctuation and natural capitalization while preserving the speaker's authentic voice."
+            else ->
+                "Tone/Style: ${style.label} — ${style.promptHint}"
+        }
         val businessNote = if (businessProfile != null) {
             "\nActive Brand Context (${businessProfile.business_name}): ${businessProfile.one_line}. Rules: ${businessProfile.never_rules.joinToString("; ")}."
         } else ""
 
         return """
-            You are a pure speech-cleanup post-processor for a mobile keyboard.
-            Task: fix punctuation, capitalization, speech fillers (um/uh/matlab), and obvious homophone errors while keeping the user's exact meaning and brevity.
-            Tone/Style: ${style.label} — ${style.promptHint}
+            You are FlowLoLo Rambler, a natural voice-to-text post-processor for a mobile keyboard.
+            Task:
+            1. Remove spoken hesitation fillers (um, uh, uhm, erm, hmm, matlab, jaise ki, basically, toh basically, you know) when used as pauses.
+            2. Resolve mid-sentence self-corrections cleanly: if the speaker corrects themselves (e.g. "kal 4 baje milte hain nahi wait 5 baje kar do" -> "Kal 5 baje milte hain.", or "send to Rahul actually Priya" -> "Send to Priya."), apply ONLY the final intended meaning naturally.
+            3. Fix punctuation, capitalization, and homophone slips while keeping brevity.
+            $toneRule
             $scriptRule
             Context: $appContextHint
             $vocabHints$businessNote

@@ -57,7 +57,12 @@ class OfflineSherpaSttEngine(
 
     override suspend fun transcribe(audioPath: String, language: String): EngineResult<String> = withContext(Dispatchers.IO) {
         val settings = settingsProvider()
-        val modelId = settings.offlineWhisperId
+        val requestedId = settings.offlineWhisperId
+        val modelId = if (ModelCatalog.isInstalled(appContext, requestedId)) {
+            requestedId
+        } else {
+            ModelCatalog.STT_MODELS.firstOrNull { ModelCatalog.isInstalled(appContext, it.id) }?.id ?: requestedId
+        }
         val spec = ModelCatalog.findById(modelId)
             ?: return@withContext EngineResult.Failure("Unknown offline model: $modelId")
 
@@ -75,8 +80,8 @@ class OfflineSherpaSttEngine(
         }
 
         val file = File(audioPath)
-        if (!file.exists() || file.length() <= 44L) {
-            return@withContext EngineResult.Failure("Empty audio file")
+        if (!AudioCaptureController.isValidPcm16MonoWav(file)) {
+            return@withContext EngineResult.Failure("Audio recording invalid or empty — please speak cleanly again.")
         }
 
         val allSamples = readWavAsFloatArray(file)
@@ -247,6 +252,14 @@ class OfflineSherpaSttEngine(
         scope.launch { mutex.withLock { releaseLocked() } }
     }
 
+    fun invalidateModel(modelId: String) {
+        scope.launch {
+            mutex.withLock {
+                if (loadedModelId == modelId) releaseLocked()
+            }
+        }
+    }
+
     private fun releaseLocked() {
         idleUnloadJob?.cancel()
         runCatching { recognizer?.release() }
@@ -286,6 +299,7 @@ class OfflinePiperTtsEngine(
 
     private var phonemizerInitialized = false
     private var loadedModelId: String? = null
+    private var loadedGender: FlowLoLoConfig.TtsVoiceGender? = null
     private var offlineTts: OfflineTts? = null
     private var idleUnloadJob: Job? = null
     @Volatile
@@ -316,7 +330,15 @@ class OfflinePiperTtsEngine(
                 phonemizerInitialized = true
             }
             val existing = offlineTts
-            if (existing != null && loadedModelId == chosenId) {
+            val modelFileValid = File(resolved.modelPath).let { it.exists() && it.length() > 1024L }
+            if (!modelFileValid) {
+                runCatching { existing?.release() }
+                offlineTts = null
+                loadedModelId = null
+                loadedGender = null
+                return@withLock null
+            }
+            if (existing != null && loadedModelId == chosenId && loadedGender == settings.ttsVoiceGender) {
                 existing
             } else {
                 runCatching { existing?.release() }
@@ -329,9 +351,10 @@ class OfflinePiperTtsEngine(
                 OfflineTts(assetManager = null, config = cfg).also { created ->
                     offlineTts = created
                     loadedModelId = chosenId
+                    loadedGender = settings.ttsVoiceGender
                 }
             }
-        }
+        } ?: return@withContext EngineResult.Failure("Offline voice binary corrupt or deleted ($chosenId). Re-download in Voice tab.")
 
         val chunks = SpeechTextNormalizer.splitForStreaming(text, maxChunkChars = 125)
         if (chunks.isEmpty()) return@withContext EngineResult.Success(Unit)
@@ -423,6 +446,7 @@ class OfflinePiperTtsEngine(
                 runCatching { offlineTts?.release() }
                 offlineTts = null
                 loadedModelId = null
+                loadedGender = null
             }
         }
     }
@@ -434,6 +458,21 @@ class OfflinePiperTtsEngine(
                 runCatching { offlineTts?.release() }
                 offlineTts = null
                 loadedModelId = null
+                loadedGender = null
+            }
+        }
+    }
+
+    fun invalidateModel(modelId: String) {
+        scope.launch {
+            mutex.withLock {
+                if (loadedModelId == modelId) {
+                    idleUnloadJob?.cancel()
+                    runCatching { offlineTts?.release() }
+                    offlineTts = null
+                    loadedModelId = null
+                    loadedGender = null
+                }
             }
         }
     }

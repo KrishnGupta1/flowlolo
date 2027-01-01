@@ -147,6 +147,16 @@ class ClipboardHistoryManager(
             ?.takeIf { it.isNotEmpty() }
     }
 
+    fun getLatestTextClip(): String? {
+        getPrimaryClipIfText()?.let { return it }
+        if (tempPrimaryClip || com.flowlolo.keyboard.compat.isUserLocked(latinIME)) return null
+        val entries = getOrInitDao()?.getAll().orEmpty()
+        return entries
+            .filter { it.filename == null && !it.text.isNullOrEmpty() }
+            .maxByOrNull { it.timeStamp }
+            ?.text
+    }
+
     // fallback method because in some apps there is no supported mime type and commitContend does nothing,
     // but KeyEvent.KEYCODE_PASTE for pasting from primary clip works fine
     // (actually we do change the primary clip, but (try to) revert immediately)

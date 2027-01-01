@@ -400,6 +400,24 @@ public final class RichInputConnection implements PrivateCommandPerformer {
         }
     }
 
+    public boolean commitTextWithResult(final CharSequence text, final int newCursorPosition) {
+        if (!isConnected() || text == null) {
+            return false;
+        }
+        try {
+            mCommittedTextBeforeComposingText.append(text);
+            mExpectedSelStart += text.length() - mComposingText.length();
+            mExpectedSelEnd = mExpectedSelStart;
+            mComposingText.setLength(0);
+            mTempObjectForCommitText.clear();
+            mTempObjectForCommitText.append(text);
+            return mIC.commitText(mTempObjectForCommitText, newCursorPosition);
+        } catch (Throwable t) {
+            Log.w(TAG, "commitTextWithResult failed", t);
+            return false;
+        }
+    }
+
     @Nullable
     public CharSequence getSelectedText(final int flags) {
         return isConnected() ?  mIC.getSelectedText(flags) : null;
@@ -848,7 +866,9 @@ public final class RichInputConnection implements PrivateCommandPerformer {
         if (getSelection) {
             text = getSelectedText(InputConnection.GET_TEXT_WITH_STYLES);
             if ((text == null || text.length() == 0) && mIC.performContextMenuAction(android.R.id.copy)) {
-                KeyboardSwitcher.getInstance().showToast(mParent.getString(R.string.toast_msg_clipboard_copy), true);
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                    KeyboardSwitcher.getInstance().showToast(mParent.getString(R.string.toast_msg_clipboard_copy), true);
+                }
                 return true;
             }
         }
@@ -883,7 +903,9 @@ public final class RichInputConnection implements PrivateCommandPerformer {
             KeyboardSwitcher.getInstance().showToast("Could not copy text", true);
             return false;
         }
-        KeyboardSwitcher.getInstance().showToast(mParent.getString(R.string.toast_msg_clipboard_copy), true);
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            KeyboardSwitcher.getInstance().showToast(mParent.getString(R.string.toast_msg_clipboard_copy), true);
+        }
         return true;
     }
 

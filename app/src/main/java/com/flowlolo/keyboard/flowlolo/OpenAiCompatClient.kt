@@ -43,6 +43,9 @@ object OpenAiCompatClient {
         extraHeaders: Map<String, String> = emptyMap()
     ): EngineResult<String> = withContext(Dispatchers.IO) {
         if (apiKey.isBlank()) return@withContext EngineResult.NotConfigured
+        if (!AudioCaptureController.isValidPcm16MonoWav(audioFile)) {
+            return@withContext EngineResult.Failure("Audio recording invalid or empty — please record again.")
+        }
         if (cooldowns.isCoolingDown(providerName, model)) {
             val sec = cooldowns.remainingSeconds(providerName, model)
             return@withContext EngineResult.Failure("$providerName paused for ${sec}s after rate limit", 429)
@@ -102,6 +105,9 @@ object OpenAiCompatClient {
         cooldowns: CooldownManager
     ): EngineResult<String> = withContext(Dispatchers.IO) {
         if (apiKey.isBlank()) return@withContext EngineResult.NotConfigured
+        if (!AudioCaptureController.isValidPcm16MonoWav(audioFile)) {
+            return@withContext EngineResult.Failure("Audio recording invalid or empty — please record again.")
+        }
         if (cooldowns.isCoolingDown("openrouter_stt", model)) {
             val sec = cooldowns.remainingSeconds("openrouter_stt", model)
             return@withContext EngineResult.Failure("OpenRouter audio cooling down (${sec}s)", 429)

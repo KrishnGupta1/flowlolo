@@ -582,7 +582,7 @@ public final class MainKeyboardView extends KeyboardView implements DrawingProxy
     @Override
     public boolean onTouchEvent(final MotionEvent event) {
         if (getKeyboard() == null) {
-            return false;
+            return getVisibility() == View.VISIBLE;
         }
         if (mNonDistinctMultitouchHelper != null) {
             if (event.getPointerCount() > 1 && mTimerHandler.isInKeyRepeat()) {

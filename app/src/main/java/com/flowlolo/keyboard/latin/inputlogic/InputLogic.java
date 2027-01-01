@@ -2654,43 +2654,50 @@ public final class InputLogic {
         return mWordComposer.size();
     }
 
-    private void commitTextInSafeChunks(final String text) {
-        if (text == null || text.isEmpty() || !mConnection.isConnected()) return;
-        final int chunkSize = 4000;
+    private boolean commitTextInSafeChunks(final String text) {
+        if (text == null || text.isEmpty() || !mConnection.isConnected()) return false;
+        final int chunkSize = 3000;
         if (text.length() <= chunkSize) {
-            mConnection.commitText(text, 1);
-            return;
+            return mConnection.commitTextWithResult(text, 1);
         }
         int pos = 0;
         final int len = text.length();
+        boolean allOk = true;
         while (pos < len) {
             int end = Math.min(len, pos + chunkSize);
             if (end < len && Character.isHighSurrogate(text.charAt(end - 1)) && Character.isLowSurrogate(text.charAt(end))) {
                 end--;
             }
-            mConnection.commitText(text.subSequence(pos, end), 1);
+            if (!mConnection.commitTextWithResult(text.subSequence(pos, end), 1)) {
+                allOk = false;
+                break;
+            }
             pos = end;
         }
+        return allOk;
     }
 
     private boolean paste(String packageName) {
-        // some apps ignore KeyEvent.KEYCODE_PASTE, other apps ignore CRTL+V
-        // we try to deal with this by committing the text if the clipboard content is simply text,
-        // and use context menu paste / KeyEvent.KEYCODE_PASTE otherwise except for apps that are known to ignore it
-        final String primaryClip = mLatinIME.getClipboardHistoryManager().getPrimaryClipIfText();
+        // Finish any active composition before pasting so composing text doesn't overwrite or corrupt the clip.
+        if (mWordComposer.isComposingWord()) {
+            resetComposingState(false);
+        }
+        final String primaryClip = mLatinIME.getClipboardHistoryManager().getLatestTextClip();
         if (primaryClip != null && !primaryClip.isEmpty()) {
             if (mConnection.isConnected()) {
                 mConnection.beginBatchEdit();
-                if (mWordComposer.isComposingWord()) {
-                    mConnection.finishComposingText();
-                    resetComposingState(false);
-                }
-                commitTextInSafeChunks(primaryClip);
+                mConnection.finishComposingText();
+                final boolean inserted = commitTextInSafeChunks(primaryClip);
                 mConnection.endBatchEdit();
-                mSuggestionStripViewAccessor.setNeutralSuggestionStrip();
-                KeyboardSwitcher.getInstance().showToast("Pasted", true);
-                return true;
+                if (inserted) {
+                    mSuggestionStripViewAccessor.setNeutralSuggestionStrip();
+                    KeyboardSwitcher.getInstance().showToast("Pasted", true);
+                    return true;
+                }
             }
+        }
+        if (mConnection.isConnected()) {
+            mConnection.finishComposingText();
         }
         Log.d(TAG, "pasting non-text content");
         if (mConnection.pasteFromContextMenu()) {
@@ -2699,6 +2706,9 @@ public final class InputLogic {
         }
         if (!mLatinIME.getClipboardHistoryManager().hasPrimaryClip()) {
             KeyboardSwitcher.getInstance().showToast("Clipboard is empty", true);
+            return false;
+        }
+        if (!mConnection.isConnected()) {
             return false;
         }
         if (AppWorkarounds.INSTANCE.doesntCareAboutKeycodePaste(packageName) || Build.VERSION.SDK_INT < Build.VERSION_CODES.N)

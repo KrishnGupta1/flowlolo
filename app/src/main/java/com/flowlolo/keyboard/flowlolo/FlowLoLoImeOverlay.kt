@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoFixHigh
@@ -81,9 +82,11 @@ fun FlowLoLoImeOverlay(
     runtime: FlowLoLoEngineRuntime,
     isDarkSurface: Boolean,
     isShowingEmojiView: Boolean,
+    isShowingClipboardView: Boolean = false,
     onInsertEmoji: (String) -> Unit,
     onInsertMediaUri: (Uri, String, String, String?) -> Unit = { _, _, _, _ -> },
     onSwitchVoiceOnlyUi: (Boolean) -> Unit,
+    onRestoreFullKeyboard: () -> Unit = {},
     onOpenClipboard: () -> Unit = {},
     onOpenEmoji: () -> Unit = {},
     onSwitchToAlpha: () -> Unit = {}
@@ -111,12 +114,19 @@ fun FlowLoLoImeOverlay(
             keepKeyboardDuringVoice = false
         }
     }
-    val showVoiceDock = !ui.isPasswordRestricted && !ui.drawPadVisible && !searchUi.visible && !isShowingEmojiView && (
-        settings.voiceMode == FlowLoLoConfig.VoiceEngineMode.VOICE_ONLY ||
-            (isListeningOrProcessing && !keepKeyboardDuringVoice)
-        )
+    val showVoiceDock = !ui.isPasswordRestricted &&
+        !ui.drawPadVisible &&
+        !searchUi.visible &&
+        !isShowingEmojiView &&
+        !isShowingClipboardView &&
+        (settings.voiceMode == FlowLoLoConfig.VoiceEngineMode.VOICE_ONLY ||
+            (isListeningOrProcessing && !keepKeyboardDuringVoice))
     LaunchedEffect(showVoiceDock) {
-        onSwitchVoiceOnlyUi(showVoiceDock)
+        if (showVoiceDock) {
+            onSwitchVoiceOnlyUi(true)
+        } else {
+            onSwitchVoiceOnlyUi(false)
+        }
     }
 
     Column(
@@ -465,18 +475,32 @@ fun FlowLoLoImeOverlay(
                     scope.launch { FlowLoLoPrefs.update(context) { it.copy(writeAs = next) } }
                 },
                 onMicTap = { runtime.onAiMicTapped() },
-                onDoneTap = { runtime.stopAndProcessCapture() },
-                onCancelTap = { runtime.cancelActiveWork() },
+                onDoneTap = {
+                    runtime.stopAndProcessCapture()
+                    onRestoreFullKeyboard()
+                },
+                onCancelTap = {
+                    runtime.cancelActiveWork()
+                    onRestoreFullKeyboard()
+                },
                 onSwitchToKeyboard = {
                     keepKeyboardDuringVoice = true
                     if (settings.voiceMode == FlowLoLoConfig.VoiceEngineMode.VOICE_ONLY) {
                         scope.launch { FlowLoLoPrefs.update(context) { it.copy(voiceMode = FlowLoLoConfig.VoiceEngineMode.VOICE_TO_TEXT) } }
                     }
+                    onSwitchVoiceOnlyUi(false)
+                    onRestoreFullKeyboard()
                 },
                 onDeleteChar = { runtime.deleteInAppCharOrSelection() },
-                onOpenClipboard = onOpenClipboard,
+                onOpenClipboard = {
+                    keepKeyboardDuringVoice = true
+                    if (settings.voiceMode == FlowLoLoConfig.VoiceEngineMode.VOICE_ONLY) {
+                        scope.launch { FlowLoLoPrefs.update(context) { it.copy(voiceMode = FlowLoLoConfig.VoiceEngineMode.VOICE_TO_TEXT) } }
+                    }
+                    onOpenClipboard()
+                },
                 onSpaceTap = { onInsertEmoji(" ") },
-                onEnterTap = { onInsertEmoji("\n") }
+                onEnterTap = { runtime.dispatchEnterOrAction() }
             )
             return@Column
         }
@@ -806,14 +830,29 @@ private fun ListeningPanelInline(
         }
 
         if (partialText.isNotBlank()) {
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = partialText,
-                color = textMuted,
-                fontSize = 12.sp,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
+            Spacer(Modifier.height(6.dp))
+            val transcriptScroll = rememberScrollState()
+            LaunchedEffect(partialText) {
+                transcriptScroll.animateScrollTo(transcriptScroll.maxValue)
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(90.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(textPrimary.copy(alpha = 0.05f))
+                    .verticalScroll(transcriptScroll)
+                    .padding(10.dp)
+            ) {
+                Text(
+                    text = partialText,
+                    color = textPrimary,
+                    fontSize = 14.sp,
+                    lineHeight = 19.sp,
+                    maxLines = Int.MAX_VALUE,
+                    overflow = TextOverflow.Clip
+                )
+            }
         }
     }
 }
@@ -1036,18 +1075,31 @@ private fun VoiceOnlyDock(
                     }
                 }
             }
-            Text(
-                text = when {
-                    partialText.isNotBlank() -> partialText
-                    isListening -> "Keep speaking — tap Done ✓ when you want it inserted"
-                    isProcessing -> "Finishing and polishing your words…"
-                    else -> "Tap the mic below to speak Hindi, Hinglish or English"
-                },
-                color = if (partialText.isNotBlank()) textPrimary else textMuted,
-                fontSize = 12.sp,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
+            val transcriptScroll = rememberScrollState()
+            LaunchedEffect(partialText) {
+                transcriptScroll.animateScrollTo(transcriptScroll.maxValue)
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(92.dp)
+                    .verticalScroll(transcriptScroll)
+                    .padding(horizontal = 2.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = when {
+                        partialText.isNotBlank() -> partialText
+                        isListening -> "Keep speaking — tap Done ✓ when you want it inserted"
+                        isProcessing -> "Finishing and polishing your words…"
+                        else -> "Tap the mic below to speak Hindi, Hinglish or English"
+                    },
+                    color = if (partialText.isNotBlank()) textPrimary else textMuted,
+                    fontSize = 14.sp,
+                    lineHeight = 19.sp,
+                    maxLines = Int.MAX_VALUE,
+                    overflow = TextOverflow.Clip
+                )
+            }
         }
 
         // Bottom Controls Row: Keys | Backspace | [Big Mic/Stop] | Space | Enter | Clip

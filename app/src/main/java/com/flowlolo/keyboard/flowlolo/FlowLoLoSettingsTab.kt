@@ -359,6 +359,7 @@ fun FlowLoLoSettingsTab(
                                     groqTtsVoice = nextGroqVoice
                                 )
                             }
+                            FlowLoLoEngineRuntime.peekInstance()?.stopSpeech()
                         }
                     }
                 }

@@ -40,6 +40,9 @@ object GeminiRestClient {
         cooldowns: CooldownManager
     ): EngineResult<String> = withContext(Dispatchers.IO) {
         if (apiKey.isBlank()) return@withContext EngineResult.NotConfigured
+        if (!AudioCaptureController.isValidPcm16MonoWav(audioFile)) {
+            return@withContext EngineResult.Failure("Audio recording invalid or empty — please speak again.")
+        }
         if (cooldowns.isCoolingDown("gemini_stt", model)) {
             return@withContext EngineResult.Failure("Gemini cooling down (${cooldowns.remainingSeconds("gemini_stt", model)}s)", 429)
         }

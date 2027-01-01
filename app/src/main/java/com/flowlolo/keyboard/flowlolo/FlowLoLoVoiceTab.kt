@@ -70,14 +70,19 @@ fun FlowLoLoVoiceTab(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val vocabData by runtime.vocabStore.state.collectAsState()
+    val installedIds by ModelCatalog.installedModelIds.collectAsState()
     var refreshTick by remember { mutableIntStateOf(0) }
     var newBoostWord by remember { mutableStateOf("") }
     var mapHeard by remember { mutableStateOf("") }
     var mapPreferred by remember { mutableStateOf("") }
 
+    LaunchedEffect(Unit) {
+        ModelCatalog.refreshInstalledModels(context)
+    }
+
     val deviceRamMb = remember { ModelCatalog.deviceRamMb(context) }
-    val storageMb = remember(refreshTick) { ModelCatalog.totalStorageUsedBytes(context) / 1_048_576L }
-    val effectiveSpeech = remember(settings, refreshTick) { runtime.resolveEffectiveSpeechProvider(settings) }
+    val storageMb = remember(installedIds, refreshTick) { ModelCatalog.totalStorageUsedBytes(context) / 1_048_576L }
+    val effectiveSpeech = remember(settings, installedIds, refreshTick) { runtime.resolveEffectiveSpeechProvider(settings) }
 
     Column(
         modifier = Modifier
@@ -415,12 +420,14 @@ private fun OfflineModelRow(
     val context = LocalContext.current
     val progressFlow = remember(spec.id) { ModelDownloadWorker.observeProgress(context, spec.id) }
     val progress by progressFlow.collectAsState(initial = null)
-    val installed = remember(spec.id, progress?.state, refreshTick) {
+    val installedIds by ModelCatalog.installedModelIds.collectAsState()
+    val installed = remember(spec.id, installedIds, progress?.state, refreshTick) {
         ModelCatalog.isInstalled(context, spec.id)
     }
 
     LaunchedEffect(progress?.state) {
         if (progress?.state == WorkInfo.State.SUCCEEDED || progress?.state == WorkInfo.State.FAILED) {
+            ModelCatalog.refreshInstalledModels(context)
             onStateChanged()
         }
     }
@@ -454,6 +461,7 @@ private fun OfflineModelRow(
         onDelete = {
             ModelDownloadWorker.cancelDownload(context, spec.id)
             val removed = ModelCatalog.deleteModel(context, spec.id)
+            FlowLoLoEngineRuntime.peekInstance()?.invalidateDeletedModel(spec.id)
             if (isSelected) {
                 onDeactivate()
             }

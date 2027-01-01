@@ -94,16 +94,24 @@ public final class InputView extends FrameLayout {
     @SuppressLint("ClickableViewAccessibility")
     @Override
     public boolean onTouchEvent(final MotionEvent me) {
-        if (mActiveForwarder == null) {
-            return super.onTouchEvent(me);
-        }
-
         final Rect rect = mInputViewRect;
         getGlobalVisibleRect(rect);
         final int index = me.getActionIndex();
         final int x = (int)me.getX(index) + rect.left;
         final int y = (int)me.getY(index) + rect.top;
-        return mActiveForwarder.onTouchEvent(x, y, me);
+        if (mActiveForwarder != null) {
+            return mActiveForwarder.onTouchEvent(x, y, me);
+        }
+        if (!Settings.getValues().mIsFloatingKeyboard) {
+            final View frame = findViewById(R.id.main_keyboard_frame);
+            if (frame != null && frame.getVisibility() == View.VISIBLE && frame.getHeight() > 0) {
+                final Rect frameRect = new Rect();
+                if (frame.getGlobalVisibleRect(frameRect) && frameRect.contains(x, y)) {
+                    return true;
+                }
+            }
+        }
+        return super.onTouchEvent(me);
     }
 
     private Unit onNextLayout(View v) {

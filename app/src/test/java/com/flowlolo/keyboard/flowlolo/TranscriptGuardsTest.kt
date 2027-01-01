@@ -64,4 +64,69 @@ class TranscriptGuardsTest {
         )
         assertEquals("Krishn" to "Riya", diff)
     }
+
+    @Test
+    fun deterministicCleanupRemovesFillersAndSelfCorrections() {
+        val fillersCleaned = TranscriptGuards.cleanDeterministically(
+            "umm matlab jaise ki kal milte hain basically",
+            removeFillers = true,
+            vocabMappings = emptyList()
+        )
+        assertFalse(fillersCleaned.contains("umm", ignoreCase = true))
+        assertFalse(fillersCleaned.contains("matlab", ignoreCase = true))
+        assertFalse(fillersCleaned.contains("basically", ignoreCase = true))
+        assertTrue(fillersCleaned.contains("kal milte hain", ignoreCase = true))
+
+        val corrected = TranscriptGuards.cleanDeterministically(
+            "kal 4 baje milte hain nahi wait 5 baje kar do",
+            removeFillers = true,
+            vocabMappings = emptyList()
+        )
+        assertEquals("5 baje kar do", corrected)
+    }
+
+    @Test
+    fun cleanupSystemPromptDifferentiatesAllFourTonePills() {
+        val exact = PromptCatalog.cleanupSystemPrompt(
+            style = FlowLoLoConfig.VoiceStyle.CASUAL,
+            writeAs = FlowLoLoConfig.WriteAs.EXACTLY_AS_SPOKEN,
+            speakIn = FlowLoLoConfig.SpeakIn.AUTO,
+            appContextHint = "chat",
+            vocabHints = "",
+            businessProfile = null,
+            fixGrammar = false
+        )
+        val natural = PromptCatalog.cleanupSystemPrompt(
+            style = FlowLoLoConfig.VoiceStyle.NEUTRAL,
+            writeAs = FlowLoLoConfig.WriteAs.EXACTLY_AS_SPOKEN,
+            speakIn = FlowLoLoConfig.SpeakIn.AUTO,
+            appContextHint = "chat",
+            vocabHints = "",
+            businessProfile = null,
+            fixGrammar = true
+        )
+        val casual = PromptCatalog.cleanupSystemPrompt(
+            style = FlowLoLoConfig.VoiceStyle.CASUAL,
+            writeAs = FlowLoLoConfig.WriteAs.EXACTLY_AS_SPOKEN,
+            speakIn = FlowLoLoConfig.SpeakIn.AUTO,
+            appContextHint = "chat",
+            vocabHints = "",
+            businessProfile = null,
+            fixGrammar = true
+        )
+        val formal = PromptCatalog.cleanupSystemPrompt(
+            style = FlowLoLoConfig.VoiceStyle.FORMAL,
+            writeAs = FlowLoLoConfig.WriteAs.EXACTLY_AS_SPOKEN,
+            speakIn = FlowLoLoConfig.SpeakIn.AUTO,
+            appContextHint = "email",
+            vocabHints = "",
+            businessProfile = null,
+            fixGrammar = true
+        )
+        assertTrue(exact.contains("Mode: EXACT"))
+        assertTrue(natural.contains("Mode: NATURAL"))
+        assertTrue(casual.contains("Mode: CASUAL"))
+        assertTrue(formal.contains("Mode: FORMAL"))
+        assertTrue(natural.contains("self-corrections"))
+    }
 }

@@ -4,6 +4,9 @@ import android.app.ActivityManager
 import android.content.Context
 import android.os.StatFs
 import androidx.core.os.UserManagerCompat
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
 
 enum class ModelKind { VAD, STT_WHISPER, STT_MOONSHINE, STT_DOLPHIN, TTS_PIPER }
@@ -70,6 +73,18 @@ object ModelCatalog {
 
     const val VERIFIED_MARKER = ".flowlolo_verified"
     const val SILERO_VAD_ID = "silero_vad_int8"
+
+    private val _installedModelIds = MutableStateFlow<Set<String>>(emptySet())
+    val installedModelIds: StateFlow<Set<String>> = _installedModelIds.asStateFlow()
+
+    fun refreshInstalledModels(context: Context): Set<String> {
+        val allIds = (STT_MODELS + TTS_MODELS + VAD_MODEL)
+            .filter { isInstalled(context, it.id) }
+            .map { it.id }
+            .toSet()
+        _installedModelIds.value = allIds
+        return allIds
+    }
 
     val VAD_MODEL = SpeechModelSpec(
         id = SILERO_VAD_ID,
@@ -398,7 +413,9 @@ object ModelCatalog {
 
     fun resolvePiperFromDir(dir: File): ResolvedPiperFiles? {
         val files = collectLeafFiles(dir)
-        val model = files.firstOrNull { it.name.endsWith(".onnx") } ?: return null
+        val model = files.firstOrNull { f ->
+            f.name.endsWith(".onnx") && files.any { it.name == "${f.name}.json" }
+        } ?: files.firstOrNull { it.name.endsWith(".onnx") } ?: return null
         val tokens = files.firstOrNull { it.name == "tokens.txt" }
             ?: files.firstOrNull { it.name.endsWith("tokens.txt") }
             ?: return null
@@ -430,6 +447,7 @@ object ModelCatalog {
                 }
             }
         }
+        refreshInstalledModels(context)
         return dirDeleted && (dir == null || !dir.exists())
     }
 

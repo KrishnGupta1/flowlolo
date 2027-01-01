@@ -86,9 +86,37 @@ class AndroidSystemTtsEngine(
     private var tts: TextToSpeech? = null
     @Volatile
     private var readyDeferred: CompletableDeferred<Boolean>? = null
+    private val voiceCacheLock = Any()
+    private val cachedVoices = HashMap<String, Voice>()
 
     override val kind: EngineKind = EngineKind.OFFLINE
     override val name: String = "Android System TTS"
+
+    private fun resolvePreferredTtsEngine(): String? = runCatching {
+        val pm = appContext.packageManager
+        val intent = Intent(TextToSpeech.Engine.INTENT_ACTION_TTS_SERVICE)
+        val services = pm.queryIntentServices(intent, 0)
+        services.firstOrNull { it.serviceInfo?.packageName == GOOGLE_TTS_PKG }?.serviceInfo?.packageName
+    }.getOrNull()
+
+    private fun createTtsInstance(listener: TextToSpeech.OnInitListener): TextToSpeech {
+        val googlePkg = resolvePreferredTtsEngine()
+        return if (!googlePkg.isNullOrBlank()) {
+            TextToSpeech(appContext, listener, googlePkg)
+        } else {
+            TextToSpeech(appContext, listener)
+        }
+    }
+
+    private fun warmGenderVoiceCacheLocked(engine: TextToSpeech) {
+        cachedVoices.clear()
+        val hiLocale = Locale.forLanguageTag("hi-IN")
+        val enLocale = Locale.forLanguageTag("en-IN")
+        selectBestVoice(engine, hiLocale, FlowLoLoConfig.TtsVoiceGender.FEMALE)?.let { cachedVoices["hi_FEMALE"] = it }
+        selectBestVoice(engine, hiLocale, FlowLoLoConfig.TtsVoiceGender.MALE)?.let { cachedVoices["hi_MALE"] = it }
+        selectBestVoice(engine, enLocale, FlowLoLoConfig.TtsVoiceGender.FEMALE)?.let { cachedVoices["en_FEMALE"] = it }
+        selectBestVoice(engine, enLocale, FlowLoLoConfig.TtsVoiceGender.MALE)?.let { cachedVoices["en_MALE"] = it }
+    }
 
     fun warmUp() {
         if (tts != null) return
@@ -97,8 +125,12 @@ class AndroidSystemTtsEngine(
                 val deferred = CompletableDeferred<Boolean>()
                 readyDeferred = deferred
                 runCatching {
-                    tts = TextToSpeech(appContext) { status ->
-                        deferred.complete(status == TextToSpeech.SUCCESS)
+                    tts = createTtsInstance { status ->
+                        val ok = status == TextToSpeech.SUCCESS
+                        if (ok) {
+                            tts?.let { engine -> synchronized(voiceCacheLock) { warmGenderVoiceCacheLocked(engine) } }
+                        }
+                        deferred.complete(ok)
                     }
                 }.onFailure {
                     deferred.complete(false)
@@ -112,15 +144,38 @@ class AndroidSystemTtsEngine(
             if (def.isCompleted) {
                 if (def.await() && tts != null) return@withContext true
             } else {
-                return@withContext withTimeoutOrNull(4000L) { def.await() } ?: false
+                val ok = withTimeoutOrNull(4000L) { def.await() } ?: false
+                if (ok && tts != null) return@withContext true
             }
         }
         val deferred = CompletableDeferred<Boolean>()
         readyDeferred = deferred
-        tts = TextToSpeech(appContext) { status ->
-            deferred.complete(status == TextToSpeech.SUCCESS)
+        runCatching {
+            tts = createTtsInstance { status ->
+                val ok = status == TextToSpeech.SUCCESS
+                if (ok) {
+                    tts?.let { engine -> synchronized(voiceCacheLock) { warmGenderVoiceCacheLocked(engine) } }
+                }
+                deferred.complete(ok)
+            }
+        }.onFailure {
+            deferred.complete(false)
         }
         withTimeoutOrNull(4500L) { deferred.await() } ?: false
+    }
+
+    private fun voiceMatchesGender(voice: Voice, wantFemale: Boolean): Boolean {
+        val lower = voice.name.lowercase(Locale.ROOT)
+        val featStr = runCatching { voice.features?.joinToString(" ")?.lowercase(Locale.ROOT) }.getOrNull().orEmpty()
+        val combined = "$lower $featStr"
+        val femaleHints = listOf("female", "#female", "-hia", "-hic", "-hie", "-ena", "-enc", "-ene", "-sfb", "-sfg", "-sf")
+        val maleHints = listOf("#male", "-hib", "-hid", "-enb", "-end", "-iom", "-srm")
+        val hasMaleWord = Regex("\\bmale\\b").containsMatchIn(combined) && !combined.contains("female")
+        return if (wantFemale) {
+            femaleHints.any { combined.contains(it) }
+        } else {
+            hasMaleWord || maleHints.any { combined.contains(it) }
+        }
     }
 
     private fun selectBestVoice(
@@ -139,20 +194,15 @@ class AndroidSystemTtsEngine(
         }
         if (matching.isEmpty()) return null
 
-        val femaleHints = listOf("female", "woman", "-hia", "-hic", "-ene", "-ena", "-sfb", "-sfg", "-sf")
-        val maleHints = listOf("male", "-hib", "-hid", "-hie", "-enb", "-end", "-iom", "-srm")
-
         return matching.maxByOrNull { v ->
-            val lower = v.name.lowercase(Locale.ROOT)
             var score = v.quality
-            if (!v.isNetworkConnectionRequired) score += 220
-            if (v.locale == targetLocale) score += 160
-            val matchesFemale = femaleHints.any { lower.contains(it) }
-            val matchesMale = maleHints.any { lower.contains(it) && !lower.contains("female") }
-            if (wantFemale && matchesFemale) score += 450
-            if (!wantFemale && matchesMale) score += 450
-            if (wantFemale && matchesMale) score -= 200
-            if (!wantFemale && matchesFemale) score -= 200
+            if (!v.isNetworkConnectionRequired) score += 240
+            if (v.locale == targetLocale) score += 180
+            if (v.locale?.country.equals("IN", ignoreCase = true)) score += 90
+            val matchesWanted = voiceMatchesGender(v, wantFemale)
+            val matchesOpposite = voiceMatchesGender(v, !wantFemale)
+            if (matchesWanted) score += 700
+            if (matchesOpposite) score -= 500
             score
         }
     }
@@ -173,31 +223,38 @@ class AndroidSystemTtsEngine(
                 TranscriptGuards.isPredominantlyHinglish(clean)
             )
         val spokenText = if (isHinglish) TranscriptGuards.hinglishToDevanagariForTts(clean) else clean
-        val targetLocale = when {
-            hasDevanagari || isHinglish || language.startsWith("hi") -> Locale.forLanguageTag("hi-IN")
-            else -> Locale.forLanguageTag("en-IN")
-        }
-        val langRes = engine.setLanguage(targetLocale)
-        if (langRes == TextToSpeech.LANG_MISSING_DATA || langRes == TextToSpeech.LANG_NOT_SUPPORTED) {
-            engine.setLanguage(Locale.US)
-        }
-        val chosenVoice = selectBestVoice(engine, targetLocale, settings.ttsVoiceGender)
-        var usedExplicitGenderVoice = false
-        if (chosenVoice != null) {
-            runCatching { engine.voice = chosenVoice }
-            val vLower = chosenVoice.name.lowercase(Locale.ROOT)
-            usedExplicitGenderVoice = if (settings.ttsVoiceGender == FlowLoLoConfig.TtsVoiceGender.FEMALE) {
-                listOf("female", "-hia", "-hic", "-ene", "-ena", "-sfb", "-sfg").any { vLower.contains(it) }
-            } else {
-                listOf("-hib", "-hid", "-hie", "-enb", "-end", "-iom").any { vLower.contains(it) } ||
-                    (vLower.contains("male") && !vLower.contains("female"))
+        val isHindiTarget = hasDevanagari || isHinglish || language.startsWith("hi")
+        val targetLocale = if (isHindiTarget) Locale.forLanguageTag("hi-IN") else Locale.forLanguageTag("en-IN")
+        val langKey = "${if (isHindiTarget) "hi" else "en"}_${settings.ttsVoiceGender.name}"
+
+        // Set fallback language FIRST, then apply verified Voice BEFORE every speak() (since setLanguage resets engine.voice)
+        val chosenVoice = synchronized(voiceCacheLock) {
+            cachedVoices[langKey] ?: selectBestVoice(engine, targetLocale, settings.ttsVoiceGender)?.also {
+                cachedVoices[langKey] = it
             }
         }
+        if (chosenVoice == null) {
+            val langRes = engine.setLanguage(targetLocale)
+            if (langRes == TextToSpeech.LANG_MISSING_DATA || langRes == TextToSpeech.LANG_NOT_SUPPORTED) {
+                engine.setLanguage(Locale.US)
+            }
+        }
+
+        val usedExplicitGenderVoice = if (chosenVoice != null) {
+            runCatching {
+                chosenVoice.locale?.let { engine.setLanguage(it) }
+                engine.voice = chosenVoice
+            }
+            voiceMatchesGender(chosenVoice, settings.ttsVoiceGender == FlowLoLoConfig.TtsVoiceGender.FEMALE)
+        } else {
+            false
+        }
+
         runCatching {
             engine.setSpeechRate(1.0f)
             engine.setPitch(
                 if (usedExplicitGenderVoice) 1.0f
-                else if (settings.ttsVoiceGender == FlowLoLoConfig.TtsVoiceGender.MALE) 0.88f else 1.04f
+                else if (settings.ttsVoiceGender == FlowLoLoConfig.TtsVoiceGender.MALE) 0.85f else 1.06f
             )
         }
 
@@ -228,6 +285,8 @@ class AndroidSystemTtsEngine(
                 }
                 var started = false
                 for (i in chunks.indices) {
+                    // Re-apply explicit gender voice before every queued utterance
+                    chosenVoice?.let { v -> runCatching { if (engine.voice?.name != v.name) engine.voice = v } }
                     val uid = if (i == chunks.lastIndex) finalUtteranceId else "chunk_${i}_${UUID.randomUUID()}"
                     val mode = if (i == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
                     val rc = engine.speak(chunks[i], mode, params, uid)
@@ -250,8 +309,13 @@ class AndroidSystemTtsEngine(
             tts?.stop()
             tts?.shutdown()
         }
+        synchronized(voiceCacheLock) { cachedVoices.clear() }
         tts = null
         readyDeferred = null
+    }
+
+    companion object {
+        private const val GOOGLE_TTS_PKG = "com.google.android.tts"
     }
 }
 
@@ -263,10 +327,11 @@ class MuteTtsEngine : TtsEngine {
 }
 
 /**
- * No-download Android live continuous SpeechRecognizer with explicit OEM service discovery
- * and clean error signaling so live dictation works smoothly across Android 11-16 devices.
+ * No-download Android live continuous SpeechRecognizer with explicit OEM service discovery,
+ * silence-timeout slider wiring, and DND-safe restart beep suppression.
  */
 class AndroidSystemSttController(private val context: Context) {
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
     @Volatile
     private var recognizer: SpeechRecognizer? = null
     @Volatile
@@ -275,12 +340,49 @@ class AndroidSystemSttController(private val context: Context) {
     private var continuousEnabled = false
     @Volatile
     private var currentLangTag = "auto"
+    @Volatile
+    private var silenceTimeoutMs = 9_000L
 
     private var partialCallback: ((String) -> Unit)? = null
     private var finalCallback: ((String) -> Unit)? = null
     private var errorCallback: ((String) -> Unit)? = null
     private var levelCallback: ((Float) -> Unit)? = null
     private var consecutiveRetries: Int = 0
+    private val beepMutedFlag = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val restoreBeepRunnable = Runnable { restoreBeepStreams() }
+
+    private fun isDndBlockingAudioControl(): Boolean {
+        return runCatching {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager
+            nm != null && nm.currentInterruptionFilter != android.app.NotificationManager.INTERRUPTION_FILTER_ALL
+        }.getOrDefault(true)
+    }
+
+    private fun suppressBeepTemporarily() {
+        if (isDndBlockingAudioControl()) return
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager ?: return
+        runCatching {
+            mainHandler.removeCallbacks(restoreBeepRunnable)
+            if (beepMutedFlag.compareAndSet(false, true)) {
+                am.adjustStreamVolume(android.media.AudioManager.STREAM_SYSTEM, android.media.AudioManager.ADJUST_MUTE, 0)
+                am.adjustStreamVolume(android.media.AudioManager.STREAM_NOTIFICATION, android.media.AudioManager.ADJUST_MUTE, 0)
+            }
+            mainHandler.postDelayed(restoreBeepRunnable, 420L)
+        }.onFailure {
+            beepMutedFlag.set(false)
+        }
+    }
+
+    private fun restoreBeepStreams() {
+        mainHandler.removeCallbacks(restoreBeepRunnable)
+        if (!beepMutedFlag.compareAndSet(true, false)) return
+        if (isDndBlockingAudioControl()) return
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager ?: return
+        runCatching {
+            am.adjustStreamVolume(android.media.AudioManager.STREAM_SYSTEM, android.media.AudioManager.ADJUST_UNMUTE, 0)
+            am.adjustStreamVolume(android.media.AudioManager.STREAM_NOTIFICATION, android.media.AudioManager.ADJUST_UNMUTE, 0)
+        }
+    }
 
     fun resolveRecognitionService(): ComponentName? {
         return runCatching {
@@ -299,6 +401,7 @@ class AndroidSystemSttController(private val context: Context) {
     fun startListening(
         languageTag: String,
         continuous: Boolean = false,
+        silenceMs: Long = 9_000L,
         onLevel: ((Float) -> Unit)? = null,
         onPartial: (String) -> Unit,
         onFinal: (String) -> Unit,
@@ -316,8 +419,8 @@ class AndroidSystemSttController(private val context: Context) {
             return
         }
         if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
-            android.os.Handler(android.os.Looper.getMainLooper()).post {
-                startListening(languageTag, continuous, onLevel, onPartial, onFinal, onError)
+            mainHandler.post {
+                startListening(languageTag, continuous, silenceMs, onLevel, onPartial, onFinal, onError)
             }
             return
         }
@@ -326,14 +429,15 @@ class AndroidSystemSttController(private val context: Context) {
         continuousEnabled = continuous
         consecutiveRetries = 0
         currentLangTag = languageTag
+        silenceTimeoutMs = silenceMs.coerceIn(5_000L, 12_000L)
         levelCallback = onLevel
         partialCallback = onPartial
         finalCallback = onFinal
         errorCallback = onError
-        bindAndStart(languageTag)
+        bindAndStart(languageTag, isRestart = false)
     }
 
-    private fun bindAndStart(languageTag: String) {
+    private fun bindAndStart(languageTag: String, isRestart: Boolean) {
         if (userStopped) return
         val sr = runCatching {
             if (SpeechRecognizer.isRecognitionAvailable(context)) {
@@ -346,6 +450,7 @@ class AndroidSystemSttController(private val context: Context) {
         }.getOrElse { error ->
             recognizer = null
             userStopped = true
+            restoreBeepStreams()
             errorCallback?.invoke("Live speech unavailable (${error.message ?: "error"}). Switching to capture.")
             return
         }
@@ -374,8 +479,8 @@ class AndroidSystemSttController(private val context: Context) {
                 if (continuousEnabled && recoverable) {
                     consecutiveRetries++
                     destroyNowKeepCallbacks()
-                    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-                        if (!userStopped) bindAndStart(currentLangTag)
+                    mainHandler.postDelayed({
+                        if (!userStopped) bindAndStart(currentLangTag, isRestart = true)
                     }, 150L)
                     return
                 }
@@ -393,8 +498,8 @@ class AndroidSystemSttController(private val context: Context) {
                 }
                 if (continuousEnabled && !userStopped) {
                     destroyNowKeepCallbacks()
-                    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-                        if (!userStopped) bindAndStart(currentLangTag)
+                    mainHandler.postDelayed({
+                        if (!userStopped) bindAndStart(currentLangTag, isRestart = true)
                     }, 140L)
                 } else {
                     userStopped = true
@@ -415,9 +520,18 @@ class AndroidSystemSttController(private val context: Context) {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, silenceTimeoutMs)
+            putExtra(
+                RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,
+                (silenceTimeoutMs * 85L / 100L).coerceAtLeast(6_000L)
+            )
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 2_500L)
             if (languageTag != "auto" && languageTag.isNotBlank()) {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, languageTag)
             }
+        }
+        if (isRestart) {
+            suppressBeepTemporarily()
         }
         runCatching {
             sr.startListening(intent)
@@ -431,8 +545,9 @@ class AndroidSystemSttController(private val context: Context) {
     fun finishListeningGracefully() {
         continuousEnabled = false
         userStopped = true
-        android.os.Handler(android.os.Looper.getMainLooper()).post {
+        mainHandler.post {
             runCatching { recognizer?.stopListening() }
+            restoreBeepStreams()
         }
     }
 
@@ -449,7 +564,7 @@ class AndroidSystemSttController(private val context: Context) {
         if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
             cleanup()
         } else {
-            android.os.Handler(android.os.Looper.getMainLooper()).post { cleanup() }
+            mainHandler.post { cleanup() }
         }
     }
 
@@ -460,6 +575,7 @@ class AndroidSystemSttController(private val context: Context) {
         partialCallback = null
         finalCallback = null
         errorCallback = null
+        restoreBeepStreams()
         destroyNowKeepCallbacks()
     }
 
