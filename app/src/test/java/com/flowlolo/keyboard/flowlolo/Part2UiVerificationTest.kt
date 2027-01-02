@@ -103,12 +103,18 @@ class Part2UiVerificationTest {
         dao.addClip(System.currentTimeMillis() - 1000L, true, "FlowLoLo Pinned Note")
         dao.addClip(System.currentTimeMillis(), false, "Groq Whisper Transcript")
 
+        val ks = KeyboardSwitcher.getInstance()
+        val inputRoot = ks.onCreateInputView(latinIME, true)!!
+        Robolectric.buildActivity(android.app.Activity::class.java).setup().get().setContentView(inputRoot)
+        ks.reloadMainKeyboard()
+        val keyVisualAttr = ks.mainKeyboardView!!.keyVisualAttribute
+
         val manager = ClipboardHistoryManager(latinIME).apply {
             onCreate()
         }
-        val view = LayoutInflater.from(ctx).inflate(R.layout.clipboard_history_view, null) as ClipboardHistoryView
+        val view = LayoutInflater.from(ks.mainKeyboardView!!.context).inflate(R.layout.clipboard_history_view, null) as ClipboardHistoryView
         view.keyboardActionListener = object : KeyboardActionListener.Adapter() {}
-        view.startClipboardHistory(manager, KeyVisualAttributes(null), EditorInfo(), view.keyboardActionListener)
+        view.startClipboardHistory(manager, keyVisualAttr, EditorInfo(), view.keyboardActionListener)
 
         val recycler = view.findViewById<ClipboardHistoryRecyclerView>(R.id.clipboard_list)
         val lm = recycler.layoutManager as GridLayoutManager
@@ -135,6 +141,10 @@ class Part2UiVerificationTest {
         assertEquals(View.GONE, overlay.visibility)
         assertNotNull(view.findViewById<View>(R.id.clipboard_menu_preview_scroll))
         assertNotNull(view.findViewById<View>(R.id.clipboard_menu_actions_scroll))
+
+        // Real KeyboardSwitcher clipboard mode keeps legacy strip hidden
+        ks.setClipboardKeyboard()
+        assertEquals(View.GONE, inputRoot.findViewById<View>(R.id.strip_container).visibility)
     }
 
     @Test
