@@ -21,7 +21,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
-import org.robolectric.shadows.ShadowUserManager
 import kotlin.math.max
 import kotlin.math.min
 
@@ -39,11 +38,11 @@ class Part3UiAndModeVerificationTest {
     @Before
     fun setUp() {
         ctx = RuntimeEnvironment.getApplication()
-        val um = ctx.getSystemService(Context.USER_SERVICE) as? UserManager
+        val um = ctx.getSystemService(UserManager::class.java)
         if (um != null) {
-            (Shadows.shadowOf(um) as ShadowUserManager).setUserUnlocked(true)
+            Shadows.shadowOf(um).setUserUnlocked(true)
         }
-        FlowLoLoPrefs.init(ctx)
+        runBlocking { FlowLoLoPrefs.current(ctx) }
     }
 
     @After
