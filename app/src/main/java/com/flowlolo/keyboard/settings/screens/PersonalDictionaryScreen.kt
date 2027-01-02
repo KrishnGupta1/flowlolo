@@ -10,12 +10,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -33,6 +35,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.flowlolo.keyboard.latin.R
@@ -52,11 +55,16 @@ fun PersonalDictionaryScreen(
     SearchScreen(
         onClickBack = onClickBack,
         title = {
-            Column {
-                Text(stringResource(R.string.edit_personal_dictionary))
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    stringResource(R.string.edit_personal_dictionary),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
                 Text(
                     locale.getLocaleDisplayNameForUserDictSettings(LocalContext.current),
                     style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Normal,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
@@ -67,20 +75,44 @@ fun PersonalDictionaryScreen(
             words.filter { it.word.startsWith(term, true) || it.shortcut?.startsWith(term, true) == true }
         },
         itemContent = {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { selectedWord = it }
-                    .padding(vertical = 6.dp, horizontal = 16.dp)
-            ) {
-                Column {
-                    Text(it.word, style = MaterialTheme.typography.bodyLarge)
-                    val details = if (it.shortcut == null) it.weight.toString() else "${it.weight}  |  ${it.shortcut}"
-                    Text(details, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clickable { selectedWord = it }
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f).padding(end = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            it.word,
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        val details = if (it.shortcut == null) it.weight.toString() else "${it.weight}  |  ${it.shortcut}"
+                        Text(
+                            details,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Normal,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Icon(
+                        painterResource(R.drawable.ic_edit),
+                        stringResource(R.string.user_dict_settings_edit_dialog_title),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
-                Icon(painterResource(R.drawable.ic_edit), stringResource(R.string.user_dict_settings_edit_dialog_title))
+                HorizontalDivider(
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                )
             }
         }
     )
@@ -91,7 +123,7 @@ fun PersonalDictionaryScreen(
         onClick = { selectedWord = Word("", null, null) },
         text = { Text(stringResource(R.string.user_dict_add_word_button)) },
         icon = { Icon(painter = painterResource(R.drawable.ic_edit), stringResource(R.string.user_dict_add_word_button)) },
-        modifier = Modifier.wrapContentSize(Alignment.BottomEnd).padding(all = 12.dp)
+        modifier = Modifier.wrapContentSize(Alignment.BottomEnd).padding(all = 16.dp)
             .then(Modifier.safeDrawingPadding())
     )
 }
@@ -121,11 +153,16 @@ private fun EditWordDialog(word: Word, locale: Locale?, onDismissRequest: () -> 
             onDismissRequest()
         },
         title = {
-            Column {
-                Text(stringResource(R.string.user_dict_settings_edit_dialog_title))
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    stringResource(R.string.user_dict_settings_edit_dialog_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
                 Text(
                     locale.getLocaleDisplayNameForUserDictSettings(ctx),
                     style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Normal,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
@@ -135,13 +172,14 @@ private fun EditWordDialog(word: Word, locale: Locale?, onDismissRequest: () -> 
                 if (word.word == "" && word.weight == null && word.shortcut == null)
                     focusRequester.requestFocus() // user clicked add word
             }
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 TextField(
                     value = newWord.word,
                     onValueChange = { newWord = newWord.copy(word = it) },
                     modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
                     singleLine = true,
-                    label = { Text(stringResource(R.string.user_dict_settings_add_word_hint))},
+                    textStyle = MaterialTheme.typography.bodyLarge,
+                    label = { Text(stringResource(R.string.user_dict_settings_add_word_hint)) },
                     keyboardActions = KeyboardActions {
                         if (newWord.word.isNotBlank() && wordValid) {
                             save()
@@ -149,18 +187,35 @@ private fun EditWordDialog(word: Word, locale: Locale?, onDismissRequest: () -> 
                         }
                     }
                 )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.user_dict_settings_add_shortcut_option_name), Modifier.fillMaxWidth(0.3f))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        stringResource(R.string.user_dict_settings_add_shortcut_option_name),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.fillMaxWidth(0.3f)
+                    )
                     TextField(
                         value = newWord.shortcut ?: "",
                         onValueChange = { newWord = newWord.copy(shortcut = it.ifBlank { null }) },
-                        label = { Text(stringResource(R.string.user_dict_settings_add_shortcut_hint))},
+                        label = { Text(stringResource(R.string.user_dict_settings_add_shortcut_hint)) },
+                        textStyle = MaterialTheme.typography.bodyLarge,
                         modifier = Modifier.weight(1f),
                         singleLine = true
                     )
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.user_dict_settings_add_weight_value), Modifier.fillMaxWidth(0.3f))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        stringResource(R.string.user_dict_settings_add_weight_value),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.fillMaxWidth(0.3f)
+                    )
                     TextField(
                         newWord.weight?.toString() ?: "",
                         {
@@ -170,24 +225,38 @@ private fun EditWordDialog(word: Word, locale: Locale?, onDismissRequest: () -> 
                                 newWord = newWord.copy(weight = it.toInt())
                         },
                         label = { Text(WEIGHT_FOR_USER_DICTIONARY_ADDS.toString()) },
+                        textStyle = MaterialTheme.typography.bodyLarge,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.weight(1f),
                         singleLine = true
                     )
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.user_dict_settings_add_locale_option_name), Modifier.fillMaxWidth(0.3f))
+                Row(
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        stringResource(R.string.user_dict_settings_add_locale_option_name),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.fillMaxWidth(0.3f)
+                    )
                     DropDownField(
                         items = getSpecificallySortedLocales(locale),
                         selectedItem = newLocale,
                         onSelected = { newLocale = it },
                     ) {
-                        Text(it.getLocaleDisplayNameForUserDictSettings(ctx))
+                        Text(
+                            it.getLocaleDisplayNameForUserDictSettings(ctx),
+                            style = MaterialTheme.typography.bodyLarge
+                        )
                     }
                 }
                 if (!wordValid)
                     Text(
                         stringResource(R.string.user_dict_word_already_present, newLocale.getLocaleDisplayNameForUserDictSettings(ctx)),
+                        style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.error
                     )
             }

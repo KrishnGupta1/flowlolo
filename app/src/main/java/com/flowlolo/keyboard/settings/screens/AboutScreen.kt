@@ -22,6 +22,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.core.net.toUri
+import com.flowlolo.keyboard.flowlolo.FlowLoLoConfig
 import com.flowlolo.keyboard.latin.BuildConfig
 import com.flowlolo.keyboard.latin.R
 import com.flowlolo.keyboard.latin.common.Links
@@ -72,7 +73,7 @@ fun createAboutSettings(context: Context) = listOf(
     Setting(context, SettingsWithoutKey.APP, R.string.english_ime_name, R.string.app_slogan) {
         Preference(
             name = it.title,
-            description = it.description,
+            description = "Privacy-first Hindi, Hinglish & English AI keyboard built on HeliBoard (GPLv3)",
             onClick = { },
             icon = R.mipmap.ic_launcher_round
         )
@@ -104,7 +105,7 @@ fun createAboutSettings(context: Context) = listOf(
                 val intent = Intent()
                 intent.data = Links.LICENSE.toUri()
                 intent.action = Intent.ACTION_VIEW
-                ctx.startActivity(intent)
+                runCatching { ctx.startActivity(intent) }
             },
             icon = R.drawable.ic_settings_about_license
         )
@@ -142,7 +143,7 @@ fun createAboutSettings(context: Context) = listOf(
                 val intent = Intent()
                 intent.data = Links.WIKI_URL.toUri()
                 intent.action = Intent.ACTION_VIEW
-                ctx.startActivity(intent)
+                runCatching { ctx.startActivity(intent) }
             },
             icon = R.drawable.ic_settings_about_wiki
         )
@@ -151,12 +152,12 @@ fun createAboutSettings(context: Context) = listOf(
         val ctx = LocalContext.current
         Preference(
             name = it.title,
-            description = it.description,
+            description = "FlowLoLo WhatsApp Community Group",
             onClick = {
                 val intent = Intent()
-                intent.data = Links.COMMUNITY_LINKS.toUri()
+                intent.data = FlowLoLoConfig.RK_WHATSAPP_GROUP_URL.toUri()
                 intent.action = Intent.ACTION_VIEW
-                ctx.startActivity(intent)
+                runCatching { ctx.startActivity(intent) }
             },
             icon = R.drawable.ic_settings_about_community
         )
@@ -165,12 +166,12 @@ fun createAboutSettings(context: Context) = listOf(
         val ctx = LocalContext.current
         Preference(
             name = it.title,
-            description = it.description,
+            description = Links.FLOWLOLO_GITHUB,
             onClick = {
                 val intent = Intent()
-                intent.data = Links.GITHUB.toUri()
+                intent.data = Links.FLOWLOLO_GITHUB.toUri()
                 intent.action = Intent.ACTION_VIEW
-                ctx.startActivity(intent)
+                runCatching { ctx.startActivity(intent) }
             },
             icon = R.drawable.ic_settings_about_github
         )

@@ -76,6 +76,22 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
     val cooldowns = CooldownManager()
     val runLogRepo = RunLogRepository(appContext)
     val vocabStore = PersonalVocabularyStore(appContext)
+    val templatesRepo = TemplatesRepository(appContext)
+
+    fun resolveEffectiveActiveFolder(settings: FlowLoLoSettings = FlowLoLoPrefs.snapshot.value): TemplateFolder? {
+        val explicitId = settings.activeTemplateFolderId?.takeIf { it.isNotBlank() }
+        if (explicitId != null) {
+            return templatesRepo.getFolderById(explicitId)
+        }
+        val repoActive = templatesRepo.getActiveFolder()
+        if (repoActive != null) {
+            return repoActive
+        }
+        if (settings.voiceMode == FlowLoLoConfig.VoiceEngineMode.BUSINESS_RK) {
+            return templatesRepo.getFolderById(TemplatesRepository.RK_FOLDER_ID)
+        }
+        return null
+    }
 
     private val audioCapture = AudioCaptureController(appContext)
     private val offlineSherpaStt = OfflineSherpaSttEngine(appContext) { FlowLoLoPrefs.snapshot.value }
@@ -488,11 +504,20 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
 
         if (isGeminiLive) {
             val geminiKey = securePrefs.getApiKey(SecurePrefs.PROVIDER_GEMINI).orEmpty()
+            val liveFolderCtx = if (settings.voiceMode == FlowLoLoConfig.VoiceEngineMode.ASSISTANT) {
+                templatesRepo.buildPromptContextForFolder(resolveEffectiveActiveFolder(settings))
+            } else ""
             val liveSession = GeminiLiveSession(
                 apiKey = geminiKey,
                 model = settings.geminiLiveModel,
                 systemPrompt = if (settings.voiceMode == FlowLoLoConfig.VoiceEngineMode.ASSISTANT) {
-                    "You are FlowLoLo Live Assistant. Keep answers crisp and mobile-friendly."
+                    buildString {
+                        append("You are FlowLoLo Live Assistant. Keep answers crisp and mobile-friendly.")
+                        if (liveFolderCtx.isNotBlank()) {
+                            append("\n")
+                            append(liveFolderCtx)
+                        }
+                    }
                 } else "",
                 transcribeOnly = settings.voiceMode != FlowLoLoConfig.VoiceEngineMode.ASSISTANT,
                 languageHint = settings.speakIn.langCode,
@@ -1007,47 +1032,58 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
         val selected = SafeInputConnection.readSelectedText(ic)
         val vocabData = vocabStore.state.value
         val router = buildRouter(settings)
-        val rkProfile = if (settings.voiceMode == FlowLoLoConfig.VoiceEngineMode.BUSINESS_RK || RkTemplates.matchTrigger(rawTranscript) != null) {
+        val activeFolder = resolveEffectiveActiveFolder(settings)
+        val fullFolderContext = templatesRepo.buildPromptContextForFolder(activeFolder)
+        val cleanupFolderContext = if (settings.fixGrammarAsISpeak) fullFolderContext else ""
+        val rkProfile = if (activeFolder == null && settings.voiceMode == FlowLoLoConfig.VoiceEngineMode.BUSINESS_RK) {
             BusinessProfile.load(appContext)
         } else null
 
         var finalOut = rawTranscript
         var usedLlmName = "Local Cleanup"
 
-        // 1) RK Business Template Draft Trigger
-        val matchedTemplateId = if (settings.voiceMode == FlowLoLoConfig.VoiceEngineMode.BUSINESS_RK ||
-            RkTemplates.matchTrigger(rawTranscript) != null
-        ) {
-            RkTemplates.matchTrigger(rawTranscript)
-        } else null
-
-        if (matchedTemplateId != null) {
-            val tpl = RkTemplatesData.byId(matchedTemplateId)
-            if (tpl != null) {
-                val filled = if (router.canUseOnline() && router.llm?.kind == EngineKind.ONLINE) {
-                    val prompt = "Fill the RK Influventa Media template '${tpl.title}' using the speaker's notes. Base template:\n${tpl.body}\nFollow rules: never promise views/sales; keep signature. Output ready-to-send draft only."
-                    when (val res = router.complete(prompt, rawTranscript, 512)) {
-                        is EngineResult.Success -> {
-                            usedLlmName = router.llm?.name ?: "AI"
-                            res.value
-                        }
-                        else -> "${tpl.body}\n\nNotes: $rawTranscript"
+        // 1) Custom / RK Template Spoken Trigger -> Never auto-send, always open PendingDraftCard for review
+        val matchedPair = templatesRepo.matchSpokenTrigger(rawTranscript, activeFolder?.id)
+        if (matchedPair != null) {
+            val (matchedFolder, tpl) = matchedPair
+            val matchedFolderContext = templatesRepo.buildPromptContextForFolder(matchedFolder)
+            val filled = if (router.canUseOnline() && router.llm?.kind == EngineKind.ONLINE) {
+                val prompt = buildString {
+                    append("Fill the template '${tpl.title}' from folder '${matchedFolder.name}' using the speaker's notes.\n")
+                    append("Base template:\n${tpl.body}\n")
+                    if (matchedFolderContext.isNotBlank()) {
+                        append("$matchedFolderContext\n")
                     }
-                } else {
-                    "${tpl.body}\n\nNotes: $rawTranscript"
+                    append("CRITICAL: Never auto-send. Output ONLY the filled draft ready for user review.")
                 }
-                TypewriterAudioCues.playDoneChime(settings.typewriterSoundEnabled, settings.ambientVolumeLimit)
-                _uiState.value = _uiState.value.copy(
-                    phase = DictationUiPhase.IDLE,
-                    pendingDraft = PendingDraftCard("RK Draft · ${tpl.title}", filled, templateId = tpl.id)
-                )
-                return
+                when (val res = router.complete(prompt, rawTranscript, 512)) {
+                    is EngineResult.Success -> {
+                        usedLlmName = router.llm?.name ?: "AI"
+                        TranscriptGuards.stripReasoningBlocks(res.value).trim().ifBlank {
+                            "${tpl.body}\n\nNotes: $rawTranscript"
+                        }
+                    }
+                    else -> "${tpl.body}\n\nNotes: $rawTranscript"
+                }
+            } else {
+                "${tpl.body}\n\nNotes: $rawTranscript"
             }
+            TypewriterAudioCues.playDoneChime(settings.typewriterSoundEnabled, settings.ambientVolumeLimit)
+            recordRunIfAllowed("Template Draft", sttName, usedLlmName, rawTranscript, filled, System.currentTimeMillis() - startedAt)
+            _uiState.value = _uiState.value.copy(
+                phase = DictationUiPhase.IDLE,
+                pendingDraft = PendingDraftCard("${matchedFolder.name} · ${tpl.title}", filled, templateId = tpl.id)
+            )
+            return
         }
 
         // 2) Voice Edit of Selected Text (NoType feature!)
         if (!selected.isNullOrBlank()) {
-            val prompt = PromptCatalog.voiceEditPrompt(selected, rawTranscript)
+            val prompt = PromptCatalog.voiceEditPrompt(
+                selectedText = selected,
+                instruction = rawTranscript,
+                extraFolderContext = cleanupFolderContext.takeIf { it.isNotBlank() }
+            )
             val edited = if (router.canUseOnline() && router.llm?.kind == EngineKind.ONLINE) {
                 when (val res = router.complete(prompt, rawTranscript, 512)) {
                     is EngineResult.Success -> {
@@ -1068,7 +1104,12 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
         // 3) Assistant Mode -> Non-auto-sending Draft Preview Card!
         if (settings.voiceMode == FlowLoLoConfig.VoiceEngineMode.ASSISTANT) {
             val ctxSnippet = SafeInputConnection.readContextSnippet(ic, activeEditorInfoProvider?.invoke())
-            val prompt = PromptCatalog.assistantPrompt(currentEditor.appContextHint, ctxSnippet, rkProfile)
+            val prompt = PromptCatalog.assistantPrompt(
+                appContextHint = currentEditor.appContextHint,
+                contextSnippet = ctxSnippet,
+                businessProfile = rkProfile,
+                extraFolderContext = fullFolderContext.takeIf { it.isNotBlank() }
+            )
             val reply = when (val res = router.complete(prompt, rawTranscript, 512)) {
                 is EngineResult.Success -> {
                     usedLlmName = router.llm?.name ?: "AI"
@@ -1101,7 +1142,8 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
                 appContextHint = currentEditor.appContextHint,
                 vocabHints = PersonalVocabularyEngine.formatPromptHints(vocabData),
                 businessProfile = rkProfile,
-                fixGrammar = settings.fixGrammarAsISpeak
+                fixGrammar = settings.fixGrammarAsISpeak,
+                extraFolderContext = cleanupFolderContext.takeIf { it.isNotBlank() }
             )
             when (val res = router.complete(sysPrompt, rawTranscript, 512)) {
                 is EngineResult.Success -> {
@@ -1226,10 +1268,21 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
         activeJob?.cancel()
         activeJob = scope.launch {
             _uiState.value = _uiState.value.copy(phase = DictationUiPhase.PROCESSING, errorBanner = null)
+            val activeFolder = resolveEffectiveActiveFolder(settings)
+            val folderContext = templatesRepo.buildPromptContextForFolder(activeFolder)
             val router = buildRouter(settings)
             val llm = router.llm
             val fixed = if (llm != null && (llm.kind == EngineKind.OFFLINE || router.canUseOnline())) {
-                when (val res = llm.fixGrammar(target, settings.voiceStyle)) {
+                val res = if (folderContext.isNotBlank()) {
+                    llm.complete(
+                        systemPrompt = PromptCatalog.fixGrammarPrompt(settings.voiceStyle, folderContext),
+                        userText = target,
+                        maxTokens = 512
+                    )
+                } else {
+                    llm.fixGrammar(target, settings.voiceStyle)
+                }
+                when (res) {
                     is EngineResult.Success -> TranscriptGuards.guardLlmCleanup(
                         target, res.value, settings.removeFillers, vocabStore.state.value.mappings
                     )
@@ -1285,6 +1338,8 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
         activeJob?.cancel()
         activeJob = scope.launch {
             _uiState.value = _uiState.value.copy(phase = DictationUiPhase.PROCESSING, errorBanner = null)
+            val activeFolder = resolveEffectiveActiveFolder(settings)
+            val folderContext = templatesRepo.buildPromptContextForFolder(activeFolder)
             val router = buildRouter(settings)
             val llm = router.llm
             if (llm == null || (llm.kind == EngineKind.ONLINE && !router.canUseOnline())) {
@@ -1301,10 +1356,21 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
                 }
                 return@launch
             }
-            when (val res = llm.translate(target, destination)) {
+            val res = if (folderContext.isNotBlank()) {
+                llm.complete(
+                    systemPrompt = PromptCatalog.translatePrompt(destination, folderContext),
+                    userText = target,
+                    maxTokens = 512
+                )
+            } else {
+                llm.translate(target, destination)
+            }
+            when (res) {
                 is EngineResult.Success -> {
                     val clean = TranscriptGuards.stripReasoningBlocks(res.value).trim()
-                    SafeInputConnection.replaceSelectionOrBeforeCursor(ic, target, clean)
+                    if (clean.isNotEmpty()) {
+                        SafeInputConnection.replaceSelectionOrBeforeCursor(ic, target, clean)
+                    }
                     TypewriterAudioCues.playDoneChime(settings.typewriterSoundEnabled, settings.ambientVolumeLimit)
                     _uiState.value = _uiState.value.copy(phase = DictationUiPhase.IDLE, statusBanner = "Translated -> $destination")
                 }
@@ -1472,6 +1538,8 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
             return
         }
         val settings = FlowLoLoPrefs.snapshot.value
+        val activeFolder = resolveEffectiveActiveFolder(settings)
+        val folderContext = templatesRepo.buildPromptContextForFolder(activeFolder)
         _searchUiState.value = _searchUiState.value.copy(
             seedQuery = cleanQuery,
             isLoadingAi = true,
@@ -1480,7 +1548,7 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
         )
         scope.launch {
             val router = buildRouter(settings)
-            val prompt = "Answer concisely in 2-4 crisp plain sentences suitable for mobile messaging. Match the user's language (English, Hindi, or Hinglish). No markdown headers."
+            val prompt = PromptCatalog.askAiPrompt(folderContext.takeIf { it.isNotBlank() })
             when (val res = withContext(Dispatchers.IO) { router.complete(prompt, cleanQuery, 280) }) {
                 is EngineResult.Success -> {
                     val clean = TranscriptGuards.stripReasoningBlocks(res.value).trim()

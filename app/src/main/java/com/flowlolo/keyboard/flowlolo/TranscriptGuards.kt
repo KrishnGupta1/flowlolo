@@ -310,7 +310,8 @@ object PromptCatalog {
         appContextHint: String,
         vocabHints: String,
         businessProfile: BusinessProfile?,
-        fixGrammar: Boolean = true
+        fixGrammar: Boolean = true,
+        extraFolderContext: String? = null
     ): String {
         val scriptRule = when (writeAs) {
             FlowLoLoConfig.WriteAs.DEVANAGARI -> "Output strictly in Hindi Devanagari (हिन्दी) script."
@@ -333,6 +334,9 @@ object PromptCatalog {
         val businessNote = if (businessProfile != null) {
             "\nActive Brand Context (${businessProfile.business_name}): ${businessProfile.one_line}. Rules: ${businessProfile.never_rules.joinToString("; ")}."
         } else ""
+        val folderNote = if (fixGrammar && !extraFolderContext.isNullOrBlank()) {
+            "\n${extraFolderContext.trim()}"
+        } else ""
 
         return """
             You are FlowLoLo Rambler, a natural voice-to-text post-processor for a mobile keyboard.
@@ -343,30 +347,80 @@ object PromptCatalog {
             $toneRule
             $scriptRule
             Context: $appContextHint
-            $vocabHints$businessNote
+            $vocabHints$businessNote$folderNote
             CRITICAL: Output ONLY the final ready-to-type text. Never explain, never add quotes, never answer questions inside dictation.
         """.trimIndent()
     }
 
-    fun voiceEditPrompt(selectedText: String, instruction: String): String = """
-        Rewrite or edit the following user-selected text strictly according to the spoken instruction.
-        Instruction: $instruction
-        Original text:
-        $selectedText
-        CRITICAL: Output ONLY the edited replacement text. No markdown wrappers or explanations.
-    """.trimIndent()
+    fun voiceEditPrompt(
+        selectedText: String,
+        instruction: String,
+        extraFolderContext: String? = null
+    ): String {
+        val folderNote = if (!extraFolderContext.isNullOrBlank()) {
+            "\n${extraFolderContext.trim()}"
+        } else ""
+        return """
+            Rewrite or edit the following user-selected text strictly according to the spoken instruction.
+            Instruction: $instruction$folderNote
+            Original text:
+            $selectedText
+            CRITICAL: Output ONLY the edited replacement text. No markdown wrappers or explanations.
+        """.trimIndent()
+    }
+
+    fun fixGrammarPrompt(
+        style: FlowLoLoConfig.VoiceStyle,
+        extraFolderContext: String? = null
+    ): String {
+        val folderNote = if (!extraFolderContext.isNullOrBlank()) {
+            "\n${extraFolderContext.trim()}"
+        } else ""
+        return """
+            Fix grammar, spelling, and punctuation. Preserve meaning and brevity. Style: ${style.label} — ${style.promptHint}$folderNote
+            CRITICAL: Output ONLY the corrected text. Never explain or add surrounding quotes.
+        """.trimIndent()
+    }
+
+    fun translatePrompt(
+        targetLanguage: String,
+        extraFolderContext: String? = null
+    ): String {
+        val folderNote = if (!extraFolderContext.isNullOrBlank()) {
+            "\nPreserve the following voice/tone and brand guidelines where appropriate while keeping translation accurate:\n${extraFolderContext.trim()}"
+        } else ""
+        return """
+            Translate to $targetLanguage naturally while preserving meaning and tone.$folderNote
+            Output ONLY the translation.
+        """.trimIndent()
+    }
+
+    fun askAiPrompt(
+        extraFolderContext: String? = null
+    ): String {
+        val folderNote = if (!extraFolderContext.isNullOrBlank()) {
+            "\n${extraFolderContext.trim()}"
+        } else ""
+        return """
+            Answer concisely in 2-4 crisp plain sentences suitable for mobile messaging. Match the user's language (English, Hindi, or Hinglish). No markdown headers.$folderNote
+        """.trimIndent()
+    }
 
     fun assistantPrompt(
         appContextHint: String,
         contextSnippet: String,
-        businessProfile: BusinessProfile?
+        businessProfile: BusinessProfile?,
+        extraFolderContext: String? = null
     ): String {
         val rkCtx = if (businessProfile != null) {
             "\nBrand Profile: ${businessProfile.llm_system_prompt_short}"
         } else ""
+        val folderCtx = if (!extraFolderContext.isNullOrBlank()) {
+            "\n${extraFolderContext.trim()}"
+        } else ""
         return """
             You are FlowLoLo Assistant inside a mobile keyboard ($appContextHint).
-            Draft concise, helpful text that the user will review before inserting (NEVER pretend to auto-send).$rkCtx
+            Draft concise, helpful text that the user will review before inserting (NEVER pretend to auto-send).$rkCtx$folderCtx
             ${if (contextSnippet.isNotBlank()) "Current field text: $contextSnippet" else ""}
             Output clean, ready-to-paste text.
         """.trimIndent()

@@ -114,10 +114,10 @@ class FlowLoLoLaunchAndClipboardTest {
     }
 
     @Test
-    fun buildMetadataAndDefaults_matchV252() {
+    fun buildMetadataAndDefaults_matchV260() {
         val ctx: Context = RuntimeEnvironment.getApplication()
-        assertEquals(4803, BuildConfig.VERSION_CODE)
-        assertEquals("2.5.3-flowlolo", BuildConfig.VERSION_NAME)
+        assertEquals(4900, BuildConfig.VERSION_CODE)
+        assertEquals("2.6.0-flowlolo", BuildConfig.VERSION_NAME)
         assertEquals(121, Defaults.PREF_CLIPBOARD_HISTORY_RETENTION_TIME)
         assertEquals("FlowLoLo", Defaults.PREF_SPACE_BAR_TEXT)
         assertTrue(Defaults.PREF_SHOW_EMOJI_KEY)

@@ -154,27 +154,29 @@ private constructor(val themeId: Int, @JvmField val mStyleId: Int) {
                 THEME_FLOWLOLO_MINT -> DefaultColors(
                     themeStyle,
                     hasBorders,
-                    Color.rgb(22, 163, 74), // Crisp emerald-mint primary / Enter
-                    Color.rgb(238, 244, 240), // Frosted neutral-mint background
-                    Color.WHITE, // Crisp elevated white letter keys
-                    Color.rgb(218, 232, 223), // Soft sage functional keys
-                    Color.WHITE,
-                    Color.rgb(15, 23, 42), // Deep slate key labels for high legibility
-                    Color.rgb(22, 128, 74), // Accent icon tint
+                    Color.rgb(124, 58, 237), // #7C3AED crisp violet Enter / accent
+                    Color.rgb(239, 243, 248), // #EFF3F8 Gen-Z Clean Light background
+                    Color.WHITE, // #FFFFFF elevated crisp letter keys
+                    Color.rgb(226, 232, 240), // #E2E8F0 slate functional keys
+                    Color.WHITE, // #FFFFFF crisp spacebar
+                    Color.rgb(15, 23, 42), // #0F172A deep slate ink key text
+                    Color.rgb(71, 85, 105), // #475569 crisp slate hint text
+                    spaceBarText = Color.rgb(100, 116, 139), // #64748B soft slate spacebar text
                     gesture = Color.rgb(124, 58, 237), // #7C3AED violet swipe trail
                     keyboardBackground = backgroundImage
                 )
                 THEME_FLOWLOLO_INDIGO -> DefaultColors(
                     themeStyle,
                     hasBorders,
-                    Color.rgb(139, 92, 246), // #8B5CF6 vibrant violet primary / Enter
-                    Color.rgb(17, 20, 38), // Deep obsidian-indigo OLED background
-                    Color.rgb(34, 38, 66), // Elevated slate-indigo letter keys
-                    Color.rgb(26, 30, 54), // Darker functional keys
-                    Color.rgb(38, 43, 74),
-                    Color.rgb(248, 250, 252), // Crisp snow key text
-                    Color.rgb(167, 139, 250),
-                    gesture = Color.rgb(167, 139, 250),
+                    Color.rgb(124, 58, 237), // #7C3AED vibrant violet Enter / accent
+                    Color.rgb(11, 15, 26), // #0B0F1A Deep Obsidian Dark background
+                    Color.rgb(30, 36, 56), // #1E2438 elevated dark letter keys
+                    Color.rgb(20, 25, 43), // #14192B dark functional keys
+                    Color.rgb(30, 36, 56), // #1E2438 elevated dark spacebar
+                    Color.rgb(248, 250, 252), // #F8FAFC crisp snow key text
+                    Color.rgb(203, 213, 225), // #CBD5E1 high-contrast key hint text
+                    spaceBarText = Color.rgb(148, 163, 184), // #94A3B8 subtle slate spacebar text
+                    gesture = Color.rgb(124, 58, 237), // #7C3AED violet swipe trail
                     keyboardBackground = backgroundImage
                 )
                 THEME_DYNAMIC -> {

@@ -20,6 +20,8 @@ object Links {
     const val BACKGROUND_GESTURE_DATA_WIKI = "$WIKI_URL/Background-Gesture-Data-Gathering"
     const val SWIPE_O_SCOPE = "https://codeberg.org/eclexic/swipe-o-scope"
     const val COMMUNITY_LINKS = "$GITHUB#to-community"
+    const val FLOWLOLO_GITHUB = "https://github.com/rkinfluventamedia/flowlolo"
+    const val FLOWLOLO_LICENSE = "$FLOWLOLO_GITHUB/blob/main/LICENSE"
 }
 
 val combiningRange = 0x300..0x35b

@@ -88,8 +88,9 @@ data class FlowLoLoSettings(
     val quickTourCompleted: Boolean = false,
     val customShortcutIds: String = "brand_outreach,creator_outreach_dm,follow_up,payment_reminder",
 
-    // Business Mode (RK Influventa Media)
-    val rkSignatureEnabled: Boolean = true
+    // Business Mode (RK Influventa Media) & Active AI Template Folder
+    val rkSignatureEnabled: Boolean = true,
+    val activeTemplateFolderId: String? = null
 )
 
 /**
@@ -149,6 +150,7 @@ object FlowLoLoPrefs {
         val TOUR_DONE = booleanPreferencesKey("quick_tour_done")
         val SHORTCUT_IDS = stringPreferencesKey("custom_shortcut_ids")
         val RK_SIG_ENABLED = booleanPreferencesKey("rk_sig_enabled")
+        val ACTIVE_TEMPLATE_FOLDER_ID = stringPreferencesKey("active_template_folder_id")
     }
 
     fun observe(context: Context): Flow<FlowLoLoSettings> {
@@ -261,7 +263,8 @@ object FlowLoLoPrefs {
             heightPreset = parseEnum(p[Keys.HEIGHT_PRESET], KeyboardHeightPreset.entries.toTypedArray(), KeyboardHeightPreset.NORMAL),
             quickTourCompleted = p[Keys.TOUR_DONE] ?: false,
             customShortcutIds = p[Keys.SHORTCUT_IDS] ?: "brand_outreach,creator_outreach_dm,follow_up,payment_reminder",
-            rkSignatureEnabled = p[Keys.RK_SIG_ENABLED] ?: true
+            rkSignatureEnabled = p[Keys.RK_SIG_ENABLED] ?: true,
+            activeTemplateFolderId = p[Keys.ACTIVE_TEMPLATE_FOLDER_ID]?.takeIf { it.isNotBlank() }
         )
     }
 
@@ -313,5 +316,11 @@ object FlowLoLoPrefs {
         mutable[Keys.TOUR_DONE] = s.quickTourCompleted
         mutable[Keys.SHORTCUT_IDS] = s.customShortcutIds
         mutable[Keys.RK_SIG_ENABLED] = s.rkSignatureEnabled
+        val activeFolder = s.activeTemplateFolderId?.trim()?.takeIf { it.isNotEmpty() }
+        if (activeFolder != null) {
+            mutable[Keys.ACTIVE_TEMPLATE_FOLDER_ID] = activeFolder
+        } else {
+            mutable.remove(Keys.ACTIVE_TEMPLATE_FOLDER_ID)
+        }
     }
 }

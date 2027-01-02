@@ -355,3 +355,40 @@
      - `latestCrashReport` used bare `remember {}` without `ON_RESUME` refresh, and `FlowLoLoHomeActivity` showed no crash recovery prompt when a report was saved on disk.
 - **Severity:** Critical
 - **Status:** CODE FIXED (`2.5.3-flowlolo` — Robolectric 8-scenario clipboard crash & inflation tests added in `ClipboardCrashAndEdgeCasesTest.kt`; **NOT TESTED on phone**)
+
+---
+
+## 10. FlowLoLo `v2.6.0-flowlolo` (`versionCode 4900`) — 3-Part Upgrade Resolution Log
+
+### BUG-030: Random App Launches in OEM Launcher Search Bars (`InputView`, `InputLogic`)
+- **Resolved In:** Part 1 (`afe59fb` — CI `53147352334` green)
+- **Root Cause & Fix:** `InputView.onTouchEvent` checked coordinates without mapping frame bounds cleanly and touch edges could pass through/trigger search prematurely; enforced local coordinate checks via `offsetDescendantRectToMyCoords` and guaranteed character key taps never fire `IME_ACTION_SEARCH` / `performEditorAction`. (**NOT TESTED on phone**)
+
+### BUG-031: Keyboard Collapses into Unusable 48dp Top Strip on Voice Toggle (`KeyboardSwitcher`, `LatinIME`)
+- **Resolved In:** Part 1 (`afe59fb` — CI `53147352334` green)
+- **Root Cause & Fix:** Toggling Voice-Only vs Voice+Keyboard left `mainKeyboardView` hidden with stale insets. Enforced mutually exclusive full-height containers (`voicePadContainer` vs `mainKeyboardView`), restored layout + `updateInputViewShown()`, guarded `showWindow(true)` against missing window tokens, and synchronized `onComputeInsets`. (**NOT TESTED on phone**)
+
+### BUG-032: Voice Beeps, Short-Pause Cutoffs, Horizontal Transcript Ellipsis `...`, Backwards Voice Enter (`↵`), & Silent Paste / Duplicate Copy Toast
+- **Resolved In:** Part 1 (`afe59fb` — CI `53147352334` green)
+- **Root Cause & Fix:** Switched Groq/Gemini/Offline STT to continuous 16 kHz mono `AudioRecord` until Stop/Done; wired Rambler tone modes (`Exact`/`Natural`/`Casual`/`Formal`), Hinglish self-correction cleanup, & `vadSensitivity` silence parameters; replaced 2-line ellipsized transcript with scrollable `90-92dp` view (`maxLines = Int.MAX_VALUE`); wired `performEditorAction` vs `"\n"` on Voice Enter; upgraded Paste (`finishComposingText()` + `ClipboardDao` fallback + chunked commit) and suppressed custom `"Content copied"` toast on Android 13+; added reactive `ModelCatalog.installedModelIds` delete state & matched `com.google.android.tts` Male/Female `Voice` binding. (**NOT TESTED on phone**)
+
+### BUG-033: Cramped 3-Col Clipboard Strip Clutter & Stale Emoji/Signature UX
+- **Resolved In:** Part 2 (`17bff7a` — CI `53232502452` green)
+- **Root Cause & Fix:** Upgraded Clipboard Panel to single `44dp` header (`<- Clipboard | All | Pinned | Search | Delete`), 2-column `GridLayoutManager`, `12dp` rounded cards (`8dp` gap), inline Search bar, `GONE` legacy bottom strip, and 50/50 split action modal; upgraded Rich Media Picker (`Emoji | :-) | Art | Stickers | GIF`, `BreakIterator` grapheme/selection delete) and enforced strict `MAX_SIGNATURES = 6`; added `₹` (`€ ¥ £ ₹ $ ¢`) to `$` long-press and currency tables. (**NOT TESTED on phone**)
+
+### BUG-034: Floating Mode Bounds Persistence, One-Handed Handle, Weak Typing Haptics & D-Pad Double Undo
+- **Resolved In:** Part 2 (`17bff7a` — CI `53232502452` green)
+- **Root Cause & Fix:** Added persisted clamped floating `(x, y, w, h)` drag + resize handles, `#3B82F6`/`#2563EB` one-handed overlay with Expand/Flip/Move/Resize/Reset, default keypress sound (`25%`) + `12ms` haptic with DND/ringer guards, `KeyDetector` row-priority snap, subtle comma/period hints, balanced `dpad.json`, and direct `performContextMenuAction(undo/redo)` without firing duplicate `Ctrl+Z`. (**NOT TESTED on phone**)
+
+### BUG-035: White-on-Pale-Lavender Dark Mode Chip Contrast & Home Speed Tile `"8140m / s"` Wrap (`FlowLoLoTheme`, `FlowLoLoHomeTab`, `RunLogRepository`)
+- **Resolved In:** Part 3 (`v2.6.0-flowlolo` — unit-tested in `Part3UiAndModeVerificationTest`)
+- **Root Cause & Fix:** Upgraded `DarkColors`/`LightColors` to Deep Obsidian (`#0B0F1A`/`#13182B`) + Gen-Z Clean Light (`#F8FAFC`/`#FFFFFF`) with `#7C3AED`/`#FFFFFF` active chips and `#1E2438`/`#CBD5E1` (`1.dp #334155` border) dark unselected chips; formatted Speed via `formatSpeedLabel(avgLatencyMs)` (`"8.1s"`, `maxLines = 1, softWrap = false`); added per-item `RunLogRepository.deleteById` and updated Hero/Showcase cards. (**NOT TESTED on phone**)
+
+### BUG-036: Read-Only Hardcoded Templates, Unwanted Share Button, & No Active Folder Context in AI Modes (`RkTemplatesData`, `FlowLoLoTemplatesActivity`, `TranscriptGuards`, `FlowLoLoEngineRuntime`)
+- **Resolved In:** Part 3 (`v2.6.0-flowlolo` — unit-tested in `Part3UiAndModeVerificationTest`)
+- **Root Cause & Fix:** Replaced static `RkTemplatesData` list UI with `TemplatesRepository` persisted custom folders + custom templates CRUD (seeded editable/restorable RK folder), removed `Intent.ACTION_SEND` Share button, added Active AI Mode folder selector syncing `FlowLoLoPrefs.activeTemplateFolderId` + `TemplatesRepository.activeFolderId` + `FlowLoLoHomeTab`, and injected active folder tone & rules into `Fix`, `Translate`, `Ask AI`, `Voice Edit`, and `Voice AI` while leaving `Exact` mode un-rewritten. (**NOT TESTED on phone**)
+
+### BUG-037: Missing Saved Custom OpenAI Presets, Cluttered Help Wall, Exposed GPLv3 Prominent Text, & Studio/Dictionary Spacing (`SecurePrefs`, `FlowLoLoSettingsTab`, `FlowLoLoHelpAndStudioTab`, `AboutScreen`, `PersonalDictionaryScreen`)
+- **Resolved In:** Part 3 (`v2.6.0-flowlolo` — unit-tested in `Part3UiAndModeVerificationTest`)
+- **Root Cause & Fix:** Split Section 4 into `Cloud Keys` | `Custom OpenAI API` with encrypted `SavedCustomPreset` CRUD + `Test Connection` latency/HTTP diagnostics; converted Help lists to collapsible accordions; tucked GPLv3 & HeliBoard notice inside `"Open Source Licenses"` under `"About FlowLoLo"`; added `FLOWLOLO_GITHUB`/`FLOWLOLO_LICENSE` while preserving upstream `Links.*` (`XLinkTest` intact); refined Paper Studio & Personal Dictionary spacing. (**NOT TESTED on phone**)
+

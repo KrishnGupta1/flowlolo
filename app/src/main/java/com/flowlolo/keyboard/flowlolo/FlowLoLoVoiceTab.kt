@@ -83,6 +83,7 @@ fun FlowLoLoVoiceTab(
     val deviceRamMb = remember { ModelCatalog.deviceRamMb(context) }
     val storageMb = remember(installedIds, refreshTick) { ModelCatalog.totalStorageUsedBytes(context) / 1_048_576L }
     val effectiveSpeech = remember(settings, installedIds, refreshTick) { runtime.resolveEffectiveSpeechProvider(settings) }
+    val isDark = isDarkUiSurface()
 
     Column(
         modifier = Modifier
@@ -100,7 +101,12 @@ fun FlowLoLoVoiceTab(
                 .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f), RoundedCornerShape(18.dp))
         ) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Active Voice Path: ${effectiveSpeech.label}", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                Text(
+                    "Active Voice Path: ${effectiveSpeech.label}",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
                 Text(
                     "Voice works out-of-the-box via Android System Speech, or download any Offline Whisper/Piper pack below for airplane-mode speed with zero internet.",
                     fontSize = 11.sp,
@@ -308,13 +314,29 @@ fun FlowLoLoVoiceTab(
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.EditNote, contentDescription = null, modifier = Modifier.size(32.dp), tint = MaterialTheme.colorScheme.primary)
+                Icon(
+                    Icons.Rounded.EditNote,
+                    contentDescription = null,
+                    modifier = Modifier.size(32.dp),
+                    tint = MaterialTheme.colorScheme.onSecondaryContainer
+                )
                 Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Paper Note Studio", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                    Text("Speak long notes, Hindi/English letters, and scripts in a distraction-free pad.", fontSize = 11.sp)
+                    Text(
+                        "Paper Note Studio",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                    )
+                    Text(
+                        "Speak long notes, Hindi/English letters, and scripts in a distraction-free pad.",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
+                    )
                 }
-                Button(onClick = onOpenPaperStudio) { Text("Open", fontSize = 12.sp) }
+                Button(onClick = onOpenPaperStudio) {
+                    Text("Open", fontSize = 12.sp, maxLines = 1, softWrap = false)
+                }
             }
         }
 
@@ -348,10 +370,15 @@ fun FlowLoLoVoiceTab(
                 vocabData.boostWords.forEach { word ->
                     Text(
                         text = "$word  ×",
+                        color = chipTextColor(selected = false, isDark = isDark),
                         fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier
                             .clip(RoundedCornerShape(10.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                            .background(chipContainerColor(selected = false, isDark = isDark))
+                            .border(1.dp, chipBorderColor(selected = false, isDark = isDark), RoundedCornerShape(10.dp))
                             .clickable { runtime.vocabStore.removeBoostWord(word) }
                             .padding(horizontal = 9.dp, vertical = 5.dp)
                     )
@@ -505,20 +532,36 @@ private fun <T> ChipRow(
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         items.forEach { item ->
-            val active = item == selected
-            Text(
-                text = labelOf(item),
-                color = if (active) Color.White else MaterialTheme.colorScheme.onSurface,
-                fontSize = 12.sp,
-                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant)
-                    .clickable { onSelect(item) }
-                    .padding(horizontal = 12.dp, vertical = 7.dp)
+            TogglePill(
+                label = labelOf(item),
+                selected = item == selected,
+                onClick = { onSelect(item) }
             )
         }
     }
+}
+
+@Composable
+private fun TogglePill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val isDark = isDarkUiSurface()
+    Text(
+        text = label,
+        color = chipTextColor(selected, isDark),
+        fontSize = 12.sp,
+        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+        maxLines = 1,
+        softWrap = false,
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(chipContainerColor(selected, isDark))
+            .border(1.dp, chipBorderColor(selected, isDark), RoundedCornerShape(10.dp))
+            .clickable { onClick() }
+            .padding(horizontal = 12.dp, vertical = 7.dp)
+    )
 }
 
 @Composable

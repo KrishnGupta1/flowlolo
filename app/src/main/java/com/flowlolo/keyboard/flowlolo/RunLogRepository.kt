@@ -73,6 +73,23 @@ class RunLogRepository(context: Context) {
         }
     }
 
+    fun deleteById(id: String) {
+        if (!UserManagerCompat.isUserUnlocked(appContext)) return
+        if (id.isBlank()) return
+        synchronized(lock) {
+            val current = _entries.value
+            val updated = current.filterNot { it.id == id }
+            if (updated.size == current.size) return
+            _entries.value = updated
+            val file = storageFile() ?: return
+            if (updated.isEmpty()) {
+                runCatching { file.delete() }
+            } else {
+                runCatching { file.writeText(json.encodeToString(updated)) }
+            }
+        }
+    }
+
     fun clearAll() {
         if (!UserManagerCompat.isUserUnlocked(appContext)) return
         synchronized(lock) {

@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -577,10 +578,10 @@ fun UpgradedEmojiDrawer(
                         modifier = Modifier
                             .height(30.dp)
                             .clip(RoundedCornerShape(15.dp))
-                            .background(if (isSelected) accent else fieldBg)
+                            .background(chipContainerColor(isSelected, isDarkSurface))
                             .border(
                                 width = 1.dp,
-                                color = if (isSelected) accent else borderColor,
+                                color = chipBorderColor(isSelected, isDarkSurface),
                                 shape = RoundedCornerShape(15.dp)
                             )
                             .clickable { selectedTab = tab }
@@ -591,7 +592,7 @@ fun UpgradedEmojiDrawer(
                             text = tab.label,
                             fontSize = 11.sp,
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                            color = if (isSelected) Color.White else fgColor,
+                            color = chipTextColor(isSelected, isDarkSurface),
                             maxLines = 1,
                             softWrap = false
                         )
@@ -603,10 +604,10 @@ fun UpgradedEmojiDrawer(
                 modifier = Modifier
                     .size(32.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(if (searchOpen) accent else fieldBg)
+                    .background(chipContainerColor(searchOpen, isDarkSurface))
                     .border(
-                        width = 0.75.dp,
-                        color = if (searchOpen) accent else borderColor,
+                        width = 1.dp,
+                        color = chipBorderColor(searchOpen, isDarkSurface),
                         shape = RoundedCornerShape(10.dp)
                     )
                     .clickable {
@@ -627,7 +628,7 @@ fun UpgradedEmojiDrawer(
                 Icon(
                     imageVector = Icons.Rounded.Search,
                     contentDescription = "Search Media",
-                    tint = if (searchOpen) Color.White else fgColor,
+                    tint = chipTextColor(searchOpen, isDarkSurface),
                     modifier = Modifier.size(16.dp)
                 )
             }
@@ -695,8 +696,8 @@ fun UpgradedEmojiDrawer(
                 if (isCapturingTyping) {
                     SearchActionChip(
                         label = "Browse",
-                        bgColor = accent.copy(alpha = 0.14f),
-                        textColor = accent,
+                        bgColor = chipContainerColor(true, isDarkSurface),
+                        textColor = chipTextColor(true, isDarkSurface),
                         onClick = {
                             onToggleCapture(false)
                             if (query.isBlank()) {
@@ -733,9 +734,9 @@ fun UpgradedEmojiDrawer(
                         Spacer(Modifier.height(6.dp))
                         SearchActionChip(
                             label = "Clear filter",
-                            bgColor = fieldBg,
-                            textColor = fgColor,
-                            borderColor = borderColor,
+                            bgColor = chipContainerColor(false, isDarkSurface),
+                            textColor = chipTextColor(false, isDarkSurface),
+                            borderColor = chipBorderColor(false, isDarkSurface),
                             onClick = onClearQuery
                         )
                     }
@@ -848,9 +849,9 @@ fun UpgradedEmojiDrawer(
                                 Spacer(Modifier.height(6.dp))
                                 SearchActionChip(
                                     label = "Browse Smileys 😀",
-                                    bgColor = fieldBg,
-                                    textColor = fgColor,
-                                    borderColor = borderColor,
+                                    bgColor = chipContainerColor(false, isDarkSurface),
+                                    textColor = chipTextColor(false, isDarkSurface),
+                                    borderColor = chipBorderColor(false, isDarkSurface),
                                     onClick = { selectedEmojiCat = EmojiCategoryTab.SMILEYS }
                                 )
                             }
@@ -1320,13 +1321,10 @@ private fun SubCategoryPill(
         modifier = Modifier
             .height(28.dp)
             .clip(RoundedCornerShape(14.dp))
-            .background(
-                if (selected) accent.copy(alpha = if (isDarkSurface) 0.28f else 0.14f)
-                else fieldBg
-            )
+            .background(chipContainerColor(selected, isDarkSurface))
             .border(
-                width = if (selected) 1.dp else 0.75.dp,
-                color = if (selected) accent else borderColor,
+                width = 1.dp,
+                color = chipBorderColor(selected, isDarkSurface),
                 shape = RoundedCornerShape(14.dp)
             )
             .clickable { onClick() }
@@ -1337,7 +1335,7 @@ private fun SubCategoryPill(
             text = label,
             fontSize = 11.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            color = if (selected) (if (isDarkSurface) Color(0xFFD8B4FE) else accent) else fgColor,
+            color = chipTextColor(selected, isDarkSurface),
             maxLines = 1,
             softWrap = false
         )
@@ -1361,6 +1359,7 @@ fun CompactOfflineModelRow(
     onCancel: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val isDark = isDarkUiSurface()
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = if (isSelected && installed) {
@@ -1407,14 +1406,14 @@ fun CompactOfflineModelRow(
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(6.dp))
-                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
+                                    .background(MaterialTheme.colorScheme.primaryContainer)
                                     .padding(horizontal = 6.dp, vertical = 1.dp)
                             ) {
                                 Text(
                                     text = "Recommended",
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.primary,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
                                     maxLines = 1,
                                     softWrap = false
                                 )
@@ -1439,12 +1438,13 @@ fun CompactOfflineModelRow(
                             text = "${progressPercent ?: 0}%",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.primary
+                            color = if (isDark) Color(0xFFC4B5FD) else MaterialTheme.colorScheme.primary
                         )
                         SearchActionChip(
                             label = "Pause",
-                            bgColor = MaterialTheme.colorScheme.surfaceVariant,
-                            textColor = MaterialTheme.colorScheme.onSurface,
+                            bgColor = chipContainerColor(false, isDark),
+                            textColor = chipTextColor(false, isDark),
+                            borderColor = chipBorderColor(false, isDark),
                             onClick = onCancel
                         )
                     }
@@ -1455,7 +1455,8 @@ fun CompactOfflineModelRow(
                     ) {
                         Surface(
                             shape = RoundedCornerShape(16.dp),
-                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondaryContainer,
+                            color = chipContainerColor(isSelected, isDark),
+                            border = BorderStroke(1.dp, chipBorderColor(isSelected, isDark)),
                             modifier = Modifier
                                 .heightIn(min = 38.dp)
                                 .clickable(enabled = !isSelected || onDeactivate != null) {
@@ -1471,7 +1472,7 @@ fun CompactOfflineModelRow(
                                     Icon(
                                         imageVector = Icons.Rounded.Check,
                                         contentDescription = "Tap to pause active pack",
-                                        tint = Color.White,
+                                        tint = chipTextColor(true, isDark),
                                         modifier = Modifier.size(13.dp)
                                     )
                                 }
@@ -1479,7 +1480,7 @@ fun CompactOfflineModelRow(
                                     text = if (isSelected) "Active" else "Use",
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSecondaryContainer,
+                                    color = chipTextColor(isSelected, isDark),
                                     maxLines = 1,
                                     softWrap = false
                                 )

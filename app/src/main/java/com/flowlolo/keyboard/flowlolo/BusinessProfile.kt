@@ -88,4 +88,7 @@ object RkTemplates {
         val lower = spoken.lowercase()
         return TRIGGERS.entries.firstOrNull { lower.contains(it.key) }?.value
     }
+
+    fun triggerPhraseForId(templateId: String): String? =
+        TRIGGERS.entries.firstOrNull { it.value == templateId }?.key
 }

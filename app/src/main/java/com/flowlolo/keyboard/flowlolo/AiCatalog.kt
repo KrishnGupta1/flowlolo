@@ -82,10 +82,50 @@ object AiCatalog {
         ModelOption("Puck", "Puck (Conversational Male)", "GEMINI 3.8", "Friendly everyday male speaker.")
     )
 
-    data class CustomPreset(val name: String, val endpoint: String, val model: String, val notes: String)
+    data class CustomPreset(
+        val name: String,
+        val endpoint: String,
+        val model: String,
+        val notes: String,
+        val defaultHeader: String = ""
+    )
+
     val CUSTOM_PRESETS = listOf(
-        CustomPreset("Groq OpenAI URL", "https://api.groq.com/openai/v1", "openai/gpt-oss-20b", "OpenAI-compatible Groq endpoint"),
-        CustomPreset("Sarvam AI (Indic)", "https://api.sarvam.ai/v1", "sarvam-m", "Indian languages & Hinglish API"),
-        CustomPreset("Local Ollama / LM Studio", "http://127.0.0.1:11434/v1", "gemma4:latest", "Local on-LAN / on-device OpenAI API")
+        CustomPreset(
+            name = "Groq OpenAI",
+            endpoint = "https://api.groq.com/openai/v1",
+            model = "openai/gpt-oss-20b",
+            notes = "OpenAI-compatible ultra-fast Groq endpoint"
+        ),
+        CustomPreset(
+            name = "Sarvam AI (Indic)",
+            endpoint = "https://api.sarvam.ai/v1",
+            model = "sarvam-m",
+            notes = "Indian languages & Hinglish API"
+        ),
+        CustomPreset(
+            name = "Together AI",
+            endpoint = "https://api.together.xyz/v1",
+            model = "Qwen/Qwen2.5-72B-Instruct-Turbo",
+            notes = "OpenAI-compatible open-weights cloud inference"
+        ),
+        CustomPreset(
+            name = "OpenAI Official",
+            endpoint = "https://api.openai.com/v1",
+            model = "gpt-4o-mini",
+            notes = "Official OpenAI chat & Whisper endpoint"
+        ),
+        CustomPreset(
+            name = "OpenRouter API",
+            endpoint = "https://openrouter.ai/api/v1",
+            model = "openrouter/free",
+            notes = "Unified OpenAI-compatible free & pro model router"
+        ),
+        CustomPreset(
+            name = "Local Ollama / LM Studio",
+            endpoint = "http://127.0.0.1:11434/v1",
+            model = "gemma4:latest",
+            notes = "Local on-LAN / on-device OpenAI API"
+        )
     )
 }

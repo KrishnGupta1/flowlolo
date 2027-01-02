@@ -14,8 +14,10 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -31,21 +33,27 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.FolderSpecial
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -63,6 +71,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -71,6 +81,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -87,6 +98,7 @@ import com.flowlolo.keyboard.latin.settings.createPrefKeyForBooleanSettings
 import com.flowlolo.keyboard.latin.utils.prefs
 import com.flowlolo.keyboard.settings.SettingsActivity
 import kotlinx.coroutines.launch
+import java.net.URI
 
 @Composable
 fun FlowLoLoSettingsTab(
@@ -102,6 +114,7 @@ fun FlowLoLoSettingsTab(
     var refreshingModels by remember { mutableStateOf(false) }
     var privacyExpanded by remember { mutableStateOf(false) }
     var clipboardVaultExpanded by remember { mutableStateOf(false) }
+    var wipeTick by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(Unit) {
         if (liveCatalog.lastRefreshedMs == 0L) {
@@ -390,60 +403,144 @@ fun FlowLoLoSettingsTab(
         // 4) API Keys & Custom Endpoints (Keystore AES-256 Encrypted)
         SettingsCard(
             title = "4 · API Keys & Custom Servers",
-            subtitle = "Stored locally with Android Keystore encryption"
+            subtitle = "AES-256 Android Keystore encrypted · zero cloud telemetry"
         ) {
-            ApiKeyCard(
-                title = "Groq API Key (Free Ultra-Fast Whisper + GPT-OSS)",
-                providerId = SecurePrefs.PROVIDER_GROQ,
-                portalUrl = FlowLoLoConfig.GROQ_CONSOLE_URL,
-                hint = "gsk_...",
-                securePrefs = secure
-            ) { key ->
-                val res = OpenAiCompatClient.testEndpoint(
-                    baseUrl = "https://api.groq.com/openai/v1",
-                    apiKey = key,
-                    model = settings.groqLlmModel
+            var selectedKeyTab by remember {
+                mutableIntStateOf(
+                    if (
+                        settings.speechProvider == FlowLoLoConfig.SpeechProvider.CUSTOM_OPENAI ||
+                        settings.llmProvider == FlowLoLoConfig.LlmProvider.CUSTOM_OPENAI
+                    ) 1 else 0
                 )
-                if (res is EngineResult.Success) {
-                    LiveModelRegistry.refreshAll(key, secure.getApiKey(SecurePrefs.PROVIDER_GEMINI), secure.getApiKey(SecurePrefs.PROVIDER_OPENROUTER))
+            }
+            val isDark = isDarkSettingsSurface()
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (isDark) Color(0xFF0E1322) else Color(0xFFF1F5F9))
+                    .border(
+                        1.dp,
+                        if (isDark) Color(0xFF334155) else Color(0xFFCBD5E1),
+                        RoundedCornerShape(12.dp)
+                    )
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                listOf("Cloud Keys", "Custom OpenAI API").forEachIndexed { idx, tabLabel ->
+                    val selected = selectedKeyTab == idx
+                    Surface(
+                        onClick = { selectedKeyTab = idx },
+                        shape = RoundedCornerShape(9.dp),
+                        color = settingsChipContainerColor(selected, isDark),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 40.dp)
+                            .then(
+                                if (selected) Modifier
+                                else Modifier.border(
+                                    1.dp,
+                                    settingsChipBorderColor(false, isDark),
+                                    RoundedCornerShape(9.dp)
+                                )
+                            )
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                text = tabLabel,
+                                color = settingsChipTextColor(selected, isDark),
+                                fontSize = 12.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                 }
-                res
             }
 
-            ApiKeyCard(
-                title = "OpenRouter Key (Access Free Gemma 4 & Nemotron)",
-                providerId = SecurePrefs.PROVIDER_OPENROUTER,
-                portalUrl = FlowLoLoConfig.OPENROUTER_KEYS_URL,
-                hint = "sk-or-v1-...",
-                securePrefs = secure
-            ) { key ->
-                val res = OpenAiCompatClient.testEndpoint(
-                    baseUrl = "https://openrouter.ai/api/v1",
-                    apiKey = key,
-                    model = settings.openRouterModel,
-                    extraHeaders = mapOf("HTTP-Referer" to FlowLoLoConfig.APP_REFERER_URL, "X-Title" to "FlowLoLo")
-                )
-                if (res is EngineResult.Success) {
-                    LiveModelRegistry.refreshAll(secure.getApiKey(SecurePrefs.PROVIDER_GROQ), secure.getApiKey(SecurePrefs.PROVIDER_GEMINI), key)
-                }
-                res
-            }
+            if (selectedKeyTab == 0) {
+                key(wipeTick) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        ApiKeyCard(
+                            title = "Groq API Key (Free Ultra-Fast Whisper + GPT-OSS)",
+                            providerId = SecurePrefs.PROVIDER_GROQ,
+                            portalUrl = FlowLoLoConfig.GROQ_CONSOLE_URL,
+                            hint = "gsk_...",
+                            securePrefs = secure
+                        ) { key ->
+                            val res = OpenAiCompatClient.testEndpoint(
+                                baseUrl = "https://api.groq.com/openai/v1",
+                                apiKey = key,
+                                model = settings.groqLlmModel
+                            )
+                            if (res is EngineResult.Success) {
+                                LiveModelRegistry.refreshAll(
+                                    key,
+                                    secure.getApiKey(SecurePrefs.PROVIDER_GEMINI),
+                                    secure.getApiKey(SecurePrefs.PROVIDER_OPENROUTER)
+                                )
+                            }
+                            res
+                        }
 
-            ApiKeyCard(
-                title = "Google AI Studio Key (Gemini Live & Transcribe)",
-                providerId = SecurePrefs.PROVIDER_GEMINI,
-                portalUrl = FlowLoLoConfig.GEMINI_KEYS_URL,
-                hint = "AIza...",
-                securePrefs = secure
-            ) { key ->
-                val res = GeminiRestClient.testConnection(apiKey = key, model = settings.geminiModel)
-                if (res is EngineResult.Success) {
-                    LiveModelRegistry.refreshAll(secure.getApiKey(SecurePrefs.PROVIDER_GROQ), key, secure.getApiKey(SecurePrefs.PROVIDER_OPENROUTER))
-                }
-                res
-            }
+                        ApiKeyCard(
+                            title = "OpenRouter Key (Access Free Gemma 4 & Nemotron)",
+                            providerId = SecurePrefs.PROVIDER_OPENROUTER,
+                            portalUrl = FlowLoLoConfig.OPENROUTER_KEYS_URL,
+                            hint = "sk-or-v1-...",
+                            securePrefs = secure
+                        ) { key ->
+                            val res = OpenAiCompatClient.testEndpoint(
+                                baseUrl = "https://openrouter.ai/api/v1",
+                                apiKey = key,
+                                model = settings.openRouterModel,
+                                extraHeaders = mapOf(
+                                    "HTTP-Referer" to FlowLoLoConfig.APP_REFERER_URL,
+                                    "X-Title" to "FlowLoLo"
+                                )
+                            )
+                            if (res is EngineResult.Success) {
+                                LiveModelRegistry.refreshAll(
+                                    secure.getApiKey(SecurePrefs.PROVIDER_GROQ),
+                                    secure.getApiKey(SecurePrefs.PROVIDER_GEMINI),
+                                    key
+                                )
+                            }
+                            res
+                        }
 
-            CustomEndpointCard(secure)
+                        ApiKeyCard(
+                            title = "Google AI Studio Key (Gemini Live & Transcribe)",
+                            providerId = SecurePrefs.PROVIDER_GEMINI,
+                            portalUrl = FlowLoLoConfig.GEMINI_KEYS_URL,
+                            hint = "AIza...",
+                            securePrefs = secure
+                        ) { key ->
+                            val res = GeminiRestClient.testConnection(
+                                apiKey = key,
+                                model = settings.geminiModel
+                            )
+                            if (res is EngineResult.Success) {
+                                LiveModelRegistry.refreshAll(
+                                    secure.getApiKey(SecurePrefs.PROVIDER_GROQ),
+                                    key,
+                                    secure.getApiKey(SecurePrefs.PROVIDER_OPENROUTER)
+                                )
+                            }
+                            res
+                        }
+                    }
+                }
+            } else {
+                key(wipeTick) {
+                    CustomEndpointCard(securePrefs = secure)
+                }
+            }
         }
 
         // 5) Keyboard Theme, Height & System Layouts
@@ -662,6 +759,34 @@ fun FlowLoLoSettingsTab(
             }
         }
 
+        // Templates & Active AI Mode shortcut
+        SettingsCard(
+            title = "Templates & Active AI Mode",
+            subtitle = "Custom folders, voice triggers & active AI style across Fix, Translate & Voice"
+        ) {
+            FilledTonalButton(
+                onClick = {
+                    runCatching {
+                        context.startActivity(Intent(context, FlowLoLoTemplatesActivity::class.java))
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+            ) {
+                Icon(Icons.Rounded.FolderSpecial, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "Templates & Active AI Mode",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
         // 6) Network Controls & Strictly READ-ONLY Privacy Policy
         SettingsCard(
             title = "6 · Privacy, Offline & Safety",
@@ -769,6 +894,7 @@ fun FlowLoLoSettingsTab(
                     secure.clearAll()
                     runtime.runLogRepo.clearAll()
                     runtime.cooldowns.clearAll()
+                    wipeTick++
                     Toast.makeText(context, "All saved API keys and local dictation history wiped.", Toast.LENGTH_SHORT).show()
                 },
                 modifier = Modifier.fillMaxWidth()
@@ -783,6 +909,27 @@ fun FlowLoLoSettingsTab(
     }
 }
 
+@Composable
+private fun isDarkSettingsSurface(): Boolean = MaterialTheme.colorScheme.background.luminance() < 0.5f
+
+private fun settingsChipContainerColor(selected: Boolean, isDark: Boolean): Color = when {
+    selected -> Color(0xFF7C3AED)
+    isDark -> Color(0xFF1E2438)
+    else -> Color(0xFFEEF2F6)
+}
+
+private fun settingsChipTextColor(selected: Boolean, isDark: Boolean): Color = when {
+    selected -> Color(0xFFFFFFFF)
+    isDark -> Color(0xFFCBD5E1)
+    else -> Color(0xFF334155)
+}
+
+private fun settingsChipBorderColor(selected: Boolean, isDark: Boolean): Color = when {
+    selected -> Color.Transparent
+    isDark -> Color(0xFF334155)
+    else -> Color(0xFFCBD5E1)
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ModelDropdownSelector(
@@ -793,6 +940,7 @@ private fun ModelDropdownSelector(
 ) {
     var expanded by remember { mutableStateOf(false) }
     val currentOption = options.firstOrNull { it.id == selectedId }
+    val isDark = isDarkSettingsSurface()
 
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(title, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
@@ -834,7 +982,7 @@ private fun ModelDropdownSelector(
                         currentOption.badge,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
                         maxLines = 1,
                         softWrap = false,
                         modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
@@ -892,7 +1040,7 @@ private fun ModelDropdownSelector(
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = if (isPicked) {
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
+                                Color(0xFF7C3AED).copy(alpha = if (isDark) 0.22f else 0.10f)
                             } else {
                                 MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
                             },
@@ -900,8 +1048,8 @@ private fun ModelDropdownSelector(
                                 .fillMaxWidth()
                                 .heightIn(min = 56.dp)
                                 .border(
-                                    width = if (isPicked) 1.25.dp else 0.75.dp,
-                                    color = if (isPicked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                                    width = if (isPicked) 1.25.dp else 1.dp,
+                                    color = if (isPicked) Color(0xFF7C3AED) else MaterialTheme.colorScheme.outlineVariant,
                                     shape = RoundedCornerShape(14.dp)
                                 )
                                 .clickable {
@@ -920,7 +1068,7 @@ private fun ModelDropdownSelector(
                                     Icon(
                                         Icons.Rounded.Check,
                                         contentDescription = "Selected",
-                                        tint = MaterialTheme.colorScheme.primary,
+                                        tint = if (isDark) Color(0xFFC4B5FD) else Color(0xFF7C3AED),
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
@@ -946,21 +1094,18 @@ private fun ModelDropdownSelector(
                                 }
                                 Surface(
                                     shape = RoundedCornerShape(8.dp),
-                                    color = if (isPicked) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.secondaryContainer
-                                    }
+                                    color = settingsChipContainerColor(isPicked, isDark),
+                                    modifier = if (isPicked) Modifier else Modifier.border(
+                                        1.dp,
+                                        settingsChipBorderColor(false, isDark),
+                                        RoundedCornerShape(8.dp)
+                                    )
                                 ) {
                                     Text(
                                         opt.badge,
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = if (isPicked) {
-                                            MaterialTheme.colorScheme.onPrimary
-                                        } else {
-                                            MaterialTheme.colorScheme.onSecondaryContainer
-                                        },
+                                        color = settingsChipTextColor(isPicked, isDark),
                                         maxLines = 1,
                                         softWrap = false,
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
@@ -994,17 +1139,35 @@ private fun SettingsCard(title: String, subtitle: String, content: @Composable (
 
 @Composable
 private fun SettingChoiceChip(label: String, selected: Boolean, onClick: () -> Unit) {
-    Text(
-        text = label,
-        color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
-        fontSize = 12.sp,
-        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+    val isDark = isDarkSettingsSurface()
+    val containerColor = settingsChipContainerColor(selected, isDark)
+    val textColor = settingsChipTextColor(selected, isDark)
+    val borderColor = settingsChipBorderColor(selected, isDark)
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(10.dp),
+        color = containerColor,
         modifier = Modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant)
-            .clickable { onClick() }
-            .padding(horizontal = 12.dp, vertical = 7.dp)
-    )
+            .heightIn(min = 38.dp)
+            .then(
+                if (selected) Modifier
+                else Modifier.border(1.dp, borderColor, RoundedCornerShape(10.dp))
+            )
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+        ) {
+            Text(
+                text = label,
+                color = textColor,
+                fontSize = 12.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+    }
 }
 
 @Composable
@@ -1029,20 +1192,23 @@ private fun ApiKeyCard(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val isDark = isDarkSettingsSurface()
     var keyVal by remember { mutableStateOf(securePrefs.getApiKey(providerId).orEmpty()) }
     var visible by remember { mutableStateOf(false) }
     var statusText by remember { mutableStateOf<String?>(null) }
+    var statusOk by remember { mutableStateOf<Boolean?>(null) }
     var testing by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-            .padding(10.dp),
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (isDark) 0.55f else 0.50f))
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
+            .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text(title, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+        Text(title, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
         OutlinedTextField(
             value = keyVal,
             onValueChange = {
@@ -1054,44 +1220,437 @@ private fun ApiKeyCard(
             visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
             trailingIcon = {
                 IconButton(onClick = { visible = !visible }) {
-                    Icon(if (visible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, contentDescription = "Toggle key visibility")
+                    Icon(
+                        if (visible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                        contentDescription = "Toggle key visibility"
+                    )
                 }
             },
             modifier = Modifier.fillMaxWidth()
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedButton(onClick = {
-                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(portalUrl))) }
-            }) {
+            OutlinedButton(
+                onClick = {
+                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(portalUrl))) }
+                },
+                modifier = Modifier.heightIn(min = 42.dp)
+            ) {
                 Icon(Icons.Rounded.OpenInBrowser, contentDescription = null, modifier = Modifier.size(15.dp))
                 Spacer(Modifier.width(4.dp))
-                Text("Get Free Key", fontSize = 11.sp)
+                Text("Get Free Key", fontSize = 11.sp, maxLines = 1, softWrap = false)
             }
             Button(
                 enabled = !testing && keyVal.isNotBlank(),
                 onClick = {
                     testing = true
-                    statusText = "Testing..."
+                    statusText = null
+                    statusOk = null
                     scope.launch {
-                        statusText = when (val res = onTest(keyVal.trim())) {
-                            is EngineResult.Success -> "Connected ✓ (${res.value} ms)"
-                            is EngineResult.Failure -> "Failed: ${res.message}"
-                            EngineResult.NotConfigured -> "Enter API key first"
-                            EngineResult.OfflineOnly -> "Strict Offline mode is active"
+                        when (val res = onTest(keyVal.trim())) {
+                            is EngineResult.Success -> {
+                                statusOk = true
+                                statusText = "Connected · ${res.value} ms"
+                            }
+                            is EngineResult.Failure -> {
+                                statusOk = false
+                                statusText = "Failed: ${res.message}"
+                            }
+                            EngineResult.NotConfigured -> {
+                                statusOk = false
+                                statusText = "Enter API key first"
+                            }
+                            EngineResult.OfflineOnly -> {
+                                statusOk = false
+                                statusText = "Strict Offline mode is active"
+                            }
                         }
                         testing = false
                     }
-                }
+                },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color(0xFF7C3AED),
+                    contentColor = Color.White
+                ),
+                modifier = Modifier.heightIn(min = 42.dp)
             ) {
-                Text(if (testing) "..." else "Test Key", fontSize = 11.sp)
+                if (testing) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(14.dp),
+                        strokeWidth = 2.dp,
+                        color = Color.White
+                    )
+                    Spacer(Modifier.width(6.dp))
+                }
+                Text(if (testing) "Testing..." else "Test Key", fontSize = 11.sp, maxLines = 1, softWrap = false)
             }
-            statusText?.let {
+        }
+        statusText?.let { msg ->
+            StatusResultBanner(message = msg, isSuccess = statusOk == true, isDark = isDark)
+        }
+    }
+}
+
+@Composable
+private fun CustomEndpointCard(securePrefs: SecurePrefs) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val isDark = isDarkSettingsSurface()
+
+    var savedPresets by remember { mutableStateOf(securePrefs.listCustomEndpointPresets()) }
+    var activePresetId by remember { mutableStateOf<String?>(null) }
+    var providerName by remember { mutableStateOf(securePrefs.getProviderName(SecurePrefs.PROVIDER_CUSTOM_LLM).orEmpty()) }
+    var baseUrl by remember { mutableStateOf(securePrefs.getEndpoint(SecurePrefs.PROVIDER_CUSTOM_LLM).orEmpty()) }
+    var apiKey by remember { mutableStateOf(securePrefs.getApiKey(SecurePrefs.PROVIDER_CUSTOM_LLM).orEmpty()) }
+    var apiKeyVisible by remember { mutableStateOf(false) }
+    var model by remember { mutableStateOf(securePrefs.getModel(SecurePrefs.PROVIDER_CUSTOM_LLM).orEmpty()) }
+    var headerLine by remember { mutableStateOf(securePrefs.getCustomHeader(SecurePrefs.PROVIDER_CUSTOM_LLM).orEmpty()) }
+    var testing by remember { mutableStateOf(false) }
+    var statusOk by remember { mutableStateOf<Boolean?>(null) }
+    var statusMessage by remember { mutableStateOf<String?>(null) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (isDark) 0.55f else 0.50f))
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                "Quick OpenAI-Compatible Presets",
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                AiCatalog.CUSTOM_PRESETS.forEach { preset ->
+                    val isBuiltInSelected = activePresetId == null &&
+                        baseUrl.trim().equals(preset.endpoint, ignoreCase = true) &&
+                        (providerName.isBlank() || providerName.trim().equals(preset.name, ignoreCase = true))
+                    SettingChoiceChip(preset.name, isBuiltInSelected) {
+                        activePresetId = null
+                        providerName = preset.name
+                        baseUrl = preset.endpoint
+                        model = preset.model
+                        if (preset.defaultHeader.isNotBlank()) {
+                            headerLine = preset.defaultHeader
+                        }
+                        securePrefs.putProviderName(SecurePrefs.PROVIDER_CUSTOM_LLM, preset.name)
+                        securePrefs.putProviderName(SecurePrefs.PROVIDER_CUSTOM_STT, preset.name)
+                        securePrefs.putEndpoint(SecurePrefs.PROVIDER_CUSTOM_LLM, preset.endpoint)
+                        securePrefs.putEndpoint(SecurePrefs.PROVIDER_CUSTOM_STT, preset.endpoint)
+                        securePrefs.putModel(SecurePrefs.PROVIDER_CUSTOM_LLM, preset.model)
+                        securePrefs.putModel(SecurePrefs.PROVIDER_CUSTOM_STT, preset.model)
+                        statusMessage = null
+                        statusOk = null
+                    }
+                }
+            }
+        }
+
+        if (savedPresets.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    it,
-                    fontSize = 11.sp,
-                    color = if (it.startsWith("Connected")) Color(0xFF16A34A) else MaterialTheme.colorScheme.error,
-                    modifier = Modifier.weight(1f),
-                    maxLines = 2
+                    "Saved Custom Presets (${savedPresets.size})",
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    savedPresets.forEach { saved ->
+                        val isSavedSelected = activePresetId == saved.id || (
+                            activePresetId == null &&
+                                baseUrl.trim() == saved.baseUrl &&
+                                providerName.trim() == saved.name &&
+                                model.trim() == saved.model
+                            )
+                        SavedPresetChip(
+                            name = saved.name,
+                            selected = isSavedSelected,
+                            isDark = isDark,
+                            onSelect = {
+                                activePresetId = saved.id
+                                providerName = saved.name
+                                baseUrl = saved.baseUrl
+                                apiKey = saved.apiKey
+                                model = saved.model
+                                headerLine = saved.headerLine
+                                securePrefs.applyCustomEndpointPreset(saved)
+                                statusMessage = null
+                                statusOk = null
+                            },
+                            onDelete = {
+                                securePrefs.deleteCustomEndpointPreset(saved.id)
+                                savedPresets = securePrefs.listCustomEndpointPresets()
+                                if (activePresetId == saved.id) {
+                                    activePresetId = null
+                                }
+                                Toast.makeText(context, "Deleted preset \"${saved.name}\"", Toast.LENGTH_SHORT).show()
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        OutlinedTextField(
+            value = providerName,
+            onValueChange = { next ->
+                val currentSaved = savedPresets.firstOrNull { it.id == activePresetId }
+                if (currentSaved != null && next.trim() != currentSaved.name) {
+                    activePresetId = null
+                }
+                providerName = next
+                securePrefs.putProviderName(SecurePrefs.PROVIDER_CUSTOM_LLM, next)
+                securePrefs.putProviderName(SecurePrefs.PROVIDER_CUSTOM_STT, next)
+            },
+            label = { Text("Provider Name") },
+            placeholder = { Text("e.g. My Groq, Sarvam Indic, Local Ollama") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        OutlinedTextField(
+            value = baseUrl,
+            onValueChange = { next ->
+                baseUrl = next
+                securePrefs.putEndpoint(SecurePrefs.PROVIDER_CUSTOM_LLM, next)
+                securePrefs.putEndpoint(SecurePrefs.PROVIDER_CUSTOM_STT, next)
+            },
+            label = { Text("Base URL") },
+            placeholder = { Text("https://api.openai.com/v1 or http://127.0.0.1:11434/v1") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        OutlinedTextField(
+            value = apiKey,
+            onValueChange = { next ->
+                apiKey = next
+                securePrefs.putApiKey(SecurePrefs.PROVIDER_CUSTOM_LLM, next)
+                securePrefs.putApiKey(SecurePrefs.PROVIDER_CUSTOM_STT, next)
+            },
+            label = { Text("API Key") },
+            placeholder = { Text("sk-... (optional for local Ollama)") },
+            singleLine = true,
+            visualTransformation = if (apiKeyVisible) VisualTransformation.None else PasswordVisualTransformation(),
+            trailingIcon = {
+                IconButton(onClick = { apiKeyVisible = !apiKeyVisible }) {
+                    Icon(
+                        if (apiKeyVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                        contentDescription = if (apiKeyVisible) "Hide API Key" else "Show API Key"
+                    )
+                }
+            },
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        OutlinedTextField(
+            value = model,
+            onValueChange = { next ->
+                model = next
+                securePrefs.putModel(SecurePrefs.PROVIDER_CUSTOM_LLM, next)
+                securePrefs.putModel(SecurePrefs.PROVIDER_CUSTOM_STT, next)
+            },
+            label = { Text("Model Name") },
+            placeholder = { Text("e.g. gpt-4o-mini, sarvam-m, gemma4:latest") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        OutlinedTextField(
+            value = headerLine,
+            onValueChange = { next ->
+                headerLine = next
+                securePrefs.putCustomHeader(SecurePrefs.PROVIDER_CUSTOM_LLM, next)
+                securePrefs.putCustomHeader(SecurePrefs.PROVIDER_CUSTOM_STT, next)
+            },
+            label = { Text("Optional Custom Header") },
+            placeholder = { Text("e.g. api-subscription-key: xxx") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedButton(
+                enabled = !testing && baseUrl.isNotBlank(),
+                onClick = {
+                    val trimmedUrl = baseUrl.trim()
+                    if (!isValidHttpEndpoint(trimmedUrl)) {
+                        statusOk = false
+                        statusMessage = "Enter a valid http:// or https:// Base URL first."
+                        return@OutlinedButton
+                    }
+                    val derivedName = providerName.trim().ifBlank {
+                        runCatching { URI(trimmedUrl).host }.getOrNull()?.takeIf { it.isNotBlank() } ?: "Custom API"
+                    }
+                    val saved = securePrefs.saveCustomEndpointPreset(
+                        name = derivedName,
+                        baseUrl = trimmedUrl,
+                        apiKey = apiKey,
+                        model = model,
+                        headerLine = headerLine,
+                        id = activePresetId
+                    )
+                    if (saved != null) {
+                        providerName = saved.name
+                        activePresetId = saved.id
+                        savedPresets = securePrefs.listCustomEndpointPresets()
+                        statusOk = true
+                        statusMessage = "Saved preset \"${saved.name}\" (AES-256 encrypted)"
+                        Toast.makeText(context, "Saved preset \"${saved.name}\"", Toast.LENGTH_SHORT).show()
+                    } else {
+                        statusOk = false
+                        statusMessage = "Unlock device storage to save encrypted presets."
+                    }
+                },
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .defaultMinSize(minWidth = 1.dp, minHeight = 46.dp)
+            ) {
+                Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(5.dp))
+                Text("Save Preset", fontSize = 12.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+            }
+
+            Button(
+                enabled = !testing && baseUrl.isNotBlank(),
+                onClick = {
+                    val trimmedUrl = baseUrl.trim()
+                    if (!isValidHttpEndpoint(trimmedUrl)) {
+                        statusOk = false
+                        statusMessage = "Base URL must start with http:// or https://"
+                        return@Button
+                    }
+                    testing = true
+                    statusOk = null
+                    statusMessage = null
+                    scope.launch {
+                        val res = OpenAiCompatClient.testEndpoint(
+                            baseUrl = trimmedUrl,
+                            apiKey = apiKey.trim(),
+                            model = model.trim().ifBlank { "gpt-4o-mini" },
+                            extraHeaders = OpenAiCompatClient.parseCustomHeaderMap(headerLine),
+                            requireApiKey = false
+                        )
+                        when (res) {
+                            is EngineResult.Success -> {
+                                statusOk = true
+                                statusMessage = "Connected · ${res.value} ms latency"
+                            }
+                            is EngineResult.Failure -> {
+                                statusOk = false
+                                statusMessage = if (res.code != null) {
+                                    "HTTP ${res.code}: ${res.message}"
+                                } else {
+                                    res.message
+                                }
+                            }
+                            EngineResult.NotConfigured -> {
+                                statusOk = false
+                                statusMessage = "Enter Base URL and API Key"
+                            }
+                            EngineResult.OfflineOnly -> {
+                                statusOk = false
+                                statusMessage = "Offline-Only mode is active"
+                            }
+                        }
+                        testing = false
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color(0xFF7C3AED),
+                    contentColor = Color.White
+                ),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .defaultMinSize(minWidth = 1.dp, minHeight = 46.dp)
+            ) {
+                if (testing) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(15.dp),
+                        strokeWidth = 2.dp,
+                        color = Color.White
+                    )
+                    Spacer(Modifier.width(6.dp))
+                }
+                Text(
+                    if (testing) "Testing..." else "Test Connection",
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        statusMessage?.let { msg ->
+            StatusResultBanner(message = msg, isSuccess = statusOk == true, isDark = isDark)
+        }
+    }
+}
+
+@Composable
+private fun SavedPresetChip(
+    name: String,
+    selected: Boolean,
+    isDark: Boolean,
+    onSelect: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val containerColor = settingsChipContainerColor(selected, isDark)
+    val textColor = settingsChipTextColor(selected, isDark)
+    val borderColor = settingsChipBorderColor(selected, isDark)
+    Surface(
+        onClick = onSelect,
+        shape = RoundedCornerShape(10.dp),
+        color = containerColor,
+        modifier = Modifier
+            .heightIn(min = 38.dp)
+            .then(
+                if (selected) Modifier
+                else Modifier.border(1.dp, borderColor, RoundedCornerShape(10.dp))
+            )
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.padding(start = 11.dp, end = 6.dp, top = 6.dp, bottom = 6.dp)
+        ) {
+            Text(
+                text = name,
+                color = textColor,
+                fontSize = 12.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 1,
+                softWrap = false
+            )
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(24.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable(onClick = onDelete)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Delete $name",
+                    tint = textColor.copy(alpha = 0.85f),
+                    modifier = Modifier.size(14.dp)
                 )
             }
         }
@@ -1099,100 +1658,52 @@ private fun ApiKeyCard(
 }
 
 @Composable
-private fun CustomEndpointCard(securePrefs: SecurePrefs) {
-    val scope = rememberCoroutineScope()
-    var baseUrl by remember { mutableStateOf(securePrefs.getEndpoint(SecurePrefs.PROVIDER_CUSTOM_LLM).orEmpty()) }
-    var model by remember { mutableStateOf(securePrefs.getModel(SecurePrefs.PROVIDER_CUSTOM_LLM).orEmpty()) }
-    var apiKey by remember { mutableStateOf(securePrefs.getApiKey(SecurePrefs.PROVIDER_CUSTOM_LLM).orEmpty()) }
-    var headerLine by remember { mutableStateOf(securePrefs.getCustomHeader(SecurePrefs.PROVIDER_CUSTOM_LLM).orEmpty()) }
-    var status by remember { mutableStateOf<String?>(null) }
-
-    Column(
+private fun StatusResultBanner(message: String, isSuccess: Boolean, isDark: Boolean) {
+    val bg = when {
+        isSuccess && isDark -> Color(0xFF0F2E1E)
+        isSuccess -> Color(0xFFECFDF5)
+        isDark -> Color(0xFF33141B)
+        else -> Color(0xFFFEF2F2)
+    }
+    val border = if (isSuccess) Color(0xFF16A34A) else Color(0xFFDC2626)
+    val fg = when {
+        isSuccess && isDark -> Color(0xFF86EFAC)
+        isSuccess -> Color(0xFF166534)
+        isDark -> Color(0xFFFCA5A5)
+        else -> Color(0xFF991B1B)
+    }
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = bg,
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-            .padding(10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .border(1.dp, border.copy(alpha = 0.65f), RoundedCornerShape(10.dp))
     ) {
-        Text("Custom OpenAI-Compatible / Sarvam / Local Ollama URL", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
-        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            AiCatalog.CUSTOM_PRESETS.forEach { preset ->
-                SettingChoiceChip(preset.name, baseUrl == preset.endpoint) {
-                    baseUrl = preset.endpoint
-                    model = preset.model
-                    securePrefs.putEndpoint(SecurePrefs.PROVIDER_CUSTOM_LLM, preset.endpoint)
-                    securePrefs.putEndpoint(SecurePrefs.PROVIDER_CUSTOM_STT, preset.endpoint)
-                    securePrefs.putModel(SecurePrefs.PROVIDER_CUSTOM_LLM, preset.model)
-                }
-            }
-        }
-        OutlinedTextField(
-            value = baseUrl,
-            onValueChange = {
-                baseUrl = it
-                securePrefs.putEndpoint(SecurePrefs.PROVIDER_CUSTOM_LLM, it)
-                securePrefs.putEndpoint(SecurePrefs.PROVIDER_CUSTOM_STT, it)
-            },
-            label = { Text("Base URL (e.g. https://api.sarvam.ai/v1)") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
-        )
-        OutlinedTextField(
-            value = model,
-            onValueChange = {
-                model = it
-                securePrefs.putModel(SecurePrefs.PROVIDER_CUSTOM_LLM, it)
-                securePrefs.putModel(SecurePrefs.PROVIDER_CUSTOM_STT, it)
-            },
-            label = { Text("Model ID") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
-        )
-        OutlinedTextField(
-            value = apiKey,
-            onValueChange = {
-                apiKey = it
-                securePrefs.putApiKey(SecurePrefs.PROVIDER_CUSTOM_LLM, it)
-                securePrefs.putApiKey(SecurePrefs.PROVIDER_CUSTOM_STT, it)
-            },
-            label = { Text("Optional Bearer API Key") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
-        )
-        OutlinedTextField(
-            value = headerLine,
-            onValueChange = {
-                headerLine = it
-                securePrefs.putCustomHeader(SecurePrefs.PROVIDER_CUSTOM_LLM, it)
-                securePrefs.putCustomHeader(SecurePrefs.PROVIDER_CUSTOM_STT, it)
-            },
-            label = { Text("Optional Header (e.g. api-subscription-key: xxx)") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Button(
-                enabled = baseUrl.isNotBlank(),
-                onClick = {
-                    status = "Testing..."
-                    scope.launch {
-                        val res = OpenAiCompatClient.testEndpoint(
-                            baseUrl = baseUrl,
-                            apiKey = apiKey,
-                            model = model.ifBlank { "gpt-4o-mini" },
-                            extraHeaders = OpenAiCompatClient.parseCustomHeaderMap(headerLine),
-                            requireApiKey = false
-                        )
-                        status = when (res) {
-                            is EngineResult.Success -> "Connected ✓ (${res.value} ms)"
-                            is EngineResult.Failure -> "Error: ${res.message}"
-                            else -> "Check URL"
-                        }
-                    }
-                }
-            ) { Text("Test Endpoint", fontSize = 11.sp) }
-            status?.let { Text(it, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = if (isSuccess) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline,
+                contentDescription = null,
+                tint = border,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = message,
+                fontSize = 11.sp,
+                lineHeight = 15.sp,
+                fontWeight = FontWeight.Medium,
+                color = fg,
+                modifier = Modifier.weight(1f)
+            )
         }
     }
+}
+
+private fun isValidHttpEndpoint(url: String): Boolean {
+    val lower = url.trim().lowercase()
+    return (lower.startsWith("http://") || lower.startsWith("https://")) &&
+        runCatching { URI(url.trim()).host }.getOrNull()?.isNotBlank() == true
 }
