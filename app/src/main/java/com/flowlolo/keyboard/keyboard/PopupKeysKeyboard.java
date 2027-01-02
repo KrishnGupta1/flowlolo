@@ -299,12 +299,37 @@ public final class PopupKeysKeyboard extends Keyboard {
             }
             final PopupKeySpec[] popupKeys = key.getPopupKeys();
             final int defaultColumns = key.getPopupKeysColumnNumber();
-            final int spaceForKeys = keyboard.mId.getWidth() / keyWidth;
-            int finalNumColumns = spaceForKeys >= Math.min(popupKeys.length, defaultColumns)
-                    ? defaultColumns
-                    : (spaceForKeys > 0 ? spaceForKeys : defaultColumns);
+            final int spaceForKeys = keyWidth > 0 ? keyboard.mId.getWidth() / keyWidth : 0;
+            int keyWidthToUse = keyWidth;
+            final boolean forceSingleRow = key.isPopupKeysFixedColumn()
+                    && defaultColumns == popupKeys.length
+                    && popupKeys.length <= 6
+                    && defaultColumns > 0;
+            int finalNumColumns;
+            if (forceSingleRow) {
+                finalNumColumns = defaultColumns;
+                if (spaceForKeys < defaultColumns) {
+                    final int totalDividers = dividerWidth * Math.max(0, defaultColumns - 1);
+                    final int fitWidth = (keyboard.mId.getWidth() - totalDividers) / defaultColumns;
+                    final int clampedWidth = Math.max((int)(keyWidth * 0.72f), fitWidth);
+                    if (fitWidth > 0 && keyboard.mId.getWidth() / clampedWidth >= defaultColumns) {
+                        keyWidthToUse = clampedWidth;
+                    } else if (fitWidth > 0) {
+                        keyWidthToUse = fitWidth;
+                    } else {
+                        finalNumColumns = Math.max(1, spaceForKeys);
+                    }
+                }
+            } else {
+                finalNumColumns = spaceForKeys >= Math.min(popupKeys.length, defaultColumns)
+                        ? defaultColumns
+                        : (spaceForKeys > 0 ? spaceForKeys : defaultColumns);
+            }
             if (finalNumColumns < 1) finalNumColumns = 1; // avoid exception in setParameters
-            mParams.setParameters(popupKeys.length, finalNumColumns, keyWidth,
+            if (keyWidthToUse < mParams.mAbsolutePopupKeyWidth) {
+                mParams.mAbsolutePopupKeyWidth = keyWidthToUse;
+            }
+            mParams.setParameters(popupKeys.length, finalNumColumns, keyWidthToUse,
                     rowHeight, key.getX() + key.getWidth() / 2, keyboard.mId.getWidth(),
                     key.isPopupKeysFixedColumn(), key.isPopupKeysFixedOrder(), dividerWidth);
         }

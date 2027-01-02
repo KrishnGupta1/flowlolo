@@ -310,11 +310,13 @@ class Part3UiAndModeVerificationTest {
         assertTrue("Dark unselected chip contrast must meet WCAG AAA (>=7.0), was $darkUnselectedContrast", darkUnselectedContrast >= 7.0)
         assertTrue("Light unselected chip contrast must meet WCAG AAA (>=7.0), was $lightUnselectedContrast", lightUnselectedContrast >= 7.0)
 
-        // Upstream links stay untouched for XLinkTest; FlowLoLo links point cleanly to rkinfluventamedia/flowlolo
+        // Upstream links stay untouched for XLinkTest; FlowLoLo links point cleanly to live KrishnGupta1/flowlolo
         assertEquals("https://github.com/HeliBorg/HeliBoard", Links.GITHUB)
         assertEquals("https://github.com/HeliBorg/HeliBoard/blob/main/LICENSE", Links.LICENSE)
-        assertEquals("https://github.com/rkinfluventamedia/flowlolo", Links.FLOWLOLO_GITHUB)
-        assertEquals("https://github.com/rkinfluventamedia/flowlolo/blob/main/LICENSE", Links.FLOWLOLO_LICENSE)
+        assertEquals("https://github.com/KrishnGupta1/flowlolo", Links.FLOWLOLO_GITHUB)
+        assertEquals("https://github.com/KrishnGupta1/flowlolo/blob/main/LICENSE", Links.FLOWLOLO_LICENSE)
+        assertEquals("https://github.com/KrishnGupta1/flowlolo/blob/main/LICENSE-Apache-2.0", Links.FLOWLOLO_APACHE_LICENSE)
+        assertEquals("https://github.com/KrishnGupta1/flowlolo/blob/main/LICENSE-CC-BY-SA-4.0", Links.FLOWLOLO_CC_BY_SA_LICENSE)
     }
 
     private fun wcagContrastRatio(fg: Color, bg: Color): Double {

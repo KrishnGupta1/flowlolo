@@ -17,6 +17,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import com.flowlolo.keyboard.event.HapticEvent;
+import com.flowlolo.keyboard.flowlolo.FlowLoLoEngineRuntime;
 import com.flowlolo.keyboard.keyboard.internal.BatchInputArbiter;
 import com.flowlolo.keyboard.keyboard.internal.BatchInputArbiter.BatchInputArbiterListener;
 import com.flowlolo.keyboard.keyboard.internal.BogusMoveEventDetector;
@@ -547,9 +548,18 @@ public final class PointerTracker implements PointerTrackerQueue.Element,
         return sPointerTrackerQueue.getOldestElement() == this;
     }
 
+    private static boolean isInlineSearchCapturing() {
+        final FlowLoLoEngineRuntime runtime = FlowLoLoEngineRuntime.Companion.peekInstance();
+        return runtime != null && runtime.isCapturingInlineSearch();
+    }
+
     // Implements {@link BatchInputArbiterListener}.
     @Override
     public void onStartBatchInput() {
+        if (isInlineSearchCapturing()) {
+            cancelBatchInput();
+            return;
+        }
         if (DEBUG_LISTENER) {
             Log.d(TAG, String.format(Locale.US, "[%d] onStartBatchInput", mPointerId));
         }
@@ -677,9 +687,13 @@ public final class PointerTracker implements PointerTrackerQueue.Element,
                 sPointerTrackerQueue.releaseAllPointers(eventTime);
             }
         }
+        if (isInlineSearchCapturing() && sInGesture) {
+            cancelBatchInput();
+        }
         sPointerTrackerQueue.add(this);
         onDownEventInternal(x, y, eventTime);
-        if (!sGestureEnabler.shouldHandleGesture()) {
+        if (!sGestureEnabler.shouldHandleGesture() || isInlineSearchCapturing()) {
+            mIsDetectingGesture = false;
             return;
         }
         // A gesture should start only from a non-modifier key. Note that the gesture detection is
@@ -775,7 +789,10 @@ public final class PointerTracker implements PointerTrackerQueue.Element,
 
     private void onGestureMoveEvent(final int x, final int y, final long eventTime,
             final boolean isMajorEvent, final Key key) {
-        if (!mIsDetectingGesture || sInKeySwipe) {
+        if (!mIsDetectingGesture || sInKeySwipe || isInlineSearchCapturing()) {
+            if (isInlineSearchCapturing() && sInGesture) {
+                cancelBatchInput();
+            }
             return;
         }
         final boolean onValidArea = mBatchInputArbiter.addMoveEventPoint(
@@ -813,7 +830,7 @@ public final class PointerTracker implements PointerTrackerQueue.Element,
             return;
         }
 
-        if (sGestureEnabler.shouldHandleGesture() && me != null) {
+        if (sGestureEnabler.shouldHandleGesture() && !isInlineSearchCapturing() && me != null) {
             // Add historical points to gesture path.
             final int pointerIndex = me.findPointerIndex(mPointerId);
             final int historicalSize = me.getHistorySize();
@@ -1005,7 +1022,7 @@ public final class PointerTracker implements PointerTrackerQueue.Element,
         final int lastX = mLastX;
         final int lastY = mLastY;
 
-        if (sGestureEnabler.shouldHandleGesture()) {
+        if (sGestureEnabler.shouldHandleGesture() && !isInlineSearchCapturing()) {
             // Register move event on gesture tracker.
             onGestureMoveEvent(x, y, eventTime, true, newKey);
             if (sInGesture) {

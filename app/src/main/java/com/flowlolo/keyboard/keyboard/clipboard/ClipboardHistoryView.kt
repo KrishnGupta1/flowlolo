@@ -7,8 +7,10 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.content.SharedPreferences
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.net.Uri
 import android.os.Looper
 import android.text.Editable
@@ -24,11 +26,13 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.core.content.ContextCompat
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.inputmethod.EditorInfoCompat
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.SimpleItemAnimator
 import com.flowlolo.keyboard.event.HapticEvent
+import com.flowlolo.keyboard.flowlolo.FlowLoLoHomeActivity
 import com.flowlolo.keyboard.keyboard.KeyboardActionListener
 import com.flowlolo.keyboard.keyboard.KeyboardSwitcher
 import com.flowlolo.keyboard.keyboard.KeyboardTypeface
@@ -68,6 +72,7 @@ class ClipboardHistoryView @JvmOverloads constructor(
     private lateinit var filterAllView: TextView
     private lateinit var filterPinnedView: TextView
     private lateinit var searchToggleButton: ImageButton
+    private lateinit var settingsButton: ImageButton
     private lateinit var clearUnpinnedButton: ImageButton
     private lateinit var searchBarView: View
     private lateinit var searchIconView: ImageView
@@ -130,6 +135,32 @@ class ClipboardHistoryView @JvmOverloads constructor(
         }
     }
 
+    private fun darkMenuRowBg(): RippleDrawable {
+        val density = resources.displayMetrics.density
+        val mask = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 8f * density
+            setColor(Color.WHITE)
+        }
+        return RippleDrawable(
+            ColorStateList.valueOf(Color.argb(56, 255, 255, 255)),
+            null,
+            mask
+        )
+    }
+
+    private fun applyMenuRowStyle(view: TextView, iconRes: Int, iconSizePx: Int) {
+        view.setTextColor(Color.WHITE)
+        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        view.background = darkMenuRowBg()
+        val drawable = ContextCompat.getDrawable(context, iconRes)?.mutate()?.apply {
+            setBounds(0, 0, iconSizePx, iconSizePx)
+            setTint(Color.WHITE)
+        }
+        view.setCompoundDrawablesRelative(drawable, null, null, null)
+        view.compoundDrawablePadding = (10f * resources.displayMetrics.density).toInt()
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     private fun initialize() {
         if (this::clipboardAdapter.isInitialized) return
@@ -145,6 +176,7 @@ class ClipboardHistoryView @JvmOverloads constructor(
         filterAllView = findViewById(R.id.clipboard_filter_all)
         filterPinnedView = findViewById(R.id.clipboard_filter_pinned)
         searchToggleButton = findViewById(R.id.clipboard_search_toggle_btn)
+        settingsButton = findViewById(R.id.clipboard_settings_btn)
         clearUnpinnedButton = findViewById(R.id.clipboard_clear_unpinned_btn)
         searchBarView = findViewById(R.id.clipboard_search_bar)
         searchIconView = findViewById(R.id.clipboard_search_icon)
@@ -195,6 +227,17 @@ class ClipboardHistoryView @JvmOverloads constructor(
         searchToggleButton.setOnClickListener {
             closeCardMenu()
             setSearchBarVisible(!isSearchBarVisible)
+        }
+        settingsButton.setOnClickListener {
+            closeCardMenu()
+            setSearchBarVisible(false)
+            val settingsIntent = Intent(context, FlowLoLoHomeActivity::class.java).apply {
+                putExtra("tab", "settings")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            }
+            runCatching { context.startActivity(settingsIntent) }.onFailure {
+                KeyboardSwitcher.getInstance().showToast("Unable to open settings", true)
+            }
         }
         searchClearButton.setOnClickListener {
             searchInputView.setText("")
@@ -365,6 +408,7 @@ class ClipboardHistoryView @JvmOverloads constructor(
 
         headerTitleView.setTextColor(keyText)
         backIconView.setColorFilter(keyText)
+        settingsButton.setColorFilter(keyText)
         clearUnpinnedButton.setColorFilter(keyText)
 
         if (isSearchBarVisible) {
@@ -388,26 +432,25 @@ class ClipboardHistoryView @JvmOverloads constructor(
         filterPinnedView.background = roundedBg(if (pinnedOnly) actionBg else funcBg, 16f)
         filterPinnedView.setTextColor(if (pinnedOnly) actionFg else keyText)
 
-        cardMenuSurface.background = roundedBg(popupBg, 16f, ColorUtils.setAlphaComponent(popupText, 30))
+        cardMenuSurface.background = null
         val previewCardBg = if (isDarkSurface) {
             ColorUtils.blendARGB(popupBg, Color.WHITE, 0.06f)
         } else {
-            ColorUtils.blendARGB(popupBg, Color.BLACK, 0.04f)
+            ColorUtils.blendARGB(popupBg, Color.WHITE, 0.55f)
         }
-        menuPreviewScrollView.background = roundedBg(previewCardBg, 12f, ColorUtils.setAlphaComponent(popupText, 24))
+        menuPreviewScrollView.background = roundedBg(previewCardBg, 12f, ColorUtils.setAlphaComponent(popupText, 30))
         menuPreviewView.setTextColor(popupText)
         menuPreviewView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
 
-        menuPasteView.background = roundedBg(actionBg, 22f)
-        menuPasteView.setTextColor(actionFg)
-        menuPinView.background = roundedBg(keyBg, 22f, ColorUtils.setAlphaComponent(keyText, 28))
-        menuPinView.setTextColor(keyText)
-        menuSearchView.background = roundedBg(keyBg, 22f, ColorUtils.setAlphaComponent(keyText, 28))
-        menuSearchView.setTextColor(keyText)
-        val dangerBg = if (isDarkSurface) Color.rgb(0x45, 0x1A, 0x24) else Color.rgb(0xFE, 0xE2, 0xE2)
-        val dangerFg = if (isDarkSurface) Color.rgb(0xFC, 0xA5, 0xA5) else Color.rgb(0xB9, 0x1C, 0x1C)
-        menuDeleteView.background = roundedBg(dangerBg, 22f)
-        menuDeleteView.setTextColor(dangerFg)
+        val darkMenuBg = if (isDarkSurface) Color.rgb(0x23, 0x29, 0x3D) else Color.rgb(0x26, 0x2B, 0x38)
+        val darkMenuBorder = Color.argb(42, 255, 255, 255)
+        menuActionsScrollView.background = roundedBg(darkMenuBg, 12f, darkMenuBorder)
+
+        val iconSizePx = (18f * resources.displayMetrics.density).toInt().coerceAtLeast(1)
+        applyMenuRowStyle(menuPasteView, R.drawable.sym_keyboard_paste_rounded, iconSizePx)
+        applyMenuRowStyle(menuPinView, R.drawable.ic_clipboard_pin_rounded, iconSizePx)
+        applyMenuRowStyle(menuSearchView, R.drawable.sym_keyboard_search_rounded, iconSizePx)
+        applyMenuRowStyle(menuDeleteView, R.drawable.ic_bin_rounded, iconSizePx)
     }
 
     private fun isCardMenuOpen(): Boolean =

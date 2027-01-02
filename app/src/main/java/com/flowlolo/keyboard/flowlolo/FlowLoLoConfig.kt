@@ -133,7 +133,7 @@ object FlowLoLoConfig {
     }
 
     enum class TtsProvider(val label: String, val isOnline: Boolean) {
-        OFFLINE_PIPER("On-Device Piper TTS", false),
+        OFFLINE_PIPER("On-Device Studio (Kokoro / Supertonic / Piper)", false),
         ANDROID_SYSTEM("Android System TTS", false),
         GROQ_ORPHEUS("Groq Orpheus TTS", true),
         GEMINI_TTS("Gemini Flash TTS", true),
@@ -156,7 +156,7 @@ object FlowLoLoConfig {
 
 1. **Zero Ads, Zero Trackers, Zero Keystroke Logging**: FlowLoLo contains no advertising SDKs, no third-party analytics, and never uploads or tracks what you type or copy.
 2. **Automatic Password, OTP & Incognito Lock**: Whenever you tap a password, PIN, OTP, or Incognito field, FlowLoLo immediately blocks microphone access, pauses AI calls, and disables clipboard/vocabulary history. Search fields (like YouTube and browsers) stay voice-enabled cleanly.
-3. **100% Local Offline Speech & Voices**: Downloaded Whisper, Moonshine, Dolphin, and Piper voices stay strictly inside your phone's private encrypted app storage (`filesDir/flowlolo_models`) and work with zero internet.
-4. **Your Own API Keys Only (Encrypted On-Device)**: If you optionally add a Groq, OpenRouter, or Google Gemini key, it is encrypted via Android Keystore (`EncryptedSharedPreferences`) and sent strictly to that provider when you use an online AI feature.
-5. **No Personal Contact Data Exposed**: FlowLoLo never requires your phone number or account login. You can delete clipboard items, custom words, or all saved keys in one tap inside Settings anytime."""
+3. **100% Local Offline Speech & Voices**: Downloaded Whisper, Moonshine, Dolphin, Kokoro, Kitten, Supertonic, and Piper voices stay strictly inside your phone's private encrypted app storage (`filesDir/flowlolo_models`) and work with zero internet.
+4. **Your Own API Keys Only (Encrypted On-Device)**: If you optionally add a Groq, OpenRouter, Google Gemini, Custom OpenAI-compatible, or Klipy GIF key, it is encrypted via Android Keystore (`EncryptedSharedPreferences`) and sent strictly to that provider when you use the feature.
+5. **No Personal Contact Data Exposed**: FlowLoLo never requires your phone number or account login. You can delete clipboard items, recent emojis, custom words, or all saved keys in one tap inside Settings anytime."""
 }

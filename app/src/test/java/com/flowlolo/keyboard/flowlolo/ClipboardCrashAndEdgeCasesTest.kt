@@ -361,7 +361,7 @@ class ClipboardCrashAndEdgeCasesTest {
         checkVersionUpgrade(ctx)
         upgradeToolbarPrefs(p)
 
-        assertEquals(4900, p.getInt(Settings.PREF_VERSION_CODE, 0))
+        assertEquals(4910, p.getInt(Settings.PREF_VERSION_CODE, 0))
         assertTrue(p.getBoolean(Settings.PREF_ENABLE_CLIPBOARD_HISTORY, false))
         val pinnedPref = p.getString(Settings.PREF_PINNED_TOOLBAR_KEYS, "").orEmpty()
         assertTrue(pinnedPref.contains("CLIPBOARD:true"))

@@ -39,99 +39,118 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content" />
 
-    <include
-        android:id="@+id/strip_container"
-        layout="@layout/strip_container" />
-
-    <com.flowlolo.keyboard.latin.KeyboardWrapperView
-        android:id="@+id/keyboard_view_wrapper"
+    <FrameLayout
+        android:id="@+id/keyboard_panel_container"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layoutDirection="ltr" >
+        android:layout_height="wrap_content" >
 
-        <com.flowlolo.keyboard.keyboard.MainKeyboardView
-            android:id="@+id/keyboard_view"
-            android:layoutDirection="ltr"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content" />
-        <ViewStub
-            android:id="@+id/emoji_palettes"
+        <LinearLayout
+            android:id="@+id/native_keyboard_slot"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout="@layout/emoji_palettes_view" />
-        <ViewStub
-            android:id="@+id/clipboard_history"
+            android:orientation="vertical" >
+
+            <include
+                android:id="@+id/strip_container"
+                layout="@layout/strip_container" />
+
+            <com.flowlolo.keyboard.latin.KeyboardWrapperView
+                android:id="@+id/keyboard_view_wrapper"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layoutDirection="ltr" >
+
+                <com.flowlolo.keyboard.keyboard.MainKeyboardView
+                    android:id="@+id/keyboard_view"
+                    android:layoutDirection="ltr"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content" />
+                <ViewStub
+                    android:id="@+id/emoji_palettes"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout="@layout/emoji_palettes_view" />
+                <ViewStub
+                    android:id="@+id/clipboard_history"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout="@layout/clipboard_history_view" />
+
+                <ImageButton
+                    android:id="@+id/btn_stop_one_handed_mode"
+                    android:visibility="gone"
+                    android:contentDescription="@string/label_stop_onehanded_mode_key"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:minWidth="0dp"
+                    android:padding="8dp"
+                    android:scaleType="fitCenter"
+                    style="?attr/suggestionWordStyle" />
+
+                <ImageButton
+                    android:id="@+id/btn_switch_one_handed_mode"
+                    android:visibility="gone"
+                    android:contentDescription="@string/label_switch_onehanded_key"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:minWidth="0dp"
+                    android:padding="8dp"
+                    android:scaleType="fitCenter"
+                    style="?attr/suggestionWordStyle" />
+
+                <ImageButton
+                    android:id="@+id/move_one_handed_mode"
+                    android:visibility="gone"
+                    android:contentDescription="@string/dpad"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:minWidth="0dp"
+                    android:padding="7dp"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/ic_dpad_rounded"
+                    style="?attr/suggestionWordStyle" />
+
+                <ImageButton
+                    android:id="@+id/btn_resize_one_handed_mode"
+                    android:visibility="gone"
+                    android:contentDescription="@string/label_resize_onehanded_key"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:minWidth="0dp"
+                    android:padding="8dp"
+                    android:scaleType="fitCenter"
+                    style="?attr/suggestionWordStyle" />
+
+                <ImageButton
+                    android:id="@+id/btn_reset_one_handed_mode"
+                    android:visibility="gone"
+                    android:contentDescription="@string/undo"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:minWidth="0dp"
+                    android:padding="8dp"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/ic_undo_rounded"
+                    style="?attr/suggestionWordStyle" />
+
+                <ImageView
+                    android:id="@+id/backgroundGatheringIndicator"
+                    android:visibility="gone"
+                    android:layout_width="16dp"
+                    android:layout_height="16dp"
+                    android:src="@drawable/btn_keyboard_key_action_normal_lxx_base"
+                    app:tint="#a00000"
+                    android:layout_gravity="top"
+                    />
+            </com.flowlolo.keyboard.latin.KeyboardWrapperView>
+        </LinearLayout>
+
+        <androidx.compose.ui.platform.ComposeView
+            android:id="@+id/flowlolo_full_panel_overlay"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout="@layout/clipboard_history_view" />
-
-        <ImageButton
-            android:id="@+id/btn_stop_one_handed_mode"
-            android:visibility="gone"
-            android:contentDescription="@string/label_stop_onehanded_mode_key"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:minWidth="0dp"
-            android:padding="8dp"
-            android:scaleType="fitCenter"
-            style="?attr/suggestionWordStyle" />
-
-        <ImageButton
-            android:id="@+id/btn_switch_one_handed_mode"
-            android:visibility="gone"
-            android:contentDescription="@string/label_switch_onehanded_key"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:minWidth="0dp"
-            android:padding="8dp"
-            android:scaleType="fitCenter"
-            style="?attr/suggestionWordStyle" />
-
-        <ImageButton
-            android:id="@+id/move_one_handed_mode"
-            android:visibility="gone"
-            android:contentDescription="@string/dpad"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:minWidth="0dp"
-            android:padding="7dp"
-            android:scaleType="fitCenter"
-            android:src="@drawable/ic_dpad_rounded"
-            style="?attr/suggestionWordStyle" />
-
-        <ImageButton
-            android:id="@+id/btn_resize_one_handed_mode"
-            android:visibility="gone"
-            android:contentDescription="@string/label_resize_onehanded_key"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:minWidth="0dp"
-            android:padding="8dp"
-            android:scaleType="fitCenter"
-            style="?attr/suggestionWordStyle" />
-
-        <ImageButton
-            android:id="@+id/btn_reset_one_handed_mode"
-            android:visibility="gone"
-            android:contentDescription="@string/undo"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:minWidth="0dp"
-            android:padding="8dp"
-            android:scaleType="fitCenter"
-            android:src="@drawable/ic_undo_rounded"
-            style="?attr/suggestionWordStyle" />
-
-        <ImageView
-            android:id="@+id/backgroundGatheringIndicator"
-            android:visibility="gone"
-            android:layout_width="16dp"
-            android:layout_height="16dp"
-            android:src="@drawable/btn_keyboard_key_action_normal_lxx_base"
-            app:tint="#a00000"
-            android:layout_gravity="top"
-            />
-    </com.flowlolo.keyboard.latin.KeyboardWrapperView>
+            android:visibility="gone" />
+    </FrameLayout>
     <LinearLayout
         android:id="@+id/float_handle_container"
         android:orientation="horizontal"

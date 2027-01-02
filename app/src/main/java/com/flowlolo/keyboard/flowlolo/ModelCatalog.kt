@@ -9,7 +9,22 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
 
-enum class ModelKind { VAD, STT_WHISPER, STT_MOONSHINE, STT_DOLPHIN, TTS_PIPER }
+enum class ModelKind {
+    VAD,
+    STT_WHISPER,
+    STT_MOONSHINE,
+    STT_DOLPHIN,
+    TTS_PIPER,
+    TTS_KOKORO,
+    TTS_KITTEN,
+    TTS_SUPERTONIC
+}
+
+val ModelKind.isTts: Boolean
+    get() = this == ModelKind.TTS_PIPER ||
+        this == ModelKind.TTS_KOKORO ||
+        this == ModelKind.TTS_KITTEN ||
+        this == ModelKind.TTS_SUPERTONIC
 
 enum class ArchiveFormat { SINGLE_FILE, TAR_BZ2, MULTI_FILE }
 
@@ -65,8 +80,25 @@ data class ResolvedPiperFiles(
     val modelName: String
 )
 
+data class ResolvedTtsFiles(
+    val kind: ModelKind,
+    val dirPath: String,
+    val modelPath: String = "",
+    val modelName: String = "",
+    val tokensPath: String = "",
+    val voicesFileName: String = "",
+    val lexiconCsv: String = "",
+    val durationPredictorName: String = "",
+    val textEncoderName: String = "",
+    val vectorEstimatorName: String = "",
+    val vocoderName: String = "",
+    val ttsJsonName: String = "",
+    val unicodeIndexerName: String = "",
+    val voiceStyleName: String = ""
+)
+
 /**
- * Verified catalog of real open-source Sherpa-ONNX v2.0.4 speech models (ASR + VAD + TTS).
+ * Verified catalog of real open-source Sherpa-ONNX v2.0.4 speech models (ASR + VAD + Studio/Piper TTS).
  * Stored strictly inside Credential-Encrypted private files (`filesDir/flowlolo_models`), never cacheDir.
  */
 object ModelCatalog {
@@ -194,7 +226,58 @@ object ModelCatalog {
         )
     )
 
-    val TTS_MODELS: List<SpeechModelSpec> = listOf(
+    val STUDIO_TTS_MODELS: List<SpeechModelSpec> = listOf(
+        SpeechModelSpec(
+            id = "kokoro_multi_lang_v1_0",
+            displayName = "Kokoro 82M Studio (Hindi + EN)",
+            kind = ModelKind.TTS_KOKORO,
+            format = ArchiveFormat.TAR_BZ2,
+            downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_0.tar.bz2",
+            expectedSizeBytes = 132_371_493L,
+            description = "Human-natural 82M multi-speaker voice for Hindi (hf_alpha/hm_omega) & English (af_heart/am_adam).",
+            languages = "hi-IN · en · Female & Male",
+            minDeviceRamMb = 3072,
+            recommended = true
+        ),
+        SpeechModelSpec(
+            id = "kokoro_en_v0_19",
+            displayName = "Kokoro 82M English Studio",
+            kind = ModelKind.TTS_KOKORO,
+            format = ArchiveFormat.TAR_BZ2,
+            downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-en-v0_19.tar.bz2",
+            expectedSizeBytes = 103_248_205L,
+            description = "Ultra-natural studio English Kokoro multi-speaker voice (US & UK Female/Male).",
+            languages = "en-US/GB · Female & Male",
+            minDeviceRamMb = 2560,
+            recommended = true
+        ),
+        SpeechModelSpec(
+            id = "supertonic_en_int8",
+            displayName = "Supertonic Studio (Ultra-Fast)",
+            kind = ModelKind.TTS_SUPERTONIC,
+            format = ArchiveFormat.TAR_BZ2,
+            downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/sherpa-onnx-supertonic-tts-int8-2026-03-06.tar.bz2",
+            expectedSizeBytes = 84_692_981L,
+            description = "Ultra-fast self-contained neural TTS (no phonemizer needed) with Female & Male styles.",
+            languages = "en · Multi-Speaker · Fast",
+            minDeviceRamMb = 2560,
+            recommended = true
+        ),
+        SpeechModelSpec(
+            id = "kitten_nano_en_v0_8",
+            displayName = "Kitten Nano EN (Natural 31 MB)",
+            kind = ModelKind.TTS_KITTEN,
+            format = ArchiveFormat.TAR_BZ2,
+            downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kitten-nano-en-v0_8-int8.tar.bz2",
+            expectedSizeBytes = 31_220_690L,
+            description = "Crisp lightweight natural English multi-speaker voice (Female & Male in 31 MB).",
+            languages = "en-US · Female & Male",
+            minDeviceRamMb = 1536,
+            recommended = true
+        )
+    )
+
+    val PIPER_TTS_MODELS: List<SpeechModelSpec> = listOf(
         SpeechModelSpec(
             id = "piper_hi_priyamvada",
             displayName = "Hindi Female — Priyamvada",
@@ -267,6 +350,8 @@ object ModelCatalog {
         )
     )
 
+    val TTS_MODELS: List<SpeechModelSpec> = STUDIO_TTS_MODELS + PIPER_TTS_MODELS
+
     val ALL_MODELS: List<SpeechModelSpec> = listOf(VAD_MODEL) + STT_MODELS + TTS_MODELS
 
     fun findById(id: String): SpeechModelSpec? = ALL_MODELS.firstOrNull { it.id == id }
@@ -295,6 +380,9 @@ object ModelCatalog {
             ModelKind.STT_MOONSHINE -> resolveMoonshineFromDir(dir) != null
             ModelKind.STT_DOLPHIN -> resolveDolphinFromDir(dir) != null
             ModelKind.TTS_PIPER -> resolvePiperFromDir(dir) != null
+            ModelKind.TTS_KOKORO -> resolveKokoroFromDir(dir) != null
+            ModelKind.TTS_KITTEN -> resolveKittenFromDir(dir) != null
+            ModelKind.TTS_SUPERTONIC -> resolveSupertonicFromDir(dir) != null
         }
     }
 
@@ -367,6 +455,40 @@ object ModelCatalog {
         return resolvePiperFromDir(dir)
     }
 
+    fun resolveTts(context: Context, modelId: String): ResolvedTtsFiles? {
+        val dir = modelDir(context, modelId) ?: return null
+        val spec = findById(modelId)
+        return resolveTtsFromDir(spec, dir)
+    }
+
+    fun resolveTtsFromDir(spec: SpeechModelSpec?, dir: File): ResolvedTtsFiles? {
+        return when (spec?.kind) {
+            ModelKind.TTS_SUPERTONIC -> resolveSupertonicFromDir(dir)
+            ModelKind.TTS_KITTEN -> resolveKittenFromDir(dir)
+            ModelKind.TTS_KOKORO -> resolveKokoroFromDir(dir)
+            ModelKind.TTS_PIPER -> resolvePiperFromDir(dir)?.let {
+                ResolvedTtsFiles(
+                    kind = ModelKind.TTS_PIPER,
+                    dirPath = it.dirPath,
+                    modelPath = it.modelPath,
+                    modelName = it.modelName,
+                    tokensPath = it.tokensPath
+                )
+            }
+            else -> resolveSupertonicFromDir(dir)
+                ?: resolveKokoroFromDir(dir)
+                ?: resolvePiperFromDir(dir)?.let {
+                    ResolvedTtsFiles(
+                        kind = ModelKind.TTS_PIPER,
+                        dirPath = it.dirPath,
+                        modelPath = it.modelPath,
+                        modelName = it.modelName,
+                        tokensPath = it.tokensPath
+                    )
+                }
+        }
+    }
+
     fun resolveWhisperFromDir(dir: File): ResolvedWhisperFiles? {
         val files = collectLeafFiles(dir)
         val encoder = files.firstOrNull { it.name.endsWith("encoder.int8.onnx") }
@@ -426,6 +548,104 @@ object ModelCatalog {
             dirPath = modelDir.absolutePath,
             modelName = model.name
         )
+    }
+
+    fun resolveKokoroFromDir(dir: File): ResolvedTtsFiles? =
+        resolveVoicesTtsFromDir(dir, ModelKind.TTS_KOKORO)
+
+    fun resolveKittenFromDir(dir: File): ResolvedTtsFiles? =
+        resolveVoicesTtsFromDir(dir, ModelKind.TTS_KITTEN)
+
+    private fun resolveVoicesTtsFromDir(dir: File, kind: ModelKind): ResolvedTtsFiles? {
+        val files = collectLeafFiles(dir)
+        val model = files.firstOrNull { it.name == "model.int8.onnx" }
+            ?: files.firstOrNull { it.name == "model.onnx" }
+            ?: files.firstOrNull { it.name.endsWith(".int8.onnx") }
+            ?: files.firstOrNull { it.name.endsWith(".onnx") }
+            ?: return null
+        val modelDir = model.parentFile ?: dir
+        val voices = files.firstOrNull { it.parentFile == modelDir && it.name == "voices.bin" }
+            ?: files.firstOrNull { it.name == "voices.bin" }
+            ?: files.firstOrNull { it.name.contains("voices") && it.name.endsWith(".bin") }
+            ?: return null
+        val tokens = files.firstOrNull { it.parentFile == modelDir && it.name == "tokens.txt" }
+            ?: files.firstOrNull { it.name == "tokens.txt" }
+            ?: return null
+        if (voices.parentFile != modelDir || tokens.parentFile != modelDir) {
+            return null
+        }
+        val lexicons = files
+            .filter {
+                it.parentFile == modelDir &&
+                    (it.name == "lexicon.txt" || (it.name.startsWith("lexicon-") && it.name.endsWith(".txt")))
+            }
+            .joinToString(",") { it.name }
+        return ResolvedTtsFiles(
+            kind = kind,
+            dirPath = modelDir.absolutePath,
+            modelPath = model.absolutePath,
+            modelName = model.name,
+            tokensPath = tokens.absolutePath,
+            voicesFileName = voices.name,
+            lexiconCsv = lexicons
+        )
+    }
+
+    fun resolveSupertonicFromDir(dir: File): ResolvedTtsFiles? {
+        val files = collectLeafFiles(dir)
+        val duration = files.firstOrNull { it.name.contains("duration_predictor") && it.name.endsWith(".onnx") }
+            ?: return null
+        val modelDir = duration.parentFile ?: dir
+        val textEnc = files.firstOrNull { it.parentFile == modelDir && it.name.contains("text_encoder") && it.name.endsWith(".onnx") }
+            ?: return null
+        val vecEst = files.firstOrNull { it.parentFile == modelDir && it.name.contains("vector_estimator") && it.name.endsWith(".onnx") }
+            ?: return null
+        val vocoder = files.firstOrNull { it.parentFile == modelDir && it.name.contains("vocoder") && it.name.endsWith(".onnx") }
+            ?: return null
+        val ttsJson = files.firstOrNull { it.parentFile == modelDir && it.name == "tts.json" }
+            ?: return null
+        val unicodeIdx = files.firstOrNull {
+            it.parentFile == modelDir && (it.name == "unicode_indexer.bin" || it.name == "unicode_index.bin")
+        } ?: return null
+        val voiceStyle = files.firstOrNull {
+            it.parentFile == modelDir && (it.name == "voice.bin" || it.name.contains("voice") && it.name.endsWith(".bin"))
+        } ?: return null
+        return ResolvedTtsFiles(
+            kind = ModelKind.TTS_SUPERTONIC,
+            dirPath = modelDir.absolutePath,
+            modelPath = vocoder.absolutePath,
+            modelName = vocoder.name,
+            durationPredictorName = duration.name,
+            textEncoderName = textEnc.name,
+            vectorEstimatorName = vecEst.name,
+            vocoderName = vocoder.name,
+            ttsJsonName = ttsJson.name,
+            unicodeIndexerName = unicodeIdx.name,
+            voiceStyleName = voiceStyle.name
+        )
+    }
+
+    fun describeMissingFiles(spec: SpeechModelSpec, dir: File): String {
+        val files = collectLeafFiles(dir).map { it.name }.toSet()
+        val missing = mutableListOf<String>()
+        when (spec.kind) {
+            ModelKind.TTS_KOKORO, ModelKind.TTS_KITTEN -> {
+                if (files.none { it.endsWith(".onnx") }) missing += ".onnx"
+                if (files.none { it.contains("voices") && it.endsWith(".bin") }) missing += "voices.bin"
+                if ("tokens.txt" !in files) missing += "tokens.txt"
+            }
+            ModelKind.TTS_SUPERTONIC -> {
+                if (files.none { it.contains("duration_predictor") && it.endsWith(".onnx") }) missing += "duration_predictor.onnx"
+                if (files.none { it.contains("text_encoder") && it.endsWith(".onnx") }) missing += "text_encoder.onnx"
+                if (files.none { it.contains("vector_estimator") && it.endsWith(".onnx") }) missing += "vector_estimator.onnx"
+                if (files.none { it.contains("vocoder") && it.endsWith(".onnx") }) missing += "vocoder.onnx"
+                if ("tts.json" !in files) missing += "tts.json"
+                if (files.none { it == "unicode_indexer.bin" || it == "unicode_index.bin" }) missing += "unicode_indexer.bin"
+                if (files.none { it == "voice.bin" || (it.contains("voice") && it.endsWith(".bin")) }) missing += "voice.bin"
+            }
+            else -> return ""
+        }
+        return if (missing.isEmpty()) "" else " (missing: ${missing.joinToString(", ")})"
     }
 
     fun deleteModel(context: Context, modelId: String): Boolean {

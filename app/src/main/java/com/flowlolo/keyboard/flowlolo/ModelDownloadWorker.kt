@@ -196,8 +196,9 @@ class ModelDownloadWorker(
         }
 
         if (!ModelCatalog.hasValidModelFiles(spec, tmpDir)) {
+            val detail = ModelCatalog.describeMissingFiles(spec, tmpDir)
             tmpDir.deleteRecursively()
-            throw IllegalStateException("Model files incomplete after extract for ${spec.displayName}")
+            throw IllegalStateException("Model files incomplete after extract for ${spec.displayName}$detail")
         }
 
         val sha = sha256OfPrimaryOnnx(tmpDir)
@@ -283,7 +284,7 @@ class ModelDownloadWorker(
         }
         val reqBuilder = Request.Builder()
             .url(url)
-            .header("User-Agent", "FlowLoLo-Android/2.5")
+            .header("User-Agent", "FlowLoLo-Android/2.6.1")
         if (existingBytes > 0L) {
             reqBuilder.header("Range", "bytes=$existingBytes-")
             etagFile.takeIf { it.exists() }?.readText()?.trim()?.takeIf { it.isNotEmpty() }?.let { savedEtag ->
@@ -413,7 +414,10 @@ class ModelDownloadWorker(
     }
 
     private fun sha256OfPrimaryOnnx(dir: File): String {
-        val primary = dir.walkTopDown().firstOrNull { it.isFile && it.name.endsWith(".onnx") } ?: return "none"
+        val primary = dir.walkTopDown()
+            .filter { it.isFile && it.name.endsWith(".onnx") }
+            .sortedBy { it.name }
+            .firstOrNull() ?: return "none"
         val md = MessageDigest.getInstance("SHA-256")
         val buf = ByteArray(64 * 1024)
         FileInputStream(primary).use { fis ->

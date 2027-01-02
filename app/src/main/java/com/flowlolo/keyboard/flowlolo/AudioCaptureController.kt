@@ -210,11 +210,13 @@ class AudioCaptureController(context: Context) {
                     val elapsed = System.currentTimeMillis() - startedAtMs
                     onElapsedMs(elapsed)
 
-                    // AheadTranscriber fast pause-aware live chunking (~3.5s)
+                    // AheadTranscriber fast pause-aware live chunking (never interrupts continuous AudioRecord)
                     if (onAheadChunkWav != null) {
                         chunkBuffer.write(byteBuf, 0, readCount * 2)
                         val chunkAgeMs = System.currentTimeMillis() - lastChunkEmitAtMs
-                        if (elapsed >= 3_500L && chunkAgeMs >= 3_000L && silenceDurationMs >= 450L) {
+                        val hasPauseBoundary = elapsed >= 2_500L && chunkAgeMs >= 2_400L && silenceDurationMs >= 320L
+                        val maxContinuousWindow = chunkAgeMs >= 7_000L
+                        if (hasPauseBoundary || maxContinuousWindow) {
                             val bytes = chunkBuffer.toByteArray()
                             if (bytes.size >= SAMPLE_RATE * 2) {
                                 val tempChunk = createWavTempFile(appContext, "ahead_chunk", bytes)
@@ -252,7 +254,7 @@ class AudioCaptureController(context: Context) {
         return null
     }
 
-    suspend fun stopAndExportWav(): CaptureStopOutcome = withContext(Dispatchers.IO) {
+    suspend fun stopAndExportWav(vadSensitivity: Float = 0.50f): CaptureStopOutcome = withContext(Dispatchers.IO) {
         val job = captureJob
         val record = audioRecord
         audioRecord = null
@@ -283,18 +285,24 @@ class AudioCaptureController(context: Context) {
             return@withContext CaptureStopOutcome.TooShortOrSilent("No voice detected — speak closer to the mic.")
         }
 
-        val wavFile = createWavTempFile(appContext, "flowlolo_cap", pcmBytes)
+        val trimmedFullPcm = trimDeadAirPcm16(pcmBytes, vadSensitivity)
+        val wavFile = createWavTempFile(appContext, "flowlolo_cap", trimmedFullPcm)
         val tailWavFile = when {
             tailStart == 0 -> wavFile
-            pcmBytes.size - tailStart >= 6_400 -> createWavTempFile(
-                appContext,
-                "flowlolo_tail",
-                pcmBytes.copyOfRange(tailStart, pcmBytes.size)
-            )
+            pcmBytes.size - tailStart >= 6_400 -> {
+                val rawTail = pcmBytes.copyOfRange(tailStart, pcmBytes.size)
+                val trimmedTail = trimDeadAirPcm16(rawTail, vadSensitivity)
+                if (trimmedTail.size >= 3_200) {
+                    createWavTempFile(appContext, "flowlolo_tail", trimmedTail)
+                } else {
+                    null
+                }
+            }
             else -> null
         }
-        val shorts = ShortArray(pcmBytes.size / 2)
-        ByteBuffer.wrap(pcmBytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(shorts)
+        val exportPcm = trimmedFullPcm
+        val shorts = ShortArray(exportPcm.size / 2)
+        ByteBuffer.wrap(exportPcm).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(shorts)
 
         CaptureStopOutcome.Recorded(
             wavFile = wavFile,
@@ -343,6 +351,65 @@ class AudioCaptureController(context: Context) {
         private const val TAG = "AudioCaptureCtrl"
         const val SAMPLE_RATE = 16_000
         private const val FRAME_SAMPLES = 512
+
+        /**
+         * JVM-testable leading/trailing dead-air trimmer for 16-bit LE mono PCM audio.
+         * Derives RMS threshold from [vadSensitivity] (higher sensitivity = lower threshold = preserves softer speech)
+         * and keeps ~200ms safety padding around detected speech. Never returns empty if input contained audio.
+         */
+        fun trimDeadAirPcm16(
+            pcmBytes: ByteArray,
+            vadSensitivity: Float,
+            sampleRate: Int = SAMPLE_RATE
+        ): ByteArray {
+            val evenLen = pcmBytes.size and 1.inv()
+            if (evenLen < 2 || sampleRate <= 0) return pcmBytes
+            val clampedSens = vadSensitivity.coerceIn(0.0f, 1.0f)
+            val rmsThreshold = 320.0 - clampedSens * 220.0
+            val windowSamples = ((sampleRate * 20) / 1000).coerceAtLeast(1)
+            val windowBytes = windowSamples * 2
+            val totalWindows = evenLen / windowBytes
+            if (totalWindows <= 1) return if (evenLen == pcmBytes.size) pcmBytes else pcmBytes.copyOf(evenLen)
+
+            var firstActive = -1
+            var lastActive = -1
+            for (w in 0 until totalWindows) {
+                val start = w * windowBytes
+                val end = (start + windowBytes).coerceAtMost(evenLen)
+                var sumSq = 0.0
+                var samples = 0
+                var i = start
+                while (i + 1 < end) {
+                    val lo = pcmBytes[i].toInt() and 0xFF
+                    val hi = pcmBytes[i + 1].toInt()
+                    val s = ((hi shl 8) or lo).toShort().toDouble()
+                    sumSq += s * s
+                    samples++
+                    i += 2
+                }
+                if (samples > 0 && sqrt(sumSq / samples.toDouble()) >= rmsThreshold) {
+                    if (firstActive < 0) firstActive = w
+                    lastActive = w
+                }
+            }
+
+            if (firstActive < 0 || lastActive < 0) {
+                // Never return empty when speech may have been soft; preserve full buffer safely
+                return if (evenLen == pcmBytes.size) pcmBytes else pcmBytes.copyOf(evenLen)
+            }
+
+            // Keep ~200ms (10 x 20ms windows) speech safety padding on both sides
+            val padWindows = 10
+            val trimStartByte = ((firstActive - padWindows).coerceAtLeast(0) * windowBytes).coerceIn(0, evenLen)
+            val trimEndByte = ((lastActive + 1 + padWindows) * windowBytes).coerceIn(trimStartByte, evenLen)
+            return if (trimStartByte == 0 && trimEndByte == evenLen && evenLen == pcmBytes.size) {
+                pcmBytes
+            } else if (trimEndByte > trimStartByte) {
+                pcmBytes.copyOfRange(trimStartByte, trimEndByte)
+            } else {
+                if (evenLen == pcmBytes.size) pcmBytes else pcmBytes.copyOf(evenLen)
+            }
+        }
 
         fun createWavTempFile(context: Context, prefix: String, pcm16LeBytes: ByteArray): File {
             val file = File.createTempFile(prefix, ".wav", context.cacheDir)

@@ -6,14 +6,17 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color as AndroidColor
 import android.graphics.ImageDecoder
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.AnimatedImageDrawable
 import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Build
+import android.util.LruCache
 import android.widget.ImageView
 import androidx.compose.foundation.Canvas as ComposeCanvas
 import androidx.compose.foundation.background
@@ -79,7 +82,6 @@ import com.flowlolo.keyboard.latin.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.ConcurrentHashMap
@@ -90,7 +92,8 @@ enum class RichMediaTab(val label: String) {
     KAOMOJI(":-)"),
     ART("Art"),
     STICKERS("Stickers"),
-    GIF("GIF")
+    GIF("GIF"),
+    VIBES("Vibes")
 }
 
 enum class EmojiCategoryTab(val label: String, val icon: String) {
@@ -133,20 +136,44 @@ data class StickerItem(
     val tags: String
 )
 
+data class VibeQuickInsertItem(
+    val id: String,
+    val combo: String,
+    val title: String,
+    val category: String,
+    val tags: String
+)
+
 data class AnimatedGifItem(
     val hexCode: String,
     val emoji: String,
     val title: String,
     val tags: String,
-    val category: String = "Reactions"
+    val category: String = "Reactions",
+    val remoteGifUrl: String? = null,
+    val remotePreviewUrl: String? = null,
+    val remoteWebpUrl: String? = null,
+    val isKlipy: Boolean = false
 ) {
     val gifUrl: String
-        get() = "https://fonts.gstatic.com/s/e/notoemoji/latest/$hexCode/512.gif"
+        get() = remoteGifUrl?.takeIf { it.isNotBlank() }
+            ?: "https://fonts.gstatic.com/s/e/notoemoji/latest/$hexCode/512.gif"
+
+    val webpUrl: String
+        get() = remoteWebpUrl?.takeIf { it.isNotBlank() }
+            ?: "https://fonts.gstatic.com/s/e/notoemoji/latest/$hexCode/512.webp"
+
+    val previewUrl: String
+        get() = remotePreviewUrl?.takeIf { it.isNotBlank() } ?: gifUrl
+
+    val cacheKey: String
+        get() = hexCode.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(64).ifBlank { "gif" }
 }
 
 /**
- * Key-free searchable library of categorized Emojis, Kaomoji, Emoji Art, offline-ready Sticker PNGs,
- * Google Official Noto Animated Emoji GIFs (`fonts.gstatic.com/s/e/notoemoji/latest/<hex>/512.gif`, CC-BY 4.0),
+ * Searchable library of categorized Emojis, Kaomoji, Emoji Art, stylized graphic Sticker WEBP/PNG cards,
+ * Vibes quick-inserts, optional Klipy GIF API v1 + Google Noto Animated Emoji GIF/WebP catalog
+ * (`fonts.gstatic.com/s/e/notoemoji/latest/<hex>/512.gif`, CC-BY 4.0),
  * and local Draw/Signature PNG storage (strictly capped at MAX_SIGNATURES = 6).
  */
 object FlowLoLoMediaCatalog {
@@ -369,6 +396,11 @@ object FlowLoLoMediaCatalog {
         KaomojiItem("(✿◠‿◠)", "Sweet Flower", "Love", "cute flower sweet smile"),
         KaomojiItem("(｡♥‿♥｡)", "Heart Eyes", "Love", "love crush heart pyaar"),
         KaomojiItem("(♥ω♥*)", "Adore", "Love", "adore love dil"),
+        KaomojiItem("(っ˘з(˘⌣˘ )", "Sweet Kiss", "Love", "kiss romance couple love pyaar"),
+        KaomojiItem("(*˘︶˘*).｡.:*♡", "Dreaming", "Love", "dream love heart sweet romantic"),
+        KaomojiItem("(ɔ◔‿◔)ɔ ♥", "Sending Love", "Love", "heart send love care dil"),
+        KaomojiItem("(ﾉ´ з `)ノ", "Muah", "Love", "kiss muah cute love"),
+        KaomojiItem("♡( ◡‿◡ )", "Shy Love", "Love", "shy love blush cute dil"),
         // Shrug / Swag
         KaomojiItem("¯\\_(ツ)_/¯", "Shrug", "Shrug", "shrug whatever dunno pata nahi"),
         KaomojiItem("(⌐■_■)", "Cool Swag", "Shrug", "cool sunglasses deal swag mast"),
@@ -387,6 +419,10 @@ object FlowLoLoMediaCatalog {
         KaomojiItem("(◕‿◕✿)", "Blossom", "Cute", "flower cute kawaii"),
         KaomojiItem("(=^･ω･^=)", "Kitty", "Cute", "cat kitty billi cute"),
         KaomojiItem("(U・x・U)", "Puppy", "Cute", "dog puppy cute"),
+        KaomojiItem("(๑˃ᴗ˂)ﻭ", "Proud Yay", "Cute", "proud yay cute cheer wah"),
+        KaomojiItem("(｡•̀ᴗ-)✧", "Cute Wink", "Cute", "wink sparkle cute flirt"),
+        KaomojiItem("(ᵔᴥᵔ)", "Happy Pup", "Cute", "dog puppy happy cute smile"),
+        KaomojiItem("₍ᐢ.ˬ.ᐢ₎", "Bunny", "Cute", "bunny rabbit cute soft kawaii"),
         // Sad
         KaomojiItem("(ಥ﹏ಥ)", "Tears", "Sad", "cry tears sad emotional rona"),
         KaomojiItem("(T_T)", "Crying", "Sad", "cry sad tears rona"),
@@ -398,70 +434,114 @@ object FlowLoLoMediaCatalog {
         EmojiArtItem("💌✨🌹\n❤️🫶❤️\n😘💖✨", "Love Letter", "Love", "love rose kiss dil letter"),
         EmojiArtItem("🌸🫂🌸\n💛🫶💛\n✨💖✨", "Big Hug", "Love", "hug care friend gale"),
         EmojiArtItem("🌹🌷🌺\n💐🌸🌻\n🌿💚🌿", "Bouquet", "Love", "flowers bouquet rose phool"),
+        EmojiArtItem("💖💘💝\n  ❤️‍🔥  \n💝💘💖", "Love Burst", "Love", "love burst heart romance dil"),
         EmojiArtItem("🪔✨🙏✨🪔\n🌸 Namaste 🌸\n💛✨🙏✨💛", "Namaste", "Wishes", "namaste diya shubh thanks india"),
         EmojiArtItem("☀️🌼✨\nGood Morning\n☕🙏🌿", "Good Morning", "Wishes", "morning chai suprabhat subah"),
         EmojiArtItem("🌙⭐✨\nSweet Dreams\n💤🌌✨", "Good Night", "Wishes", "night sleep moon shubh ratri"),
         EmojiArtItem("🕯️🕯️🕯️\n🎂🍓🎂\n🥳🎁🎈", "Birthday", "Wishes", "birthday cake party janamdin"),
         EmojiArtItem("🪔✨🎆\n✨🏠✨\n🍬🙏🪔", "Festive Diya", "Wishes", "diwali festive diya mithai"),
+        EmojiArtItem("🎊🎉🥳\n✨ Boom ✨\n🎈🥂🎁", "Party Blast", "Wishes", "party congrats celebrate badhai"),
         EmojiArtItem("  💨💨\n☕☕☕\nChai Time!", "Chai Break", "Vibes", "chai coffee tea break subah"),
         EmojiArtItem("  👑\n😎🔥💯\nBoss Mode", "Boss Mode", "Vibes", "boss swag cool king mast"),
         EmojiArtItem("  🚀\n🔥💨🔥\nLet's Go!", "Launch", "Vibes", "rocket launch startup hustle"),
         EmojiArtItem("🏏💥🔥\n🏆🥇🎉\n🇮🇳👏🇮🇳", "Champion", "Vibes", "cricket win trophy india jeet"),
         EmojiArtItem("🎧🎶✨\n🎵💃🕺\n🔊💜🔥", "Music Vibe", "Vibes", "music dance party gaana"),
+        EmojiArtItem("☕💻⚡\nFocus Mode\n🚀📈✨", "Coffee & Code", "Vibes", "work code coffee office focus"),
+        EmojiArtItem("Disco Night\n🪩💃🕺🪩\n🎶✨🔥🎶", "Dance Floor", "Vibes", "dance party disco fun night"),
         EmojiArtItem("✧･ﾟ: *✧･ﾟ:* *:･ﾟ✧*:･ﾟ✧", "Sparkle Line", "Borders", "divider border sparkle line"),
-        EmojiArtItem("★·.·´¯`·.·★ ✨ ★·.·´¯`·.·★", "Star Frame", "Borders", "star border divider frame")
+        EmojiArtItem("★·.·´¯`·.·★ ✨ ★·.·´¯`·.·★", "Star Frame", "Borders", "star border divider frame"),
+        EmojiArtItem("══♡═══♡═══♡══", "Heart Line", "Borders", "heart divider love border line"),
+        EmojiArtItem("˚₊· ͟͟͞͞➳❥ ✨ ˚₊· ͟͟͞͞➳❥", "Sparkle Arrow", "Borders", "aesthetic cute border arrow sparkle")
     )
 
     val STICKER_CATALOG: List<StickerItem> = listOf(
+        // Indian
         StickerItem("namaste", "🙏", "Namaste", "Indian", 0xFFF59E0B, "namaste please thanks pranam shukriya hello"),
         StickerItem("chai_time", "☕", "Chai Time!", "Indian", 0xFFEA580C, "chai tea coffee break subah shaam"),
         StickerItem("shukriya", "🫶", "Shukriya", "Indian", 0xFFEC4899, "shukriya thanks thank you dhanyawad dil"),
         StickerItem("mast_hai", "🔥", "Mast Hai!", "Indian", 0xFFEF4444, "mast fire awesome lit zabardast"),
         StickerItem("jai_hind", "🇮🇳", "Jai Hind!", "Indian", 0xFF16A34A, "india bharat tiranga jai hind"),
+        StickerItem("arre_yaar", "🤦", "Arre Yaar!", "Indian", 0xFFD97706, "arre yaar oh no facepalm desi"),
+        StickerItem("bilkul_pakka", "💯", "Bilkul Pakka", "Indian", 0xFF059669, "pakka done 100 agree desi confirm"),
+        // Reactions
         StickerItem("haha_lol", "😂", "HAHAHA", "Reactions", 0xFFEAB308, "laugh funny lol haha comedy hasi"),
         StickerItem("love_you", "❤️", "Love You", "Reactions", 0xFFE11D48, "love heart pyaar dil"),
         StickerItem("mind_blown", "🤯", "OMG!!", "Reactions", 0xFF7C3AED, "omg shock mind blown crazy"),
         StickerItem("swag_boss", "😎", "Okay Boss", "Reactions", 0xFF2563EB, "cool swag boss ok done"),
+        StickerItem("respect_salute", "🫡", "Respect!", "Reactions", 0xFF0F766E, "respect salute ji sir done"),
+        StickerItem("eyes_on_it", "👀", "Spotted!", "Reactions", 0xFF6366F1, "eyes spotted tea notice look"),
+        // Wishes
         StickerItem("celebrate", "🥳", "Congrats!", "Wishes", 0xFF9333EA, "congrats party celebrate badhai win"),
         StickerItem("birthday", "🎂", "Happy B'Day", "Wishes", 0xFFDB2777, "birthday cake janamdin party wishes"),
         StickerItem("good_morning", "☀️", "Good Morning", "Wishes", 0xFFF97316, "good morning suprabhat sun subah"),
         StickerItem("good_night", "🌙", "Good Night", "Wishes", 0xFF4F46E5, "good night sleep moon raat shubh ratri"),
+        StickerItem("shubh_diwali", "🪔", "Shubh Diwali", "Wishes", 0xFFF59E0B, "diwali festive diya shubh wishes india"),
+        StickerItem("best_luck", "🤞", "All The Best", "Wishes", 0xFF10B981, "luck best wishes exam interview"),
+        // Work
         StickerItem("on_my_way", "🚀", "On My Way", "Work", 0xFF0EA5E9, "rocket fast coming omw abhi aaya"),
         StickerItem("done_deal", "✅", "Done Deal", "Work", 0xFF10B981, "done check agreed ho gaya pakka"),
-        StickerItem("call_me", "📞", "Call Me", "Work", 0xFF0D9488, "call phone baat meeting ping")
+        StickerItem("call_me", "📞", "Call Me", "Work", 0xFF0D9488, "call phone baat meeting ping"),
+        StickerItem("meeting_time", "💼", "In A Meeting", "Work", 0xFF334155, "meeting office work call busy"),
+        StickerItem("shipped_it", "⚡", "Shipped It!", "Work", 0xFF7C3AED, "launch deploy fast shipped done"),
+        // Gen-Z
+        StickerItem("no_cap", "🧢", "No Cap", "Gen-Z", 0xFF2563EB, "no cap real truth honest genz"),
+        StickerItem("slay_mode", "✨", "Slay!", "Gen-Z", 0xFFEC4899, "slay queen aesthetic fire genz"),
+        StickerItem("vibe_check", "💜", "Vibe Check", "Gen-Z", 0xFF7C3AED, "vibe check mood purple genz flowlolo"),
+        StickerItem("say_less", "🤝", "Say Less", "Gen-Z", 0xFF14B8A6, "say less bet deal ok genz"),
+        StickerItem("main_char", "👑", "Main Character", "Gen-Z", 0xFFF59E0B, "crown main character energy hero genz"),
+        StickerItem("big_yikes", "🫠", "I'm Melting", "Gen-Z", 0xFFF97316, "melting awkward oof cringe genz")
+    )
+
+    val VIBES_QUICK_INSERTS: List<VibeQuickInsertItem> = listOf(
+        VibeQuickInsertItem("purple_aura", "✨💜✨", "Purple Aura", "Love", "aura purple sparkle aesthetic love"),
+        VibeQuickInsertItem("dil_se", "❤️‍🔥🌹", "Dil Se", "Love", "love heart fire rose passion pyaar"),
+        VibeQuickInsertItem("big_hug", "🫂💛🫶", "Warm Hug", "Love", "hug care friend pyaar love"),
+        VibeQuickInsertItem("cute_crush", "🥹💗✨", "Soft Vibes", "Love", "soft cute blush heart crush"),
+        VibeQuickInsertItem("full_fire", "🔥💯🚀", "Full Fire", "Energy", "fire lit 100 rocket hype energy"),
+        VibeQuickInsertItem("boss_energy", "😎👑⚡", "Boss Energy", "Energy", "boss crown cool swag energy"),
+        VibeQuickInsertItem("focus_flow", "☕💻✨", "Focus Flow", "Energy", "focus work coffee code grind"),
+        VibeQuickInsertItem("desi_chai", "☕🙏✨", "Chai Vibes", "Desi", "chai namaste india morning vibe"),
+        VibeQuickInsertItem("festive_glow", "🪔🎆💛", "Festive Glow", "Desi", "diwali diya festive lights india"),
+        VibeQuickInsertItem("team_india", "🇮🇳🏏🔥", "Cricket Hype", "Desi", "india cricket ipl match win"),
+        VibeQuickInsertItem("bday_boom", "🎂🥳🎉", "B'Day Boom", "Celebrate", "birthday cake party wish celebrate"),
+        VibeQuickInsertItem("champ_mode", "🏆👏🎊", "Big Win", "Celebrate", "win trophy congrats clap celebrate")
     )
 
     val ANIMATED_GIFS = listOf(
         AnimatedGifItem("1f602", "😂", "Laughing", "laugh funny haha lol hasi comedy", "Reactions"),
         AnimatedGifItem("2764_fe0f", "❤️", "Heart", "love heart pyaar dil red", "Love"),
-        AnimatedGifItem("1f525", "🔥", "Fire", "fire lit mast hot awesome", "Vibes"),
+        AnimatedGifItem("1f525", "🔥", "Fire", "fire lit mast hot awesome desi", "Desi"),
         AnimatedGifItem("1f44f", "👏", "Clap", "clap bravo congrats applause wah", "Celebrate"),
         AnimatedGifItem("1f389", "🎉", "Party", "party celebrate congrats birthday", "Celebrate"),
         AnimatedGifItem("1f60d", "😍", "Heart Eyes", "love crush wow cute adorable", "Love"),
-        AnimatedGifItem("1f64f", "🙏", "Namaste", "namaste please thanks namaskar shukriya", "Vibes"),
+        AnimatedGifItem("1f64f", "🙏", "Namaste", "namaste please thanks namaskar shukriya desi", "Desi"),
         AnimatedGifItem("1f44d", "👍", "Thumbs Up", "ok yes good nice agree done", "Reactions"),
         AnimatedGifItem("1f92f", "🤯", "Mind Blown", "mind blown shock omg crazy", "Reactions"),
-        AnimatedGifItem("1f680", "🚀", "Rocket", "rocket launch fast grow startup", "Vibes"),
+        AnimatedGifItem("1f680", "🚀", "Rocket", "rocket launch fast grow startup work", "Work"),
         AnimatedGifItem("1f4af", "💯", "100", "100 perfect agree sach real", "Reactions"),
         AnimatedGifItem("1f973", "🥳", "Celebrate", "party birthday cheer celebration", "Celebrate"),
-        AnimatedGifItem("1f483", "💃", "Dance", "dance nach happy party music", "Celebrate"),
+        AnimatedGifItem("1f483", "💃", "Dance", "dance nach happy party music desi", "Desi"),
         AnimatedGifItem("1f62d", "😭", "Cry", "cry sad tears emotional rona", "Reactions"),
-        AnimatedGifItem("1f60e", "😎", "Cool", "cool swag boss sunglasses", "Vibes"),
-        AnimatedGifItem("1f91d", "🤝", "Handshake", "deal partner agree business", "Vibes"),
+        AnimatedGifItem("1f60e", "😎", "Cool", "cool swag boss sunglasses desi", "Desi"),
+        AnimatedGifItem("1f91d", "🤝", "Handshake", "deal partner agree business work", "Work"),
         AnimatedGifItem("1fac2", "🫂", "Hug", "hug pyaar care friend comfort", "Love"),
         AnimatedGifItem("1fae1", "🫡", "Salute", "salute respect sir yes done", "Reactions"),
         AnimatedGifItem("1f914", "🤔", "Thinking", "think hmm doubt question", "Reactions"),
         AnimatedGifItem("1f929", "🤩", "Starry", "wow amazing star bright", "Celebrate"),
-        AnimatedGifItem("1f4b0", "💰", "Money", "money cash payment rupee wealth", "Vibes"),
-        AnimatedGifItem("2615", "☕", "Chai / Coffee", "chai coffee tea morning work", "Vibes"),
+        AnimatedGifItem("1f4b0", "💰", "Money", "money cash payment rupee wealth work", "Work"),
+        AnimatedGifItem("2615", "☕", "Chai / Coffee", "chai coffee tea morning work desi", "Desi"),
         AnimatedGifItem("1f3c6", "🏆", "Trophy", "win winner first champion award", "Celebrate"),
         AnimatedGifItem("2728", "✨", "Sparkles", "sparkle magic clean wow shine", "Love"),
         AnimatedGifItem("1f609", "😉", "Wink", "wink playful tease smile", "Love"),
-        AnimatedGifItem("1f634", "😴", "Sleep", "sleep tired goodnight sone", "Reactions"),
+        AnimatedGifItem("1f634", "😴", "Sleep", "sleep tired goodnight sone meme", "Memes"),
         AnimatedGifItem("1f44b", "👋", "Wave", "hi hello bye tata wave", "Reactions"),
         AnimatedGifItem("1f382", "🎂", "Birthday", "birthday cake happy party", "Celebrate"),
-        AnimatedGifItem("1f621", "😡", "Angry", "angry mad gussa rage", "Reactions"),
-        AnimatedGifItem("1f440", "👀", "Eyes", "eyes looking watch notice", "Reactions")
+        AnimatedGifItem("1f621", "😡", "Angry", "angry mad gussa rage meme", "Memes"),
+        AnimatedGifItem("1f440", "👀", "Eyes", "eyes looking watch notice meme", "Memes"),
+        AnimatedGifItem("1f4aa", "💪", "Strong", "strong muscle power gym work hustle", "Work"),
+        AnimatedGifItem("1f422", "🐢", "Slow", "slow turtle late wait meme funny", "Memes"),
+        AnimatedGifItem("1f4a9", "💩", "Oops", "oops poop funny joke meme", "Memes"),
+        AnimatedGifItem("1f54a_fe0f", "🕊️", "Peace", "peace dove calm love shanti", "Love")
     )
 
     private fun assetFilesForCategory(category: EmojiCategoryTab): List<String> = when (category) {
@@ -553,6 +633,15 @@ object FlowLoLoMediaCatalog {
         }
     }
 
+    fun filterVibes(query: String, category: String = "All"): List<VibeQuickInsertItem> {
+        val q = query.trim().lowercase()
+        return VIBES_QUICK_INSERTS.filter { item ->
+            val catOk = q.isNotEmpty() || category == "All" || item.category.equals(category, ignoreCase = true)
+            val qOk = q.isEmpty() || item.tags.contains(q) || item.title.lowercase().contains(q) || item.combo.contains(q)
+            catOk && qOk
+        }
+    }
+
     fun filterGifs(query: String): List<AnimatedGifItem> = filterGifs(query, "All")
 
     fun filterGifs(query: String, category: String): List<AnimatedGifItem> {
@@ -567,58 +656,210 @@ object FlowLoLoMediaCatalog {
     private fun clipboardMediaDir(context: Context): File =
         File(context.filesDir, "clipboard").apply { mkdirs() }
 
-    fun cachedGifFile(context: Context, item: AnimatedGifItem): File =
-        File(clipboardMediaDir(context), "flowlolo_gif_${item.hexCode}.gif")
+    private val stickerPreviewCache = LruCache<String, Bitmap>(32)
 
-    suspend fun ensureStickerContentUri(context: Context, item: StickerItem): Uri? = withContext(Dispatchers.IO) {
-        val target = File(clipboardMediaDir(context), "flowlolo_sticker_${item.id}.png")
+    fun stickerMimeType(preferWebp: Boolean = false): String =
+        if (preferWebp) "image/webp" else "image/png"
+
+    fun cachedStickerFile(context: Context, item: StickerItem, preferWebp: Boolean = false): File {
+        val ext = if (preferWebp) "webp" else "png"
+        return File(clipboardMediaDir(context), "flowlolo_sticker_v2_${item.id}.$ext")
+    }
+
+    fun cachedGifFile(context: Context, item: AnimatedGifItem): File =
+        File(clipboardMediaDir(context), "flowlolo_gif_${item.cacheKey}.gif")
+
+    private fun cachedWebpFile(context: Context, item: AnimatedGifItem): File =
+        File(clipboardMediaDir(context), "flowlolo_gif_${item.cacheKey}.webp")
+
+    private fun shiftColorBrightness(color: Int, factor: Float): Int {
+        val a = AndroidColor.alpha(color)
+        val r = (AndroidColor.red(color) * factor).toInt().coerceIn(0, 255)
+        val g = (AndroidColor.green(color) * factor).toInt().coerceIn(0, 255)
+        val b = (AndroidColor.blue(color) * factor).toInt().coerceIn(0, 255)
+        return AndroidColor.argb(a, r, g, b)
+    }
+
+    private fun renderStickerBitmap(item: StickerItem): Bitmap {
+        val w = 512
+        val h = 320
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val accentInt = item.accentHex.toInt()
+        val lightAccent = shiftColorBrightness(accentInt, 1.24f)
+        val deepAccent = shiftColorBrightness(accentInt, 0.62f)
+
+        val cardRect = RectF(18f, 18f, w - 18f, h - 22f)
+        val shadowRect = RectF(22f, 26f, w - 14f, h - 14f)
+
+        // Soft drop shadow for sticker depth
+        val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = AndroidColor.argb(72, 15, 23, 42)
+            style = Paint.Style.FILL
+        }
+        canvas.drawRoundRect(shadowRect, 54f, 54f, shadowPaint)
+
+        // Rich diagonal gradient body
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                cardRect.left, cardRect.top, cardRect.right, cardRect.bottom,
+                intArrayOf(lightAccent, accentInt, deepAccent),
+                floatArrayOf(0f, 0.52f, 1f),
+                Shader.TileMode.CLAMP
+            )
+            style = Paint.Style.FILL
+        }
+        canvas.drawRoundRect(cardRect, 54f, 54f, bgPaint)
+
+        // Subtle decorative glossy highlights inside clipped rounded card
+        canvas.save()
+        val clipPath = Path().apply {
+            addRoundRect(cardRect, 54f, 54f, Path.Direction.CW)
+        }
+        canvas.clipPath(clipPath)
+        val orbPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = AndroidColor.argb(46, 255, 255, 255)
+            style = Paint.Style.FILL
+        }
+        canvas.drawCircle(92f, 64f, 120f, orbPaint)
+        canvas.drawCircle(w - 60f, h - 52f, 96f, orbPaint)
+        val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = AndroidColor.argb(120, 255, 255, 255)
+            style = Paint.Style.FILL
+        }
+        canvas.drawCircle(76f, 76f, 8f, dotPaint)
+        canvas.drawCircle(104f, 54f, 5f, dotPaint)
+        canvas.drawCircle(w - 80f, h - 70f, 7f, dotPaint)
+        canvas.restore()
+
+        // Crisp double artwork border (outer white sticker edge + soft inner glow)
+        val outerBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = AndroidColor.argb(242, 255, 255, 255)
+            style = Paint.Style.STROKE
+            strokeWidth = 9f
+        }
+        canvas.drawRoundRect(cardRect, 54f, 54f, outerBorderPaint)
+        val innerRect = RectF(cardRect.left + 9f, cardRect.top + 9f, cardRect.right - 9f, cardRect.bottom - 9f)
+        val innerBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = AndroidColor.argb(95, 255, 255, 255)
+            style = Paint.Style.STROKE
+            strokeWidth = 2.5f
+        }
+        canvas.drawRoundRect(innerRect, 46f, 46f, innerBorderPaint)
+
+        // Category badge pill top-right
+        val catLabel = item.category.uppercase()
+        val catTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = AndroidColor.WHITE
+            textSize = 20f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+        val catW = (catTextPaint.measureText(catLabel) + 28f).coerceAtLeast(84f)
+        val catRect = RectF(cardRect.right - 22f - catW, cardRect.top + 18f, cardRect.right - 22f, cardRect.top + 52f)
+        val catBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = AndroidColor.argb(66, 0, 0, 0)
+            style = Paint.Style.FILL
+        }
+        canvas.drawRoundRect(catRect, 18f, 18f, catBgPaint)
+        canvas.drawText(catLabel, catRect.centerX(), catRect.centerY() + 7f, catTextPaint)
+
+        // Bold sticker emoji illustration
+        val emojiPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = 132f
+            textAlign = Paint.Align.CENTER
+            setShadowLayer(8f, 0f, 5f, AndroidColor.argb(95, 0, 0, 0))
+        }
+        canvas.drawText(item.emoji, w / 2f, 178f, emojiPaint)
+
+        // Stylized auto-scaled bold caption typography
+        val maxTextWidth = w - 92f
+        var captionSize = 54f
+        val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = AndroidColor.WHITE
+            textSize = captionSize
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+            setShadowLayer(6f, 0f, 3f, AndroidColor.argb(125, 0, 0, 0))
+        }
+        while (captionSize > 30f && labelPaint.measureText(item.caption) > maxTextWidth) {
+            captionSize -= 2f
+            labelPaint.textSize = captionSize
+        }
+        canvas.drawText(item.caption, w / 2f, 260f, labelPaint)
+        return bmp
+    }
+
+    private fun compressStickerFile(bmp: Bitmap, target: File, preferWebp: Boolean): Boolean {
+        val tmp = File(target.parentFile, "${target.name}.tmp")
+        return runCatching {
+            val format = if (preferWebp) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    Bitmap.CompressFormat.WEBP_LOSSY
+                } else {
+                    @Suppress("DEPRECATION")
+                    Bitmap.CompressFormat.WEBP
+                }
+            } else {
+                Bitmap.CompressFormat.PNG
+            }
+            val quality = if (preferWebp) 90 else 95
+            FileOutputStream(tmp).use { fos ->
+                bmp.compress(format, quality, fos)
+            }
+            if (tmp.length() > 256L) {
+                target.delete()
+                tmp.renameTo(target)
+            } else {
+                tmp.delete()
+                false
+            }
+        }.getOrDefault(false)
+    }
+
+    suspend fun loadStickerPreviewBitmap(
+        context: Context,
+        item: StickerItem,
+        preferWebp: Boolean = false
+    ): Bitmap? {
+        stickerPreviewCache.get(item.id)?.takeIf { !it.isRecycled }?.let { return it }
+        return withContext(Dispatchers.IO) {
+            stickerPreviewCache.get(item.id)?.takeIf { !it.isRecycled }?.let { return@withContext it }
+            val file = cachedStickerFile(context, item, preferWebp)
+            if (!file.exists() || file.length() < 256L) {
+                val rendered = runCatching { renderStickerBitmap(item) }.getOrNull()
+                if (rendered != null) {
+                    compressStickerFile(rendered, file, preferWebp)
+                    val thumb = runCatching { Bitmap.createScaledBitmap(rendered, 256, 160, true) }.getOrNull()
+                    if (thumb != null && thumb !== rendered) {
+                        rendered.recycle()
+                        stickerPreviewCache.put(item.id, thumb)
+                        return@withContext thumb
+                    }
+                    stickerPreviewCache.put(item.id, rendered)
+                    return@withContext rendered
+                }
+            }
+            val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
+            val decoded = runCatching { BitmapFactory.decodeFile(file.absolutePath, opts) }.getOrNull()
+            if (decoded != null) {
+                stickerPreviewCache.put(item.id, decoded)
+            }
+            decoded
+        }
+    }
+
+    suspend fun ensureStickerContentUri(
+        context: Context,
+        item: StickerItem,
+        preferWebp: Boolean = false
+    ): Uri? = withContext(Dispatchers.IO) {
+        val target = cachedStickerFile(context, item, preferWebp)
         if (!target.exists() || target.length() < 256L) {
             val rendered = runCatching {
-                val w = 512
-                val h = 280
-                val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                val bmp = renderStickerBitmap(item)
                 try {
-                    val canvas = Canvas(bmp)
-                    val accentInt = item.accentHex.toInt()
-                    val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        color = accentInt
-                        style = Paint.Style.FILL
-                    }
-                    val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        color = AndroidColor.WHITE
-                        alpha = 210
-                        style = Paint.Style.STROKE
-                        strokeWidth = 8f
-                    }
-                    val rect = RectF(14f, 14f, w - 14f, h - 14f)
-                    canvas.drawRoundRect(rect, 46f, 46f, bgPaint)
-                    canvas.drawRoundRect(rect, 46f, 46f, borderPaint)
-
-                    val emojiPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        textSize = 112f
-                        textAlign = Paint.Align.CENTER
-                    }
-                    canvas.drawText(item.emoji, w / 2f, 148f, emojiPaint)
-
-                    val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        color = AndroidColor.WHITE
-                        textSize = 52f
-                        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-                        textAlign = Paint.Align.CENTER
-                    }
-                    canvas.drawText(item.caption, w / 2f, 232f, labelPaint)
-
-                    val tmp = File(target.parentFile, "${target.name}.tmp")
-                    FileOutputStream(tmp).use { fos ->
-                        bmp.compress(Bitmap.CompressFormat.PNG, 95, fos)
-                    }
-                    if (tmp.length() > 256L) {
-                        target.delete()
-                        tmp.renameTo(target)
-                    } else {
-                        tmp.delete()
-                        false
-                    }
+                    compressStickerFile(bmp, target, preferWebp)
                 } finally {
                     if (!bmp.isRecycled) bmp.recycle()
                 }
@@ -628,39 +869,48 @@ object FlowLoLoMediaCatalog {
         uriForClipboardFile(context, target)
     }
 
-    suspend fun ensureGifContentUri(context: Context, item: AnimatedGifItem): Uri? = withContext(Dispatchers.IO) {
-        val target = cachedGifFile(context, item)
-        if (!target.exists() || target.length() < 256L) {
-            val req = Request.Builder()
-                .url(item.gifUrl)
-                .header("User-Agent", "FlowLoLo/2.6")
-                .build()
-            val ok = runCatching {
-                SharedHttpClients.apiClient.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) return@use false
-                    val body = resp.body ?: return@use false
-                    val tmp = File(target.parentFile, "${target.name}.tmp")
-                    body.byteStream().use { input ->
-                        FileOutputStream(tmp).use { out ->
-                            input.copyTo(out, 16 * 1024)
-                        }
-                    }
-                    if (tmp.length() > 256L) {
-                        target.delete()
-                        tmp.renameTo(target)
-                    } else {
-                        tmp.delete()
-                        false
-                    }
-                }
-            }.getOrDefault(false)
-            if (!ok || !target.exists()) return@withContext null
-        }
-        runCatching {
-            val authority = context.getString(R.string.clipboard_provider_authority)
-            FileProvider.getUriForFile(context, authority, target)
-        }.getOrNull()
+    fun resolveCachedGifOrWebpFile(context: Context, item: AnimatedGifItem): File? {
+        val gifFile = cachedGifFile(context, item)
+        if (KlipyGifClient.isValidGifOrWebpFile(gifFile)) return gifFile
+        if (gifFile.exists()) runCatching { gifFile.delete() }
+
+        val webpFile = cachedWebpFile(context, item)
+        if (KlipyGifClient.isValidGifOrWebpFile(webpFile)) return webpFile
+        if (webpFile.exists()) runCatching { webpFile.delete() }
+        return null
     }
+
+    suspend fun ensureGifContentWithMime(context: Context, item: AnimatedGifItem): Pair<Uri, String>? =
+        withContext(Dispatchers.IO) {
+            val cached = resolveCachedGifOrWebpFile(context, item)
+            if (cached != null) {
+                val uri = uriForClipboardFile(context, cached) ?: return@withContext null
+                return@withContext uri to KlipyGifClient.mimeTypeForFile(cached)
+            }
+            if (FlowLoLoPrefs.snapshot.value.offlineOnly) return@withContext null
+
+            val gifTarget = cachedGifFile(context, item)
+            val gifOk = KlipyGifClient.downloadAndValidateMedia(item.gifUrl, gifTarget)
+            if (gifOk && KlipyGifClient.isValidGifOrWebpFile(gifTarget)) {
+                val uri = uriForClipboardFile(context, gifTarget) ?: return@withContext null
+                return@withContext uri to KlipyGifClient.mimeTypeForFile(gifTarget)
+            }
+
+            // Fallback to animated WebP (helps when Noto .gif fails/404s or Klipy returns webp-only)
+            val webpUrl = item.webpUrl
+            if (webpUrl.isNotBlank() && webpUrl != item.gifUrl) {
+                val webpTarget = cachedWebpFile(context, item)
+                val webpOk = KlipyGifClient.downloadAndValidateMedia(webpUrl, webpTarget)
+                if (webpOk && KlipyGifClient.isValidGifOrWebpFile(webpTarget)) {
+                    val uri = uriForClipboardFile(context, webpTarget) ?: return@withContext null
+                    return@withContext uri to KlipyGifClient.mimeTypeForFile(webpTarget)
+                }
+            }
+            null
+        }
+
+    suspend fun ensureGifContentUri(context: Context, item: AnimatedGifItem): Uri? =
+        ensureGifContentWithMime(context, item)?.first
 
     fun trimBeyond(context: Context, maxCount: Int = MAX_SIGNATURES): List<File> {
         val limit = maxCount.coerceAtLeast(0)
@@ -768,13 +1018,39 @@ object FlowLoLoMediaCatalog {
     }
 }
 
+private suspend fun loadAnimatedPreviewDrawable(context: Context, item: AnimatedGifItem): Drawable? =
+    withContext(Dispatchers.IO) {
+        var file = FlowLoLoMediaCatalog.resolveCachedGifOrWebpFile(context, item)
+        if (file == null) {
+            if (!FlowLoLoPrefs.snapshot.value.offlineOnly) {
+                FlowLoLoMediaCatalog.ensureGifContentWithMime(context, item)
+                file = FlowLoLoMediaCatalog.resolveCachedGifOrWebpFile(context, item)
+            }
+        }
+        val target = file ?: return@withContext null
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val src = ImageDecoder.createSource(target)
+                ImageDecoder.decodeDrawable(src)
+            } else {
+                val bmp = BitmapFactory.decodeFile(target.absolutePath) ?: return@runCatching null
+                android.graphics.drawable.BitmapDrawable(context.resources, bmp)
+            }
+        }.getOrElse {
+            // Corrupt blob that failed decoding despite header: remove cleanly so emoji preview stays visible
+            runCatching { target.delete() }
+            null
+        }
+    }
+
 @Composable
 fun AnimatedGifTile(
     item: AnimatedGifItem,
     isDarkSurface: Boolean,
     modifier: Modifier = Modifier,
     onSelectGif: (Uri) -> Unit,
-    onFallbackEmoji: (String) -> Unit
+    onFallbackEmoji: (String) -> Unit,
+    onSelectGifWithMime: ((Uri, String) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -786,25 +1062,8 @@ fun AnimatedGifTile(
     val fgColor = if (isDarkSurface) Color(0xFFF1F5F9) else Color(0xFF111827)
     val accent = Color(0xFF7C3AED)
 
-    LaunchedEffect(item.hexCode) {
-        drawable = withContext(Dispatchers.IO) {
-            val file = FlowLoLoMediaCatalog.cachedGifFile(context, item)
-            if (!file.exists() || file.length() < 256L) {
-                FlowLoLoMediaCatalog.ensureGifContentUri(context, item)
-            }
-            if (!file.exists() || file.length() < 256L) return@withContext null
-            runCatching {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    val src = ImageDecoder.createSource(file)
-                    val d = ImageDecoder.decodeDrawable(src)
-                    if (d is AnimatedImageDrawable) d.start()
-                    d
-                } else {
-                    val bmp = BitmapFactory.decodeFile(file.absolutePath) ?: return@runCatching null
-                    android.graphics.drawable.BitmapDrawable(context.resources, bmp)
-                }
-            }.getOrNull()
-        }
+    LaunchedEffect(item.hexCode, item.gifUrl) {
+        drawable = loadAnimatedPreviewDrawable(context, item)
     }
 
     DisposableEffect(item.hexCode, drawable) {
@@ -825,10 +1084,14 @@ fun AnimatedGifTile(
             .clickable(enabled = !isSending) {
                 isSending = true
                 scope.launch {
-                    val uri = FlowLoLoMediaCatalog.ensureGifContentUri(context, item)
+                    val result = FlowLoLoMediaCatalog.ensureGifContentWithMime(context, item)
                     isSending = false
-                    if (uri != null) {
-                        onSelectGif(uri)
+                    if (result != null) {
+                        if (onSelectGifWithMime != null) {
+                            onSelectGifWithMime(result.first, result.second)
+                        } else {
+                            onSelectGif(result.first)
+                        }
                     } else {
                         onFallbackEmoji(item.emoji)
                     }
@@ -845,29 +1108,47 @@ fun AnimatedGifTile(
                 .background(if (isDarkSurface) Color(0xFF1A1F2B) else Color(0xFFF3F6FA)),
             contentAlignment = Alignment.Center
         ) {
-            when {
-                isSending -> CircularProgressIndicator(
-                    modifier = Modifier.size(20.dp),
-                    strokeWidth = 2.dp,
-                    color = accent
+            // Render emoji preview underneath ImageView so transparent frame 0 never leaves a blank icon
+            Text(item.emoji, fontSize = 24.sp)
+            val activeDrawable = drawable
+            if (activeDrawable != null) {
+                AndroidView(
+                    factory = { ctx ->
+                        ImageView(ctx).apply {
+                            scaleType = ImageView.ScaleType.FIT_CENTER
+                        }
+                    },
+                    update = { imgView ->
+                        if (imgView.drawable !== activeDrawable) {
+                            imgView.setImageDrawable(activeDrawable)
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && activeDrawable is AnimatedImageDrawable) {
+                                activeDrawable.repeatCount = AnimatedImageDrawable.REPEAT_INFINITE
+                                imgView.post {
+                                    runCatching {
+                                        if (imgView.drawable === activeDrawable && !activeDrawable.isRunning) {
+                                            activeDrawable.start()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize().padding(2.dp)
                 )
-                drawable != null -> {
-                    AndroidView(
-                        factory = { ctx ->
-                            ImageView(ctx).apply {
-                                scaleType = ImageView.ScaleType.FIT_CENTER
-                            }
-                        },
-                        update = { imgView ->
-                            imgView.setImageDrawable(drawable)
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && drawable is AnimatedImageDrawable) {
-                                (drawable as AnimatedImageDrawable).start()
-                            }
-                        },
-                        modifier = Modifier.fillMaxSize().padding(2.dp)
+            }
+            if (isSending) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.25f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = Color.White
                     )
                 }
-                else -> Text(item.emoji, fontSize = 24.sp)
             }
         }
         Column(
@@ -889,7 +1170,7 @@ fun AnimatedGifTile(
                     .padding(horizontal = 5.dp, vertical = 1.dp)
             ) {
                 Text(
-                    text = "GIF",
+                    text = if (item.isKlipy) "KLIPY" else "GIF",
                     fontSize = 9.sp,
                     fontWeight = FontWeight.Bold,
                     color = if (isDarkSurface) Color(0xFFC4B5FD) else accent,
@@ -906,7 +1187,8 @@ fun GifThumbnailTile(
     item: AnimatedGifItem,
     isDarkSurface: Boolean,
     onSelectGif: (Uri) -> Unit,
-    onFallbackEmoji: (String) -> Unit
+    onFallbackEmoji: (String) -> Unit,
+    onSelectGifWithMime: ((Uri, String) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -918,24 +1200,15 @@ fun GifThumbnailTile(
     val fgColor = if (isDarkSurface) Color(0xFFF1F5F9) else Color(0xFF111827)
     val accent = Color(0xFF7C3AED)
 
-    LaunchedEffect(item.hexCode) {
-        drawable = withContext(Dispatchers.IO) {
-            val file = FlowLoLoMediaCatalog.cachedGifFile(context, item)
-            if (!file.exists() || file.length() < 256L) {
-                FlowLoLoMediaCatalog.ensureGifContentUri(context, item)
+    LaunchedEffect(item.hexCode, item.gifUrl) {
+        drawable = loadAnimatedPreviewDrawable(context, item)
+    }
+
+    DisposableEffect(item.hexCode, drawable) {
+        onDispose {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && drawable is AnimatedImageDrawable) {
+                runCatching { (drawable as AnimatedImageDrawable).stop() }
             }
-            if (!file.exists() || file.length() < 256L) return@withContext null
-            runCatching {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    val src = ImageDecoder.createSource(file)
-                    val d = ImageDecoder.decodeDrawable(src)
-                    if (d is AnimatedImageDrawable) d.start()
-                    d
-                } else {
-                    val bmp = BitmapFactory.decodeFile(file.absolutePath) ?: return@runCatching null
-                    android.graphics.drawable.BitmapDrawable(context.resources, bmp)
-                }
-            }.getOrNull()
         }
     }
 
@@ -948,10 +1221,14 @@ fun GifThumbnailTile(
             .clickable(enabled = !isSending) {
                 isSending = true
                 scope.launch {
-                    val uri = FlowLoLoMediaCatalog.ensureGifContentUri(context, item)
+                    val result = FlowLoLoMediaCatalog.ensureGifContentWithMime(context, item)
                     isSending = false
-                    if (uri != null) {
-                        onSelectGif(uri)
+                    if (result != null) {
+                        if (onSelectGifWithMime != null) {
+                            onSelectGifWithMime(result.first, result.second)
+                        } else {
+                            onSelectGif(result.first)
+                        }
                     } else {
                         onFallbackEmoji(item.emoji)
                     }
@@ -965,25 +1242,35 @@ fun GifThumbnailTile(
             modifier = Modifier.size(38.dp),
             contentAlignment = Alignment.Center
         ) {
-            when {
-                isSending -> CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = accent)
-                drawable != null -> {
-                    AndroidView(
-                        factory = { ctx ->
-                            ImageView(ctx).apply {
-                                scaleType = ImageView.ScaleType.FIT_CENTER
+            Text(item.emoji, fontSize = 22.sp)
+            val activeDrawable = drawable
+            if (activeDrawable != null) {
+                AndroidView(
+                    factory = { ctx ->
+                        ImageView(ctx).apply {
+                            scaleType = ImageView.ScaleType.FIT_CENTER
+                        }
+                    },
+                    update = { imgView ->
+                        if (imgView.drawable !== activeDrawable) {
+                            imgView.setImageDrawable(activeDrawable)
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && activeDrawable is AnimatedImageDrawable) {
+                                activeDrawable.repeatCount = AnimatedImageDrawable.REPEAT_INFINITE
+                                imgView.post {
+                                    runCatching {
+                                        if (imgView.drawable === activeDrawable && !activeDrawable.isRunning) {
+                                            activeDrawable.start()
+                                        }
+                                    }
+                                }
                             }
-                        },
-                        update = { imgView ->
-                            imgView.setImageDrawable(drawable)
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && drawable is AnimatedImageDrawable) {
-                                (drawable as AnimatedImageDrawable).start()
-                            }
-                        },
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-                else -> Text(item.emoji, fontSize = 22.sp)
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            if (isSending) {
+                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = accent)
             }
         }
         Text(

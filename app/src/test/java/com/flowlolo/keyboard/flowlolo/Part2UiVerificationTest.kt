@@ -156,9 +156,16 @@ class Part2UiVerificationTest {
     }
 
     @Test
-    fun richMediaCatalog_hasAll5Tabs_andStrictMax6Signatures() {
+    fun richMediaCatalog_hasAll6Tabs_andStrictMax6Signatures() {
         assertEquals(
-            listOf(RichMediaTab.EMOJI, RichMediaTab.KAOMOJI, RichMediaTab.ART, RichMediaTab.STICKERS, RichMediaTab.GIF),
+            listOf(
+                RichMediaTab.EMOJI,
+                RichMediaTab.KAOMOJI,
+                RichMediaTab.ART,
+                RichMediaTab.STICKERS,
+                RichMediaTab.GIF,
+                RichMediaTab.VIBES
+            ),
             RichMediaTab.entries
         )
         assertEquals(8, EmojiCategoryTab.entries.size)

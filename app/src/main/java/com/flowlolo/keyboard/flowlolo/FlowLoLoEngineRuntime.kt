@@ -28,6 +28,14 @@ enum class DictationUiPhase {
     ERROR
 }
 
+enum class ActivePanel {
+    NONE,
+    QUICK_VOICE,
+    MEDIA,
+    CLIPBOARD,
+    LIVE_SPEECH
+}
+
 enum class InlineSearchTarget {
     NONE,
     EMOJI_GIF,
@@ -43,6 +51,8 @@ data class PendingDraftCard(
 
 data class FlowLoLoRuntimeUiState(
     val phase: DictationUiPhase = DictationUiPhase.IDLE,
+    val activePanel: ActivePanel = ActivePanel.NONE,
+    val keepKeyboardDuringVoice: Boolean = false,
     val audioLevel: Float = 0f,
     val elapsedMs: Long = 0L,
     val livePartialText: String = "",
@@ -61,7 +71,10 @@ data class FlowLoLoRuntimeUiState(
     val isIncognito: Boolean = false,
     val activeSttLabel: String = "",
     val activeLlmLabel: String = ""
-)
+) {
+    val partialTranscript: String
+        get() = livePartialText
+}
 
 /**
  * Unified central FlowLoLo Voice + AI + NoType Pipeline Controller.
@@ -97,7 +110,6 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
     private val offlineSherpaStt = OfflineSherpaSttEngine(appContext) { FlowLoLoPrefs.snapshot.value }
     private val offlinePiperTts = OfflinePiperTtsEngine(appContext) { FlowLoLoPrefs.snapshot.value }
     private val systemTts = AndroidSystemTtsEngine(appContext) { FlowLoLoPrefs.snapshot.value }
-    private val systemStt = AndroidSystemSttController(appContext)
     private val muteTts = MuteTtsEngine()
 
     private val groqStt = GroqSttEngine(securePrefs, { FlowLoLoPrefs.snapshot.value }, { vocabStore.state.value }, cooldowns)
@@ -137,10 +149,11 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
 
     // Session state
     private var activeJob: Job? = null
-    private var androidSttTimerJob: Job? = null
     private var activeGeminiLive: GeminiLiveSession? = null
     private val aheadChunkJobs = Collections.synchronizedList(mutableListOf<kotlinx.coroutines.Deferred<String>>())
     private val aheadTempFiles = Collections.synchronizedList(mutableListOf<File>())
+    private val aheadChunkTexts = Collections.synchronizedMap(HashMap<Int, String>())
+    private val aheadChunkCounter = java.util.concurrent.atomic.AtomicInteger(0)
     private val liveSpeechChunks = Collections.synchronizedList(mutableListOf<String>())
     @Volatile
     private var sessionCounter: Long = 0L
@@ -209,13 +222,16 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
         if (!"robolectric".equals(android.os.Build.FINGERPRINT, ignoreCase = true)) {
             systemTts.warmUp()
         }
-        _uiState.value = _uiState.value.copy(
-            isPasswordRestricted = !isInAppStudioActive && currentEditor.noMicAllowed,
+        val restricted = !isInAppStudioActive && currentEditor.noMicAllowed
+        val prev = _uiState.value
+        _uiState.value = prev.copy(
+            activePanel = if (restricted && prev.activePanel == ActivePanel.LIVE_SPEECH) ActivePanel.NONE else prev.activePanel,
+            isPasswordRestricted = restricted,
             isIncognito = !isInAppStudioActive && currentEditor.isIncognito,
             needsMicPermission = !audioCapture.hasMicPermission(),
             activeSttLabel = resolveEffectiveSpeechProvider(settings).shortLabel,
             activeLlmLabel = resolveEffectiveLlmProvider(settings).label,
-            inlineSearchCapturing = if (!isInAppStudioActive && currentEditor.noMicAllowed) false else _uiState.value.inlineSearchCapturing
+            inlineSearchCapturing = if (restricted) false else prev.inlineSearchCapturing
         )
     }
 
@@ -233,32 +249,190 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
         customCommitHandler = handler
     }
 
-    fun toggleQuickSettings() {
-        val next = !_uiState.value.quickSettingsExpanded
-        _uiState.value = _uiState.value.copy(
-            quickSettingsExpanded = next,
-            drawPadVisible = if (next) false else _uiState.value.drawPadVisible,
-            inlineSearchCapturing = if (next) false else _uiState.value.inlineSearchCapturing
+    private fun syncBridgePanel() {
+        val s = _uiState.value
+        val emojiCapture = s.activePanel == ActivePanel.MEDIA &&
+            s.emojiSearchVisible &&
+            s.inlineSearchCapturing &&
+            s.inlineSearchTarget == InlineSearchTarget.EMOJI_GIF
+        FlowLoLoImeBridge.applyRuntimePanelState(s.activePanel, emojiCapture)
+    }
+
+    fun isIdleCompactTopBarOnly(): Boolean {
+        val s = _uiState.value
+        return s.activePanel == ActivePanel.NONE &&
+            !s.quickSettingsExpanded &&
+            !s.drawPadVisible &&
+            !s.emojiSearchVisible &&
+            !_searchUiState.value.visible &&
+            s.pendingDraft == null &&
+            s.errorBanner.isNullOrBlank() &&
+            s.statusBanner.isNullOrBlank() &&
+            !s.isPasswordRestricted &&
+            !s.isIncognito &&
+            s.phase != DictationUiPhase.LISTENING &&
+            s.phase != DictationUiPhase.PROCESSING
+    }
+
+    /**
+     * Single atomic state transition for mutually exclusive panels.
+     * Opening MEDIA, CLIPBOARD, LIVE_SPEECH, or QUICK_VOICE closes all other overlays in the same frame.
+     */
+    fun switchActivePanel(
+        panel: ActivePanel,
+        keepInlineSearchQuery: Boolean = false,
+        emojiSearchVisible: Boolean = false,
+        captureEmojiSearch: Boolean = false
+    ) {
+        val prev = _uiState.value
+        if (panel != ActivePanel.NONE) {
+            _searchUiState.value = InKeyboardSearchState(visible = false)
+        }
+        val nextQuery = if (keepInlineSearchQuery || (panel == ActivePanel.MEDIA && emojiSearchVisible)) {
+            prev.inlineSearchQuery
+        } else if (panel == ActivePanel.NONE && _searchUiState.value.visible) {
+            prev.inlineSearchQuery
+        } else {
+            ""
+        }
+        val nextEmojiSearch = panel == ActivePanel.MEDIA && emojiSearchVisible
+        val nextCapturing = nextEmojiSearch && captureEmojiSearch && !currentEditor.noMicAllowed
+        val nextTarget = if (nextCapturing) InlineSearchTarget.EMOJI_GIF else InlineSearchTarget.NONE
+
+        if (panel == ActivePanel.QUICK_VOICE) {
+            FlowLoLoImeBridge.closeNativeSecondaryPanelsIfNeeded()
+        }
+
+        _uiState.value = prev.copy(
+            activePanel = panel,
+            quickSettingsExpanded = panel == ActivePanel.QUICK_VOICE,
+            drawPadVisible = false,
+            emojiSearchVisible = nextEmojiSearch,
+            inlineSearchCapturing = nextCapturing,
+            inlineSearchTarget = nextTarget,
+            inlineSearchQuery = nextQuery
+        )
+        syncBridgePanel()
+    }
+
+    /**
+     * Entry point called from KeyboardSwitcher when a native view switch (Emoji/Clipboard/Alpha)
+     * is already driving native view visibility. Avoids calling back into KeyboardSwitcher recursively.
+     */
+    internal fun applyNativePanelSelection(panel: ActivePanel, keepInlineSearchQuery: Boolean = false) {
+        val prev = _uiState.value
+        val preservingEmojiSearch = panel == ActivePanel.NONE &&
+            prev.activePanel == ActivePanel.MEDIA &&
+            prev.emojiSearchVisible &&
+            prev.inlineSearchCapturing &&
+            prev.inlineSearchTarget == InlineSearchTarget.EMOJI_GIF
+        if (preservingEmojiSearch) {
+            FlowLoLoImeBridge.activePanel.value = ActivePanel.MEDIA
+            FlowLoLoImeBridge.isEmojiPanelOpen.value = false
+            FlowLoLoImeBridge.isClipboardPanelOpen.value = false
+            return
+        }
+        if (panel == ActivePanel.MEDIA || panel == ActivePanel.CLIPBOARD) {
+            _searchUiState.value = InKeyboardSearchState(visible = false)
+        }
+        val nextEmojiSearch = if (panel == ActivePanel.MEDIA) prev.emojiSearchVisible && keepInlineSearchQuery else false
+        val nextCapturing = if (panel == ActivePanel.MEDIA) false else if (panel == ActivePanel.NONE && _searchUiState.value.visible) prev.inlineSearchCapturing else false
+        val nextTarget = when {
+            nextCapturing && _searchUiState.value.visible -> InlineSearchTarget.WEB_AI
+            else -> InlineSearchTarget.NONE
+        }
+        val nextQuery = when {
+            keepInlineSearchQuery && panel == ActivePanel.MEDIA -> prev.inlineSearchQuery
+            panel == ActivePanel.NONE && _searchUiState.value.visible -> prev.inlineSearchQuery
+            else -> ""
+        }
+        val keepVoice = if (panel == ActivePanel.CLIPBOARD || panel == ActivePanel.MEDIA) {
+            prev.phase == DictationUiPhase.LISTENING || prev.phase == DictationUiPhase.PROCESSING || prev.keepKeyboardDuringVoice
+        } else {
+            prev.keepKeyboardDuringVoice
+        }
+        _uiState.value = prev.copy(
+            activePanel = panel,
+            keepKeyboardDuringVoice = keepVoice,
+            quickSettingsExpanded = false,
+            drawPadVisible = if (panel == ActivePanel.NONE) prev.drawPadVisible else false,
+            emojiSearchVisible = nextEmojiSearch,
+            inlineSearchCapturing = nextCapturing,
+            inlineSearchTarget = nextTarget,
+            inlineSearchQuery = nextQuery
+        )
+        FlowLoLoImeBridge.activePanel.value = panel
+        FlowLoLoImeBridge.isEmojiPanelOpen.value = panel == ActivePanel.MEDIA && !nextCapturing
+        FlowLoLoImeBridge.isClipboardPanelOpen.value = panel == ActivePanel.CLIPBOARD
+    }
+
+    fun switchToKeyboardDuringVoice() {
+        val prev = _uiState.value
+        val activeVoice = prev.phase == DictationUiPhase.LISTENING || prev.phase == DictationUiPhase.PROCESSING
+        _uiState.value = prev.copy(
+            activePanel = ActivePanel.NONE,
+            keepKeyboardDuringVoice = activeVoice,
+            quickSettingsExpanded = false,
+            drawPadVisible = false,
+            emojiSearchVisible = false,
+            inlineSearchCapturing = false,
+            inlineSearchTarget = InlineSearchTarget.NONE
+        )
+        _searchUiState.value = InKeyboardSearchState(visible = false)
+        syncBridgePanel()
+    }
+
+    fun expandEmojiSearchToFullPanel() {
+        switchActivePanel(
+            panel = ActivePanel.MEDIA,
+            keepInlineSearchQuery = true,
+            emojiSearchVisible = false,
+            captureEmojiSearch = false
         )
     }
 
+    fun toggleQuickSettings() {
+        val opening = !(_uiState.value.quickSettingsExpanded && _uiState.value.activePanel == ActivePanel.QUICK_VOICE)
+        if (opening) {
+            _searchUiState.value = InKeyboardSearchState(visible = false)
+            switchActivePanel(ActivePanel.QUICK_VOICE)
+        } else {
+            closeQuickSettings()
+        }
+    }
+
     fun closeQuickSettings() {
-        _uiState.value = _uiState.value.copy(quickSettingsExpanded = false)
+        val prev = _uiState.value
+        if (!prev.quickSettingsExpanded && prev.activePanel != ActivePanel.QUICK_VOICE) return
+        _uiState.value = prev.copy(
+            activePanel = if (prev.activePanel == ActivePanel.QUICK_VOICE) ActivePanel.NONE else prev.activePanel,
+            quickSettingsExpanded = false
+        )
+        syncBridgePanel()
     }
 
     fun toggleDrawPad() {
         val next = !_uiState.value.drawPadVisible
-        if (next) _searchUiState.value = InKeyboardSearchState(visible = false)
-        _uiState.value = _uiState.value.copy(
-            drawPadVisible = next,
-            quickSettingsExpanded = false,
-            emojiSearchVisible = false,
-            inlineSearchCapturing = false
-        )
+        if (next) {
+            _searchUiState.value = InKeyboardSearchState(visible = false)
+            FlowLoLoImeBridge.closeNativeSecondaryPanelsIfNeeded()
+            _uiState.value = _uiState.value.copy(
+                activePanel = ActivePanel.NONE,
+                drawPadVisible = true,
+                quickSettingsExpanded = false,
+                emojiSearchVisible = false,
+                inlineSearchCapturing = false,
+                inlineSearchTarget = InlineSearchTarget.NONE
+            )
+            syncBridgePanel()
+        } else {
+            closeDrawPad()
+        }
     }
 
     fun closeDrawPad() {
         _uiState.value = _uiState.value.copy(drawPadVisible = false)
+        syncBridgePanel()
     }
 
     fun deleteInAppCharOrSelection() {
@@ -290,13 +464,69 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
         ic.commitText("\n", 1)
     }
 
+    /**
+     * Contract for KeyboardActionListenerImpl & PointerTracker (Fix 7):
+     * True whenever inline Emoji/GIF or Web/AI search is actively capturing QWERTY input.
+     */
+    fun isCapturingInlineSearch(): Boolean {
+        val state = _uiState.value
+        return state.inlineSearchCapturing &&
+            (_searchUiState.value.visible || state.emojiSearchVisible || FlowLoLoImeBridge.isEmojiPanelOpen.value)
+    }
+
+    /**
+     * Contract for KeyboardActionListenerImpl.onTextInput (Fix 7):
+     * Captures multi-character / emoji / pasted text internally so ZERO keystrokes leak to host apps.
+     */
+    fun handleInlineSearchText(text: String): Boolean {
+        if (!isCapturingInlineSearch()) return false
+        if (text.isEmpty()) return true
+        val normalized = text.replace("\r", "")
+        if (normalized == "\n") {
+            val target = if (_searchUiState.value.visible) InlineSearchTarget.WEB_AI else InlineSearchTarget.EMOJI_GIF
+            if (target == InlineSearchTarget.WEB_AI) {
+                askAiInKeyboard(_uiState.value.inlineSearchQuery)
+            } else {
+                setInlineSearchCapturing(false, InlineSearchTarget.EMOJI_GIF)
+            }
+            return true
+        }
+        val clean = normalized.replace("\n", " ")
+        updateInlineSearchQuery(_uiState.value.inlineSearchQuery + clean)
+        return true
+    }
+
     fun setInlineSearchCapturing(active: Boolean, target: InlineSearchTarget) {
-        val normalizedTarget = if (active) target else _uiState.value.inlineSearchTarget
-        _uiState.value = _uiState.value.copy(
-            emojiSearchVisible = if (active && target == InlineSearchTarget.EMOJI_GIF) true else _uiState.value.emojiSearchVisible,
-            inlineSearchCapturing = active && !currentEditor.noMicAllowed,
-            inlineSearchTarget = normalizedTarget
-        )
+        val prev = _uiState.value
+        val canCapture = active && !currentEditor.noMicAllowed
+        val isEmojiTarget = target == InlineSearchTarget.EMOJI_GIF
+        if (canCapture && isEmojiTarget) {
+            _searchUiState.value = InKeyboardSearchState(visible = false)
+            _uiState.value = prev.copy(
+                activePanel = ActivePanel.MEDIA,
+                quickSettingsExpanded = false,
+                drawPadVisible = false,
+                emojiSearchVisible = true,
+                inlineSearchCapturing = true,
+                inlineSearchTarget = InlineSearchTarget.EMOJI_GIF
+            )
+        } else if (canCapture && target == InlineSearchTarget.WEB_AI) {
+            _uiState.value = prev.copy(
+                activePanel = ActivePanel.NONE,
+                quickSettingsExpanded = false,
+                drawPadVisible = false,
+                emojiSearchVisible = false,
+                inlineSearchCapturing = true,
+                inlineSearchTarget = InlineSearchTarget.WEB_AI
+            )
+        } else {
+            val nextTarget = if (prev.inlineSearchTarget == target) InlineSearchTarget.NONE else prev.inlineSearchTarget
+            _uiState.value = prev.copy(
+                inlineSearchCapturing = false,
+                inlineSearchTarget = nextTarget
+            )
+        }
+        syncBridgePanel()
     }
 
     fun updateInlineSearchQuery(query: String) {
@@ -315,6 +545,15 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
         }
     }
 
+    private fun deleteWordInlineSearch() {
+        val current = _uiState.value.inlineSearchQuery
+        if (current.isEmpty()) return
+        val trimmedEnd = current.trimEnd()
+        val lastSpace = trimmedEnd.lastIndexOf(' ')
+        val next = if (lastSpace >= 0) trimmedEnd.substring(0, lastSpace + 1) else ""
+        updateInlineSearchQuery(next)
+    }
+
     fun pasteIntoInlineSearch() {
         val cm = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager ?: return
         val text = runCatching {
@@ -327,13 +566,12 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
 
     fun handleInlineSearchKey(primaryCode: Int): Boolean {
         val state = _uiState.value
+        if (!isCapturingInlineSearch()) return false
         val activeTarget = when {
-            !state.inlineSearchCapturing -> InlineSearchTarget.NONE
             _searchUiState.value.visible -> InlineSearchTarget.WEB_AI
             state.emojiSearchVisible || FlowLoLoImeBridge.isEmojiPanelOpen.value -> InlineSearchTarget.EMOJI_GIF
-            else -> InlineSearchTarget.NONE
+            else -> return false
         }
-        if (activeTarget == InlineSearchTarget.NONE) return false
 
         when (primaryCode) {
             KeyCode.EMOJI,
@@ -346,12 +584,30 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
             KeyCode.VOICE_INPUT,
             KeyCode.SETTINGS,
             KeyCode.LANGUAGE_SWITCH,
-            KeyCode.IME_HIDE_UI,
             KeyCode.SYSTEM_INPUT_METHOD_PICKER,
-            KeyCode.EMOJI_SEARCH -> return false
+            KeyCode.EMOJI_SEARCH,
+            KeyCode.DPAD,
+            KeyCode.TOGGLE_FLOATING_WINDOW,
+            KeyCode.TOGGLE_ONE_HANDED_MODE,
+            KeyCode.SWITCH_ONE_HANDED_MODE -> return false
+
+            KeyCode.IME_HIDE_UI -> {
+                setInlineSearchCapturing(false, activeTarget)
+                return false
+            }
+
+            KeyCode.INLINE_EMOJI_SEARCH_DONE -> {
+                setInlineSearchCapturing(false, InlineSearchTarget.EMOJI_GIF)
+                return true
+            }
 
             KeyCode.DELETE -> {
                 backspaceInlineSearch()
+                return true
+            }
+
+            KeyCode.DELETE_WORD -> {
+                deleteWordInlineSearch()
                 return true
             }
 
@@ -360,7 +616,8 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
                 return true
             }
 
-            Constants.CODE_ENTER -> {
+            Constants.CODE_ENTER,
+            KeyCode.SHIFT_ENTER -> {
                 if (activeTarget == InlineSearchTarget.WEB_AI) {
                     askAiInKeyboard(state.inlineSearchQuery)
                 } else {
@@ -368,6 +625,8 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
                 }
                 return true
             }
+
+            KeyCode.TAB -> return true
 
             Constants.CODE_SPACE -> {
                 updateInlineSearchQuery(state.inlineSearchQuery + " ")
@@ -381,27 +640,36 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
                 return true
             }
         }
-        return false
+        // Consume any other key code during inline search so cursor/host input never leaks
+        return true
     }
 
     fun toggleEmojiSearch() {
-        val next = !_uiState.value.emojiSearchVisible
-        if (next) _searchUiState.value = InKeyboardSearchState(visible = false)
-        _uiState.value = _uiState.value.copy(
-            emojiSearchVisible = next,
-            drawPadVisible = false,
-            quickSettingsExpanded = false,
-            inlineSearchTarget = if (next) InlineSearchTarget.EMOJI_GIF else InlineSearchTarget.NONE,
-            inlineSearchQuery = if (next) "" else _uiState.value.inlineSearchQuery,
-            inlineSearchCapturing = next && !currentEditor.noMicAllowed
-        )
+        val next = !(_uiState.value.emojiSearchVisible && _uiState.value.activePanel == ActivePanel.MEDIA)
+        if (next) {
+            _searchUiState.value = InKeyboardSearchState(visible = false)
+            _uiState.value = _uiState.value.copy(
+                activePanel = ActivePanel.MEDIA,
+                emojiSearchVisible = true,
+                drawPadVisible = false,
+                quickSettingsExpanded = false,
+                inlineSearchTarget = InlineSearchTarget.EMOJI_GIF,
+                inlineSearchQuery = "",
+                inlineSearchCapturing = !currentEditor.noMicAllowed
+            )
+            syncBridgePanel()
+        } else {
+            switchActivePanel(ActivePanel.NONE)
+        }
     }
 
     fun hideEmojiSearch() {
         _uiState.value = _uiState.value.copy(
             emojiSearchVisible = false,
-            inlineSearchCapturing = false
+            inlineSearchCapturing = false,
+            inlineSearchTarget = if (_uiState.value.inlineSearchTarget == InlineSearchTarget.EMOJI_GIF) InlineSearchTarget.NONE else _uiState.value.inlineSearchTarget
         )
+        syncBridgePanel()
     }
 
     fun clearBanners() {
@@ -448,25 +716,49 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
         }
     }
 
-    @Volatile
-    private var usingAndroidSystemThisSession = false
-    @Volatile
-    private var androidSpeechStartedAtMs = 0L
-    @Volatile
-    private var androidSpeechGotAnyText = false
+    internal fun resolvePanelAfterVoiceDone(settings: FlowLoLoSettings): ActivePanel {
+        val current = _uiState.value.activePanel
+        if (current != ActivePanel.LIVE_SPEECH) return current
+        return if (!isInAppStudioActive &&
+            !currentEditor.noMicAllowed &&
+            settings.voiceMode == FlowLoLoConfig.VoiceEngineMode.VOICE_ONLY
+        ) {
+            ActivePanel.LIVE_SPEECH
+        } else {
+            ActivePanel.NONE
+        }
+    }
+
+    private fun finishVoiceUiState(
+        settings: FlowLoLoSettings,
+        phase: DictationUiPhase,
+        statusBanner: String? = null,
+        errorBanner: String? = null,
+        pendingDraft: PendingDraftCard? = _uiState.value.pendingDraft
+    ) {
+        val nextPanel = resolvePanelAfterVoiceDone(settings)
+        _uiState.value = _uiState.value.copy(
+            phase = phase,
+            activePanel = nextPanel,
+            keepKeyboardDuringVoice = false,
+            audioLevel = 0f,
+            statusBanner = statusBanner,
+            errorBanner = errorBanner,
+            pendingDraft = pendingDraft
+        )
+        syncBridgePanel()
+    }
 
     fun startCapture() {
         val settings = FlowLoLoPrefs.snapshot.value
         val capturedSessionId = ++sessionCounter
         activeSessionId = capturedSessionId
         pendingHiddenOriginToken = null
-        androidSttTimerJob?.cancel()
-        androidSttTimerJob = null
         liveSpeechChunks.clear()
+        aheadChunkTexts.clear()
+        aheadChunkCounter.set(0)
         AudioPlaybackHelper.stopAll()
         systemTts.stop()
-        systemStt.destroyNow()
-        usingAndroidSystemThisSession = false
         aheadChunkJobs.clear()
         aheadTempFiles.forEach { AudioCaptureController.deleteQuietly(it) }
         aheadTempFiles.clear()
@@ -474,16 +766,15 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
         val effectiveSpeech = resolveEffectiveSpeechProvider(settings)
         val hasOfflineInstalled = ModelCatalog.STT_MODELS.any { ModelCatalog.isInstalled(appContext, it.id) }
         val needsOfflineButMissing = effectiveSpeech == FlowLoLoConfig.SpeechProvider.OFFLINE_WHISPER && !hasOfflineInstalled
-        if (effectiveSpeech == FlowLoLoConfig.SpeechProvider.ANDROID_SYSTEM ||
-            (needsOfflineButMissing && systemStt.isAvailable())
-        ) {
-            startAndroidSystemSpeech(settings, continuous = true, capturedSessionId = capturedSessionId)
-            return
-        }
         if (needsOfflineButMissing) {
-            _uiState.value = _uiState.value.copy(
+            finishVoiceUiState(
+                settings = settings,
                 phase = DictationUiPhase.ERROR,
-                errorBanner = "Download Offline Whisper (~42 MB) in Voice tab or add free Groq key."
+                errorBanner = if (settings.offlineOnly) {
+                    "Offline-only mode: download Offline Whisper (~42 MB) in Voice tab or turn off Offline-only & add a Groq/Gemini key."
+                } else {
+                    "No speech engine ready yet. Add a free Groq/Gemini key in Settings or download Offline Whisper (~42 MB) in Voice tab."
+                }
             )
             return
         }
@@ -579,11 +870,30 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
                     return@start
                 }
                 aheadTempFiles += chunkFile
+                val chunkIdx = aheadChunkCounter.getAndIncrement()
                 val deferred = scope.async(Dispatchers.IO) {
                     if (activeSessionId != capturedSessionId) return@async ""
                     val router = buildRouter(settings)
                     when (val res = router.transcribe(chunkFile.absolutePath, settings.speakIn.langCode)) {
-                        is EngineResult.Success -> res.value
+                        is EngineResult.Success -> {
+                            val clean = res.value.trim()
+                            if (clean.isNotEmpty() && activeSessionId == capturedSessionId) {
+                                aheadChunkTexts[chunkIdx] = clean
+                                val combined = (0 until aheadChunkCounter.get())
+                                    .mapNotNull { aheadChunkTexts[it]?.takeIf(String::isNotBlank) }
+                                    .joinToString(" ")
+                                    .trim()
+                                scope.launch {
+                                    if (activeSessionId == capturedSessionId &&
+                                        _uiState.value.phase == DictationUiPhase.LISTENING &&
+                                        combined.isNotEmpty()
+                                    ) {
+                                        _uiState.value = _uiState.value.copy(livePartialText = combined)
+                                    }
+                                }
+                            }
+                            clean
+                        }
                         else -> ""
                     }
                 }
@@ -602,7 +912,8 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
             activeGeminiLive = null
             _audioLevelFlow.value = 0f
             _elapsedSecondsFlow.value = 0
-            _uiState.value = _uiState.value.copy(
+            finishVoiceUiState(
+                settings = settings,
                 phase = DictationUiPhase.ERROR,
                 errorBanner = "Unable to open microphone. Another app may be using it."
             )
@@ -613,8 +924,18 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
         TypewriterAudioCues.playStartChime(settings.typewriterSoundEnabled, settings.ambientVolumeLimit)
         _audioLevelFlow.value = 0f
         _elapsedSecondsFlow.value = 0
+        val useLiveSpeechPanel = !isInAppStudioActive && !currentEditor.noMicAllowed && !_uiState.value.keepKeyboardDuringVoice
+        if (useLiveSpeechPanel) {
+            _searchUiState.value = InKeyboardSearchState(visible = false)
+        }
         _uiState.value = _uiState.value.copy(
             phase = DictationUiPhase.LISTENING,
+            activePanel = if (useLiveSpeechPanel) ActivePanel.LIVE_SPEECH else _uiState.value.activePanel,
+            quickSettingsExpanded = if (useLiveSpeechPanel) false else _uiState.value.quickSettingsExpanded,
+            drawPadVisible = if (useLiveSpeechPanel) false else _uiState.value.drawPadVisible,
+            emojiSearchVisible = if (useLiveSpeechPanel) false else _uiState.value.emojiSearchVisible,
+            inlineSearchCapturing = if (useLiveSpeechPanel) false else _uiState.value.inlineSearchCapturing,
+            inlineSearchTarget = if (useLiveSpeechPanel) InlineSearchTarget.NONE else _uiState.value.inlineSearchTarget,
             audioLevel = 0f,
             elapsedMs = 0L,
             livePartialText = "",
@@ -623,238 +944,26 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
             hardwareMuteDetected = false,
             activeSttLabel = effectiveSpeech.shortLabel
         )
-    }
-
-    private fun nextSessionId(): Long = (++sessionCounter).also { activeSessionId = it }
-
-    private fun startAndroidSystemSpeech(
-        settings: FlowLoLoSettings,
-        continuous: Boolean = true,
-        capturedSessionId: Long = nextSessionId()
-    ) {
-        if (!systemStt.isAvailable()) {
-            _uiState.value = _uiState.value.copy(
-                phase = DictationUiPhase.ERROR,
-                errorBanner = "Built-in live speech unavailable on this ROM. Download Offline Whisper or add free Groq key."
-            )
-            return
+        if (useLiveSpeechPanel) {
+            syncBridgePanel()
         }
-        usingAndroidSystemThisSession = true
-        androidSpeechStartedAtMs = System.currentTimeMillis()
-        androidSpeechGotAnyText = false
-        liveSpeechChunks.clear()
-        VoiceCaptureForegroundService.dismissActiveMicNotificationSafely(appContext)
-        _audioLevelFlow.value = 0.20f
-        _elapsedSecondsFlow.value = 0
-        androidSttTimerJob?.cancel()
-        androidSttTimerJob = scope.launch {
-            while (usingAndroidSystemThisSession && activeSessionId == capturedSessionId) {
-                _elapsedSecondsFlow.value = ((System.currentTimeMillis() - androidSpeechStartedAtMs) / 1000L).toInt()
-                kotlinx.coroutines.delay(500L)
-            }
-        }
-        _uiState.value = _uiState.value.copy(
-            phase = DictationUiPhase.LISTENING,
-            livePartialText = "",
-            errorBanner = null,
-            statusBanner = if (sessionForceDirectRaw) "Live Speech · Speak continuously" else null,
-            activeSttLabel = FlowLoLoConfig.SpeechProvider.ANDROID_SYSTEM.shortLabel
-        )
-        val silenceMs = (5_000L + (settings.vadSensitivity * 7_000L).toLong()).coerceIn(5_000L, 12_000L)
-        systemStt.startListening(
-            languageTag = settings.speakIn.langCode,
-            continuous = continuous,
-            silenceMs = silenceMs,
-            onLevel = { lvl ->
-                if (activeSessionId == capturedSessionId && usingAndroidSystemThisSession) {
-                    _audioLevelFlow.value = lvl
-                }
-            },
-            onPartial = { p ->
-                if (activeSessionId != capturedSessionId) return@startListening
-                androidSpeechGotAnyText = true
-                val combinedPreview = (liveSpeechChunks.toList() + p.trim())
-                    .filter { it.isNotBlank() }
-                    .joinToString(" ")
-                    .trim()
-                if (_uiState.value.livePartialText != combinedPreview) {
-                    _uiState.value = _uiState.value.copy(livePartialText = combinedPreview)
-                }
-            },
-            onFinal = { finalText ->
-                if (activeSessionId != capturedSessionId) return@startListening
-                androidSpeechGotAnyText = true
-                val cleanSegment = finalText.trim()
-                if (cleanSegment.isNotBlank()) {
-                    if (sessionForceDirectRaw && continuous && usingAndroidSystemThisSession && _uiState.value.phase == DictationUiPhase.LISTENING) {
-                        commitOutputToFieldOrCallback(activeInputConnectionProvider?.invoke(), cleanSegment)
-                        TypewriterAudioCues.playDoneChime(settings.typewriterSoundEnabled, settings.ambientVolumeLimit)
-                        _uiState.value = _uiState.value.copy(livePartialText = "")
-                        return@startListening
-                    }
-                    liveSpeechChunks += cleanSegment
-                    _uiState.value = _uiState.value.copy(
-                        livePartialText = liveSpeechChunks.joinToString(" ").trim()
-                    )
-                }
-                if (!continuous && usingAndroidSystemThisSession) {
-                    usingAndroidSystemThisSession = false
-                    androidSttTimerJob?.cancel()
-                    _audioLevelFlow.value = 0f
-                    val fullTranscript = liveSpeechChunks.joinToString(" ").ifBlank { _uiState.value.livePartialText }.trim()
-                    liveSpeechChunks.clear()
-                    scope.launch {
-                        if (activeSessionId != capturedSessionId) return@launch
-                        handleCompletedRawTranscript(
-                            rawTranscript = fullTranscript,
-                            sttName = "Android Speech",
-                            elapsedCaptureMs = System.currentTimeMillis() - androidSpeechStartedAtMs,
-                            settings = FlowLoLoPrefs.snapshot.value
-                        )
-                    }
-                }
-            },
-            onError = { err ->
-                if (activeSessionId != capturedSessionId) return@startListening
-                val elapsed = System.currentTimeMillis() - androidSpeechStartedAtMs
-                val accumulated = (liveSpeechChunks.toList() + _uiState.value.livePartialText)
-                    .map { it.trim() }
-                    .filter { it.isNotBlank() }
-                    .distinct()
-                    .joinToString(" ")
-                    .trim()
-                val hadText = androidSpeechGotAnyText || accumulated.isNotBlank()
-                usingAndroidSystemThisSession = false
-                androidSttTimerJob?.cancel()
-                _audioLevelFlow.value = 0f
-                if (accumulated.isNotBlank()) {
-                    liveSpeechChunks.clear()
-                    scope.launch {
-                        if (activeSessionId != capturedSessionId) return@launch
-                        handleCompletedRawTranscript(
-                            rawTranscript = accumulated,
-                            sttName = "Android Speech",
-                            elapsedCaptureMs = elapsed,
-                            settings = FlowLoLoPrefs.snapshot.value
-                        )
-                    }
-                } else if (!hadText && elapsed < 2_500L && hasWavCaptureEngineReady(settings)) {
-                    // Transparently fall back to WAV engine when OEM SpeechRecognizer stub fails at startup
-                    startWavCaptureFallback(settings)
-                } else {
-                    _uiState.value = _uiState.value.copy(
-                        phase = DictationUiPhase.ERROR,
-                        errorBanner = if (hasWavCaptureEngineReady(settings)) {
-                            "$err — Tap Voice Mic again to use downloaded/online mic."
-                        } else {
-                            "Built-in live speech unavailable ($err). Download Offline Whisper or add free Groq key."
-                        }
-                    )
-                }
-            }
-        )
-    }
-
-    private fun hasWavCaptureEngineReady(settings: FlowLoLoSettings): Boolean {
-        val hasOfflineStt = ModelCatalog.STT_MODELS.any { ModelCatalog.isInstalled(appContext, it.id) }
-        val hasOnline = !settings.offlineOnly && (
-            !securePrefs.getApiKey(SecurePrefs.PROVIDER_GROQ).isNullOrBlank() ||
-                !securePrefs.getApiKey(SecurePrefs.PROVIDER_GEMINI).isNullOrBlank() ||
-                !securePrefs.getApiKey(SecurePrefs.PROVIDER_OPENROUTER).isNullOrBlank() ||
-                !securePrefs.getEndpoint(SecurePrefs.PROVIDER_CUSTOM_STT).isNullOrBlank()
-            )
-        return hasOfflineStt || hasOnline
-    }
-
-    private fun startWavCaptureFallback(settings: FlowLoLoSettings) {
-        systemStt.destroyNow()
-        usingAndroidSystemThisSession = false
-        val started = audioCapture.start(
-            onLevel = { lvl -> _audioLevelFlow.value = lvl },
-            onElapsedMs = { ms ->
-                val sec = (ms / 1000L).toInt()
-                if (_elapsedSecondsFlow.value != sec) _elapsedSecondsFlow.value = sec
-            },
-            onHardwareMuteWarning = {
-                _uiState.value = _uiState.value.copy(
-                    hardwareMuteDetected = true,
-                    errorBanner = "Hardware mic mute or Android quick-tile mic block active."
-                )
-            }
-        )
-        if (!started) {
-            _uiState.value = _uiState.value.copy(
-                phase = DictationUiPhase.ERROR,
-                errorBanner = "Unable to open microphone. Check Mic permission."
-            )
-            return
-        }
-        TypewriterAudioCues.playStartChime(settings.typewriterSoundEnabled, settings.ambientVolumeLimit)
-        _uiState.value = _uiState.value.copy(
-            phase = DictationUiPhase.LISTENING,
-            livePartialText = "",
-            errorBanner = null,
-            statusBanner = "Backup Mic Active",
-            activeSttLabel = resolveEffectiveSpeechProvider(settings.copy(speechProvider = FlowLoLoConfig.SpeechProvider.OFFLINE_WHISPER)).shortLabel
-        )
     }
 
     fun stopAndProcessCapture() {
         val settings = FlowLoLoPrefs.snapshot.value
         val capturedSessionId = activeSessionId
-        androidSttTimerJob?.cancel()
-        androidSttTimerJob = null
-        if (usingAndroidSystemThisSession ||
-            (settings.speechProvider == FlowLoLoConfig.SpeechProvider.ANDROID_SYSTEM &&
-                activeGeminiLive == null &&
-                !audioCapture.isRecording)
-        ) {
-            val wasDirectContinuous = sessionForceDirectRaw
-            systemStt.finishListeningGracefully()
-            _audioLevelFlow.value = 0f
-            _uiState.value = _uiState.value.copy(phase = DictationUiPhase.PROCESSING)
-            activeJob?.cancel()
-            activeJob = scope.launch {
-                kotlinx.coroutines.delay(if (wasDirectContinuous) 500L else 850L)
-                if (activeSessionId != capturedSessionId) return@launch
-                if (usingAndroidSystemThisSession || _uiState.value.phase == DictationUiPhase.PROCESSING) {
-                    usingAndroidSystemThisSession = false
-                    val finalizedList = liveSpeechChunks.toList()
-                    liveSpeechChunks.clear()
-                    val previewTail = _uiState.value.livePartialText.trim()
-                    systemStt.destroyNow()
-                    val combined = if (finalizedList.isNotEmpty()) {
-                        val base = finalizedList.joinToString(" ").trim()
-                        if (previewTail.length > base.length && previewTail.startsWith(base)) previewTail else base
-                    } else {
-                        previewTail
-                    }
-                    if (combined.isNotBlank()) {
-                        handleCompletedRawTranscript(
-                            rawTranscript = combined,
-                            sttName = "Android Speech",
-                            elapsedCaptureMs = (System.currentTimeMillis() - androidSpeechStartedAtMs).coerceAtLeast(0L),
-                            settings = FlowLoLoPrefs.snapshot.value
-                        )
-                    } else {
-                        sessionForceDirectRaw = false
-                        _uiState.value = _uiState.value.copy(phase = DictationUiPhase.IDLE, statusBanner = null)
-                    }
-                }
-            }
-            return
-        }
 
         activeJob?.cancel()
         activeJob = scope.launch {
             _audioLevelFlow.value = 0f
             _elapsedSecondsFlow.value = 0
+            // Keep ActivePanel.LIVE_SPEECH active throughout PROCESSING so QWERTY never flashes behind "Cleaning up..."
             _uiState.value = _uiState.value.copy(phase = DictationUiPhase.PROCESSING, audioLevel = 0f)
             VoiceCaptureForegroundService.dismissActiveMicNotificationSafely(appContext)
 
             val liveSession = activeGeminiLive
             activeGeminiLive = null
-            val outcome = audioCapture.stopAndExportWav()
+            val outcome = audioCapture.stopAndExportWav(settings.vadSensitivity)
             val liveTranscript = liveSession?.finishAndAwaitTranscript(900L).orEmpty()
             if (activeSessionId != capturedSessionId) {
                 if (outcome is CaptureStopOutcome.Recorded) {
@@ -882,20 +991,23 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
             when (outcome) {
                 is CaptureStopOutcome.HardwareMuted -> {
                     TypewriterAudioCues.playErrorTone(settings.typewriterSoundEnabled, settings.ambientVolumeLimit)
-                    _uiState.value = _uiState.value.copy(
+                    finishVoiceUiState(
+                        settings = settings,
                         phase = DictationUiPhase.ERROR,
                         errorBanner = outcome.message
                     )
                 }
                 is CaptureStopOutcome.TooShortOrSilent -> {
-                    _uiState.value = _uiState.value.copy(
+                    finishVoiceUiState(
+                        settings = settings,
                         phase = DictationUiPhase.IDLE,
                         statusBanner = outcome.reason
                     )
                 }
                 is CaptureStopOutcome.Error -> {
                     TypewriterAudioCues.playErrorTone(settings.typewriterSoundEnabled, settings.ambientVolumeLimit)
-                    _uiState.value = _uiState.value.copy(
+                    finishVoiceUiState(
+                        settings = settings,
                         phase = DictationUiPhase.ERROR,
                         errorBanner = outcome.message
                     )
@@ -949,14 +1061,16 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
                                         settings = settings
                                     )
                                 } else {
-                                    _uiState.value = _uiState.value.copy(
+                                    finishVoiceUiState(
+                                        settings = settings,
                                         phase = DictationUiPhase.ERROR,
                                         errorBanner = "Add your ${settings.speechProvider.label} API key in Companion Settings or download Offline Whisper."
                                     )
                                 }
                             }
                             is EngineResult.OfflineOnly -> {
-                                _uiState.value = _uiState.value.copy(
+                                finishVoiceUiState(
+                                    settings = settings,
                                     phase = DictationUiPhase.ERROR,
                                     errorBanner = "Offline-only mode is ON. Switch to On-Device Whisper or turn off Offline-only."
                                 )
@@ -971,7 +1085,8 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
                                     )
                                 } else {
                                     TypewriterAudioCues.playErrorTone(settings.typewriterSoundEnabled, settings.ambientVolumeLimit)
-                                    _uiState.value = _uiState.value.copy(
+                                    finishVoiceUiState(
+                                        settings = settings,
                                         phase = DictationUiPhase.ERROR,
                                         errorBanner = tailResult.message
                                     )
@@ -984,6 +1099,8 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
                         aheadTempFiles.forEach { AudioCaptureController.deleteQuietly(it) }
                         aheadTempFiles.clear()
                         aheadChunkJobs.clear()
+                        aheadChunkTexts.clear()
+                        aheadChunkCounter.set(0)
                     }
                 }
             }
@@ -1013,7 +1130,8 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
         val forceDirectRaw = sessionForceDirectRaw
         sessionForceDirectRaw = false
         if (rawTranscript.isBlank()) {
-            _uiState.value = _uiState.value.copy(
+            finishVoiceUiState(
+                settings = settings,
                 phase = DictationUiPhase.IDLE,
                 statusBanner = "No clear speech detected — speak closer to the mic."
             )
@@ -1026,7 +1144,7 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
             commitOutputToFieldOrCallback(ic, rawOut)
             TypewriterAudioCues.playDoneChime(settings.typewriterSoundEnabled, settings.ambientVolumeLimit)
             recordRunIfAllowed("Direct Voice", sttName, "None", rawTranscript, rawOut, elapsedCaptureMs)
-            _uiState.value = _uiState.value.copy(phase = DictationUiPhase.IDLE)
+            finishVoiceUiState(settings = settings, phase = DictationUiPhase.IDLE)
             return
         }
         val selected = SafeInputConnection.readSelectedText(ic)
@@ -1070,7 +1188,8 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
             }
             TypewriterAudioCues.playDoneChime(settings.typewriterSoundEnabled, settings.ambientVolumeLimit)
             recordRunIfAllowed("Template Draft", sttName, usedLlmName, rawTranscript, filled, System.currentTimeMillis() - startedAt)
-            _uiState.value = _uiState.value.copy(
+            finishVoiceUiState(
+                settings = settings,
                 phase = DictationUiPhase.IDLE,
                 pendingDraft = PendingDraftCard("${matchedFolder.name} · ${tpl.title}", filled, templateId = tpl.id)
             )
@@ -1097,7 +1216,11 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
             SafeInputConnection.replaceSelectionOrBeforeCursor(ic, selected, edited)
             TypewriterAudioCues.playDoneChime(settings.typewriterSoundEnabled, settings.ambientVolumeLimit)
             recordRunIfAllowed("Voice Edit", sttName, usedLlmName, rawTranscript, edited, elapsedCaptureMs)
-            _uiState.value = _uiState.value.copy(phase = DictationUiPhase.IDLE, statusBanner = "Selection updated")
+            finishVoiceUiState(
+                settings = settings,
+                phase = DictationUiPhase.IDLE,
+                statusBanner = "Selection updated"
+            )
             return
         }
 
@@ -1121,7 +1244,8 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
             }
             TypewriterAudioCues.playDoneChime(settings.typewriterSoundEnabled, settings.ambientVolumeLimit)
             recordRunIfAllowed("Assistant", sttName, usedLlmName, rawTranscript, reply, System.currentTimeMillis() - startedAt)
-            _uiState.value = _uiState.value.copy(
+            finishVoiceUiState(
+                settings = settings,
                 phase = DictationUiPhase.IDLE,
                 pendingDraft = PendingDraftCard("FlowLoLo Assistant Draft", reply)
             )
@@ -1179,7 +1303,7 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
             finalOut = finalOut,
             latency = elapsedCaptureMs + (System.currentTimeMillis() - startedAt)
         )
-        _uiState.value = _uiState.value.copy(phase = DictationUiPhase.IDLE)
+        finishVoiceUiState(settings = settings, phase = DictationUiPhase.IDLE)
     }
 
     private fun applyDeterministicTransform(
@@ -1272,15 +1396,17 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
             val folderContext = templatesRepo.buildPromptContextForFolder(activeFolder)
             val router = buildRouter(settings)
             val llm = router.llm
-            val fixed = if (llm != null && (llm.kind == EngineKind.OFFLINE || router.canUseOnline())) {
-                val res = if (folderContext.isNotBlank()) {
-                    llm.complete(
-                        systemPrompt = PromptCatalog.fixGrammarPrompt(settings.voiceStyle, folderContext),
-                        userText = target,
-                        maxTokens = 512
-                    )
-                } else {
-                    llm.fixGrammar(target, settings.voiceStyle)
+            val fixed = if (llm != null && (llm.kind == EngineKind.ONLINE || router.fallbackLlm != null || router.canUseOnline())) {
+                val res = withContext(Dispatchers.IO) {
+                    if (folderContext.isNotBlank()) {
+                        router.complete(
+                            systemPrompt = PromptCatalog.fixGrammarPrompt(settings.voiceStyle, folderContext),
+                            userText = target,
+                            maxTokens = 512
+                        )
+                    } else {
+                        router.fixGrammar(target, settings.voiceStyle)
+                    }
                 }
                 when (res) {
                     is EngineResult.Success -> TranscriptGuards.guardLlmCleanup(
@@ -1293,7 +1419,7 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
                     EngineResult.NotConfigured -> {
                         _uiState.value = _uiState.value.copy(
                             phase = DictationUiPhase.ERROR,
-                            errorBanner = "Add Groq, OpenRouter Free, or Gemini API key for AI Fix."
+                            errorBanner = "Add Groq, OpenRouter Free, Gemini, or Custom Text API key for AI Fix."
                         )
                         return@launch
                     }
@@ -1342,7 +1468,9 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
             val folderContext = templatesRepo.buildPromptContextForFolder(activeFolder)
             val router = buildRouter(settings)
             val llm = router.llm
-            if (llm == null || (llm.kind == EngineKind.ONLINE && !router.canUseOnline())) {
+            val canTranslate = (llm != null && (llm.kind == EngineKind.ONLINE || !router.offlineOnly)) ||
+                (router.fallbackLlm?.kind == EngineKind.ONLINE && router.canUseOnline())
+            if (!canTranslate) {
                 // Offline smart script transliteration fallback if Devanagari -> Roman requested
                 if (hasDevanagari && destination.contains("Hinglish")) {
                     val roman = TranscriptGuards.devanagariToRoman(target)
@@ -1351,19 +1479,21 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
                 } else {
                     _uiState.value = _uiState.value.copy(
                         phase = DictationUiPhase.ERROR,
-                        errorBanner = "Configure Groq, OpenRouter Free, or Gemini for instant translation."
+                        errorBanner = "Configure Groq, OpenRouter Free, Gemini, or Custom Text API for instant translation."
                     )
                 }
                 return@launch
             }
-            val res = if (folderContext.isNotBlank()) {
-                llm.complete(
-                    systemPrompt = PromptCatalog.translatePrompt(destination, folderContext),
-                    userText = target,
-                    maxTokens = 512
-                )
-            } else {
-                llm.translate(target, destination)
+            val res = withContext(Dispatchers.IO) {
+                if (folderContext.isNotBlank()) {
+                    router.complete(
+                        systemPrompt = PromptCatalog.translatePrompt(destination, folderContext),
+                        userText = target,
+                        maxTokens = 512
+                    )
+                } else {
+                    router.translate(target, destination)
+                }
             }
             when (res) {
                 is EngineResult.Success -> {
@@ -1473,25 +1603,8 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
             DictationUiPhase.SPEAKING -> stopSpeech()
             DictationUiPhase.PROCESSING -> cancelActiveWork()
             DictationUiPhase.IDLE, DictationUiPhase.ERROR -> {
-                val settings = FlowLoLoPrefs.snapshot.value
-                val effective = resolveEffectiveSpeechProvider(settings)
-                if (effective != FlowLoLoConfig.SpeechProvider.ANDROID_SYSTEM) {
-                    sessionForceDirectRaw = false
-                    startCapture()
-                    return
-                }
-                sessionForceDirectRaw = true
-                val capturedSessionId = ++sessionCounter
-                activeSessionId = capturedSessionId
-                pendingHiddenOriginToken = null
-                AudioPlaybackHelper.stopAll()
-                systemTts.stop()
-                systemStt.destroyNow()
-                if (systemStt.isAvailable()) {
-                    startAndroidSystemSpeech(settings, continuous = true, capturedSessionId = capturedSessionId)
-                } else {
-                    startCapture()
-                }
+                sessionForceDirectRaw = false
+                startCapture()
             }
         }
     }
@@ -1502,11 +1615,14 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
             closeWebSearch()
             return
         }
+        FlowLoLoImeBridge.closeNativeSecondaryPanelsIfNeeded()
         val ic = activeInputConnectionProvider?.invoke()
         val seed = (SafeInputConnection.readSelectedText(ic)
             ?: runCatching { ic?.getTextBeforeCursor(80, 0)?.toString() }.getOrNull())
             ?.lineSequence()?.lastOrNull()?.trim()?.take(80).orEmpty()
+        _searchUiState.value = InKeyboardSearchState(visible = true, seedQuery = seed)
         _uiState.value = _uiState.value.copy(
+            activePanel = ActivePanel.NONE,
             quickSettingsExpanded = false,
             emojiSearchVisible = false,
             drawPadVisible = false,
@@ -1514,7 +1630,7 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
             inlineSearchQuery = seed,
             inlineSearchCapturing = !currentEditor.noMicAllowed
         )
-        _searchUiState.value = InKeyboardSearchState(visible = true, seedQuery = seed)
+        syncBridgePanel()
     }
 
     fun closeWebSearch() {
@@ -1523,6 +1639,7 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
             inlineSearchCapturing = false,
             inlineSearchTarget = InlineSearchTarget.NONE
         )
+        syncBridgePanel()
     }
 
     fun insertSearchText(text: String) {
@@ -1584,16 +1701,15 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
     }
 
     fun cancelActiveWork() {
+        val settings = FlowLoLoPrefs.snapshot.value
         activeSessionId = ++sessionCounter
         pendingHiddenOriginToken = null
-        androidSttTimerJob?.cancel()
-        androidSttTimerJob = null
         liveSpeechChunks.clear()
+        aheadChunkTexts.clear()
+        aheadChunkCounter.set(0)
         activeJob?.cancel()
         activeJob = null
         sessionForceDirectRaw = false
-        usingAndroidSystemThisSession = false
-        systemStt.destroyNow()
         activeGeminiLive?.finishAndClose()
         activeGeminiLive = null
         scope.launch { audioCapture.cancelCapture() }
@@ -1601,7 +1717,12 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
         stopSpeech()
         _audioLevelFlow.value = 0f
         _elapsedSecondsFlow.value = 0
-        _uiState.value = _uiState.value.copy(phase = DictationUiPhase.IDLE, audioLevel = 0f, statusBanner = null, livePartialText = "")
+        finishVoiceUiState(
+            settings = settings,
+            phase = DictationUiPhase.IDLE,
+            statusBanner = null
+        )
+        _uiState.value = _uiState.value.copy(livePartialText = "")
     }
 
     /**
@@ -1610,7 +1731,15 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
      */
     fun onKeyboardWindowHidden() {
         val settings = FlowLoLoPrefs.snapshot.value
+        val keepListeningAlive = _uiState.value.phase == DictationUiPhase.LISTENING && settings.handsFreeFgsMode
+        val shouldStopNow = _uiState.value.phase == DictationUiPhase.LISTENING && !settings.handsFreeFgsMode
+        val nextPanel = when {
+            keepListeningAlive || shouldStopNow -> _uiState.value.activePanel
+            settings.voiceMode == FlowLoLoConfig.VoiceEngineMode.VOICE_ONLY && !currentEditor.noMicAllowed -> ActivePanel.LIVE_SPEECH
+            else -> ActivePanel.NONE
+        }
         _uiState.value = _uiState.value.copy(
+            activePanel = nextPanel,
             quickSettingsExpanded = false,
             emojiSearchVisible = false,
             drawPadVisible = false,
@@ -1618,7 +1747,8 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
             inlineSearchTarget = InlineSearchTarget.NONE
         )
         _searchUiState.value = InKeyboardSearchState(visible = false)
-        if (_uiState.value.phase == DictationUiPhase.LISTENING && !settings.handsFreeFgsMode) {
+        syncBridgePanel()
+        if (shouldStopNow) {
             pendingHiddenOriginToken = editorAttachToken
             stopAndProcessCapture()
         }
@@ -1652,83 +1782,14 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
         }
     }
 
-    fun resolveEffectiveSpeechProvider(settings: FlowLoLoSettings): FlowLoLoConfig.SpeechProvider {
-        val hasGroq = !securePrefs.getApiKey(SecurePrefs.PROVIDER_GROQ).isNullOrBlank()
-        val hasGemini = !securePrefs.getApiKey(SecurePrefs.PROVIDER_GEMINI).isNullOrBlank()
-        val hasOpenRouter = !securePrefs.getApiKey(SecurePrefs.PROVIDER_OPENROUTER).isNullOrBlank()
-        val hasCustomStt = !securePrefs.getEndpoint(SecurePrefs.PROVIDER_CUSTOM_STT).isNullOrBlank()
-        val hasOfflineStt = ModelCatalog.isInstalled(appContext, settings.offlineWhisperId) ||
-            ModelCatalog.STT_MODELS.any { ModelCatalog.isInstalled(appContext, it.id) }
-        val hasSystemSpeech = systemStt.isAvailable()
+    fun resolveEffectiveSpeechProvider(settings: FlowLoLoSettings): FlowLoLoConfig.SpeechProvider =
+        MultiProviderResolver.resolveVoiceProvider(appContext, settings, securePrefs, hasSystemSpeech = false)
 
-        val chosenReady = when (settings.speechProvider) {
-            FlowLoLoConfig.SpeechProvider.GROQ -> !settings.offlineOnly && hasGroq
-            FlowLoLoConfig.SpeechProvider.GEMINI_LIVE,
-            FlowLoLoConfig.SpeechProvider.GEMINI_REST -> !settings.offlineOnly && hasGemini
-            FlowLoLoConfig.SpeechProvider.OPENROUTER_OMNI -> !settings.offlineOnly && hasOpenRouter
-            FlowLoLoConfig.SpeechProvider.CUSTOM_OPENAI -> !settings.offlineOnly && hasCustomStt
-            FlowLoLoConfig.SpeechProvider.OFFLINE_WHISPER -> hasOfflineStt
-            FlowLoLoConfig.SpeechProvider.ANDROID_SYSTEM -> hasSystemSpeech
-        }
-        if (chosenReady) return settings.speechProvider
+    fun resolveEffectiveLlmProvider(settings: FlowLoLoSettings): FlowLoLoConfig.LlmProvider =
+        MultiProviderResolver.resolveTextProvider(settings, securePrefs)
 
-        if (!settings.offlineOnly) {
-            if (hasGroq) return FlowLoLoConfig.SpeechProvider.GROQ
-            if (hasGemini) return FlowLoLoConfig.SpeechProvider.GEMINI_LIVE
-            if (hasOpenRouter) return FlowLoLoConfig.SpeechProvider.OPENROUTER_OMNI
-        }
-        if (hasOfflineStt) return FlowLoLoConfig.SpeechProvider.OFFLINE_WHISPER
-        if (hasSystemSpeech) return FlowLoLoConfig.SpeechProvider.ANDROID_SYSTEM
-        return if (settings.offlineOnly && settings.speechProvider.isOnline) {
-            FlowLoLoConfig.SpeechProvider.OFFLINE_WHISPER
-        } else {
-            settings.speechProvider
-        }
-    }
-
-    fun resolveEffectiveLlmProvider(settings: FlowLoLoSettings): FlowLoLoConfig.LlmProvider {
-        if (settings.offlineOnly) return FlowLoLoConfig.LlmProvider.OFFLINE_PASSTHROUGH
-        val hasGroq = securePrefs.hasApiKey(SecurePrefs.PROVIDER_GROQ)
-        val hasGemini = securePrefs.hasApiKey(SecurePrefs.PROVIDER_GEMINI)
-        val hasOpenRouter = securePrefs.hasApiKey(SecurePrefs.PROVIDER_OPENROUTER)
-        val hasCustomLlm = securePrefs.hasApiKey(SecurePrefs.PROVIDER_CUSTOM_LLM) ||
-            !securePrefs.getEndpoint(SecurePrefs.PROVIDER_CUSTOM_LLM).isNullOrBlank()
-        val chosenReady = when (settings.llmProvider) {
-            FlowLoLoConfig.LlmProvider.GROQ -> hasGroq
-            FlowLoLoConfig.LlmProvider.GEMINI -> hasGemini
-            FlowLoLoConfig.LlmProvider.OPENROUTER -> hasOpenRouter
-            FlowLoLoConfig.LlmProvider.CUSTOM_OPENAI -> hasCustomLlm
-            FlowLoLoConfig.LlmProvider.OFFLINE_PASSTHROUGH -> true
-        }
-        if (chosenReady) return settings.llmProvider
-        if (hasGroq) return FlowLoLoConfig.LlmProvider.GROQ
-        if (hasGemini) return FlowLoLoConfig.LlmProvider.GEMINI
-        if (hasOpenRouter) return FlowLoLoConfig.LlmProvider.OPENROUTER
-        if (hasCustomLlm) return FlowLoLoConfig.LlmProvider.CUSTOM_OPENAI
-        return FlowLoLoConfig.LlmProvider.OFFLINE_PASSTHROUGH
-    }
-
-    fun resolveEffectiveTtsProvider(settings: FlowLoLoSettings): FlowLoLoConfig.TtsProvider {
-        if (settings.ttsProvider == FlowLoLoConfig.TtsProvider.MUTE) return FlowLoLoConfig.TtsProvider.MUTE
-        val hasOfflinePiper = ModelCatalog.TTS_MODELS.any { ModelCatalog.isInstalled(appContext, it.id) }
-        if (settings.offlineOnly) {
-            return if (hasOfflinePiper) FlowLoLoConfig.TtsProvider.OFFLINE_PIPER else FlowLoLoConfig.TtsProvider.ANDROID_SYSTEM
-        }
-        val hasGroq = securePrefs.hasApiKey(SecurePrefs.PROVIDER_GROQ)
-        val hasGemini = securePrefs.hasApiKey(SecurePrefs.PROVIDER_GEMINI)
-        val hasOpenRouter = securePrefs.hasApiKey(SecurePrefs.PROVIDER_OPENROUTER)
-        val chosenReady = when (settings.ttsProvider) {
-            FlowLoLoConfig.TtsProvider.GROQ_ORPHEUS -> hasGroq
-            FlowLoLoConfig.TtsProvider.GEMINI_TTS -> hasGemini
-            FlowLoLoConfig.TtsProvider.OPENROUTER_TTS -> hasOpenRouter
-            FlowLoLoConfig.TtsProvider.OFFLINE_PIPER -> hasOfflinePiper
-            FlowLoLoConfig.TtsProvider.ANDROID_SYSTEM -> true
-            FlowLoLoConfig.TtsProvider.MUTE -> true
-        }
-        if (chosenReady) return settings.ttsProvider
-        if (hasOfflinePiper) return FlowLoLoConfig.TtsProvider.OFFLINE_PIPER
-        return FlowLoLoConfig.TtsProvider.ANDROID_SYSTEM
-    }
+    fun resolveEffectiveTtsProvider(settings: FlowLoLoSettings): FlowLoLoConfig.TtsProvider =
+        MultiProviderResolver.resolveTtsProvider(appContext, settings, securePrefs)
 
     fun buildRouter(settings: FlowLoLoSettings): EngineRouter {
         val effectiveSpeech = resolveEffectiveSpeechProvider(settings)
@@ -1758,6 +1819,16 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
             FlowLoLoConfig.TtsProvider.OPENROUTER_TTS -> openRouterTts
             FlowLoLoConfig.TtsProvider.MUTE -> muteTts
         }
+        val fallbackLlm = MultiProviderResolver.buildFallbackLlm(
+            settings = settings,
+            primaryProvider = effectiveLlm,
+            securePrefs = securePrefs,
+            groqLlm = groqLlm,
+            openRouterLlm = openRouterLlm,
+            geminiLlm = geminiLlm,
+            customLlm = customLlm,
+            localLlm = localLlm
+        )
         return EngineRouter(
             stt = stt,
             llm = llm,
@@ -1765,6 +1836,7 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
             offlineOnly = settings.offlineOnly,
             autoFallback = settings.autoFallbackToOffline,
             fallbackStt = offlineSherpaStt,
+            fallbackLlm = fallbackLlm,
             fallbackTts = systemTts
         )
     }

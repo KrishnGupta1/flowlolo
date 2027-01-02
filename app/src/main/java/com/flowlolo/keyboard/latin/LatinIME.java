@@ -639,6 +639,7 @@ public class LatinIME extends InputMethodService implements
         if (settingsValues.mDisplayOrientation != conf.orientation) {
             mHandler.startOrientationChanging();
             mInputLogic.onOrientationChange(mSettings.getCurrent());
+            mKeyboardSwitcher.resetMeasuredPanelHeights();
         }
         if (settingsValues.mHasHardwareKeyboard != Settings.readHasHardwareKeyboard(conf)) {
             // If the state of having a hardware keyboard changed, then we want to reload the
@@ -892,9 +893,9 @@ public class LatinIME extends InputMethodService implements
                 // later call will be done in #retryResetCaches.
                 mKeyboardSwitcher.saveKeyboardState();
             }
-        } else if (restarting && !mKeyboardSwitcher.isInUtilityEditingMode()) {
-            // Keep DPAD editing pad and Clipboard panel open across host cursor/selection updates
-            // until the user explicitly taps ABC or switches to a different field.
+        } else if (restarting && !mKeyboardSwitcher.isInUtilityEditingMode() && !FlowLoLoImeBridge.isVoicePanelActive()) {
+            // Keep DPAD editing pad, Clipboard panel, and active Live Speech panel open across host cursor/selection updates
+            // until the user explicitly taps ABC/Done/Cancel or switches to a different field.
             mKeyboardSwitcher.resetKeyboardStateToAlphabet();
             mKeyboardSwitcher.updateShiftState(getCurrentAutoCapsState(), getCurrentRecapitalizeState());
         }

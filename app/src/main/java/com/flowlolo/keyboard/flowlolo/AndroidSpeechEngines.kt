@@ -4,10 +4,6 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
-import android.speech.RecognitionListener
-import android.speech.RecognitionService
-import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
@@ -327,76 +323,20 @@ class MuteTtsEngine : TtsEngine {
 }
 
 /**
- * No-download Android live continuous SpeechRecognizer with explicit OEM service discovery,
- * silence-timeout slider wiring, and DND-safe restart beep suppression.
+ * Deprecated in v2.6.1: SpeechRecognizer caused repeated OEM "tunuk-tunuk" restart beeps
+ * and premature silence cutoffs. All live dictation now runs continuously through
+ * [AudioCaptureController] (16 kHz mono PCM16 AudioRecord) until explicit Done or Cancel.
+ *
+ * Kept only for API/test backward compatibility.
  */
-class AndroidSystemSttController(private val context: Context) {
-    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
-    @Volatile
-    private var recognizer: SpeechRecognizer? = null
-    @Volatile
-    private var userStopped = true
-    @Volatile
-    private var continuousEnabled = false
-    @Volatile
-    private var currentLangTag = "auto"
-    @Volatile
-    private var silenceTimeoutMs = 9_000L
+@Deprecated(
+    "Deprecated in v2.6.1: use AudioCaptureController continuous 16kHz PCM capture instead of SpeechRecognizer."
+)
+class AndroidSystemSttController(@Suppress("UNUSED_PARAMETER") private val context: Context) {
 
-    private var partialCallback: ((String) -> Unit)? = null
-    private var finalCallback: ((String) -> Unit)? = null
-    private var errorCallback: ((String) -> Unit)? = null
-    private var levelCallback: ((Float) -> Unit)? = null
-    private var consecutiveRetries: Int = 0
-    private val beepMutedFlag = java.util.concurrent.atomic.AtomicBoolean(false)
-    private val restoreBeepRunnable = Runnable { restoreBeepStreams() }
+    fun resolveRecognitionService(): ComponentName? = null
 
-    private fun isDndBlockingAudioControl(): Boolean {
-        return runCatching {
-            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager
-            nm != null && nm.currentInterruptionFilter != android.app.NotificationManager.INTERRUPTION_FILTER_ALL
-        }.getOrDefault(true)
-    }
-
-    private fun suppressBeepTemporarily() {
-        if (isDndBlockingAudioControl()) return
-        val am = context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager ?: return
-        runCatching {
-            mainHandler.removeCallbacks(restoreBeepRunnable)
-            if (beepMutedFlag.compareAndSet(false, true)) {
-                am.adjustStreamVolume(android.media.AudioManager.STREAM_SYSTEM, android.media.AudioManager.ADJUST_MUTE, 0)
-                am.adjustStreamVolume(android.media.AudioManager.STREAM_NOTIFICATION, android.media.AudioManager.ADJUST_MUTE, 0)
-            }
-            mainHandler.postDelayed(restoreBeepRunnable, 420L)
-        }.onFailure {
-            beepMutedFlag.set(false)
-        }
-    }
-
-    private fun restoreBeepStreams() {
-        mainHandler.removeCallbacks(restoreBeepRunnable)
-        if (!beepMutedFlag.compareAndSet(true, false)) return
-        if (isDndBlockingAudioControl()) return
-        val am = context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager ?: return
-        runCatching {
-            am.adjustStreamVolume(android.media.AudioManager.STREAM_SYSTEM, android.media.AudioManager.ADJUST_UNMUTE, 0)
-            am.adjustStreamVolume(android.media.AudioManager.STREAM_NOTIFICATION, android.media.AudioManager.ADJUST_UNMUTE, 0)
-        }
-    }
-
-    fun resolveRecognitionService(): ComponentName? {
-        return runCatching {
-            val intent = Intent(RecognitionService.SERVICE_INTERFACE)
-            val infos = context.packageManager.queryIntentServices(intent, 0)
-            val preferred = infos.firstOrNull {
-                it.serviceInfo.packageName.contains("google")
-            } ?: infos.firstOrNull()
-            preferred?.serviceInfo?.let { ComponentName(it.packageName, it.name) }
-        }.getOrNull()
-    }
-
-    fun isAvailable(): Boolean =
-        SpeechRecognizer.isRecognitionAvailable(context) || resolveRecognitionService() != null
+    fun isAvailable(): Boolean = false
 
     fun startListening(
         languageTag: String,
@@ -407,179 +347,12 @@ class AndroidSystemSttController(private val context: Context) {
         onFinal: (String) -> Unit,
         onError: (String) -> Unit
     ) {
-        if (androidx.core.content.ContextCompat.checkSelfPermission(
-                context, android.Manifest.permission.RECORD_AUDIO
-            ) != android.content.pm.PackageManager.PERMISSION_GRANTED
-        ) {
-            onError("Allow Microphone permission to use Voice Typing.")
-            return
-        }
-        if (!isAvailable()) {
-            onError("Built-in live speech service not installed on this ROM.")
-            return
-        }
-        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
-            mainHandler.post {
-                startListening(languageTag, continuous, silenceMs, onLevel, onPartial, onFinal, onError)
-            }
-            return
-        }
-        destroyNow()
-        userStopped = false
-        continuousEnabled = continuous
-        consecutiveRetries = 0
-        currentLangTag = languageTag
-        silenceTimeoutMs = silenceMs.coerceIn(5_000L, 12_000L)
-        levelCallback = onLevel
-        partialCallback = onPartial
-        finalCallback = onFinal
-        errorCallback = onError
-        bindAndStart(languageTag, isRestart = false)
+        onError("Built-in beep-prone SpeechRecognizer disabled. FlowLoLo uses continuous 16 kHz AudioRecord.")
     }
 
-    private fun bindAndStart(languageTag: String, isRestart: Boolean) {
-        if (userStopped) return
-        val sr = runCatching {
-            if (SpeechRecognizer.isRecognitionAvailable(context)) {
-                SpeechRecognizer.createSpeechRecognizer(context)
-            } else {
-                val cn = resolveRecognitionService()
-                    ?: throw IllegalStateException("No RecognitionService found")
-                SpeechRecognizer.createSpeechRecognizer(context, cn)
-            }
-        }.getOrElse { error ->
-            recognizer = null
-            userStopped = true
-            restoreBeepStreams()
-            errorCallback?.invoke("Live speech unavailable (${error.message ?: "error"}). Switching to capture.")
-            return
-        }
-        recognizer = sr
-        sr.setRecognitionListener(object : RecognitionListener {
-            override fun onReadyForSpeech(params: Bundle?) {
-                consecutiveRetries = 0
-            }
-            override fun onBeginningOfSpeech() {
-                consecutiveRetries = 0
-            }
-            override fun onRmsChanged(rmsdB: Float) {
-                if (!userStopped) {
-                    val normalized = ((rmsdB + 2f) / 10f).coerceIn(0.06f, 1f)
-                    levelCallback?.invoke(normalized)
-                }
-            }
-            override fun onBufferReceived(buffer: ByteArray?) {}
-            override fun onEndOfSpeech() {}
+    fun finishListeningGracefully() = Unit
 
-            override fun onError(error: Int) {
-                if (userStopped) return
-                val recoverable = error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT ||
-                    error == SpeechRecognizer.ERROR_NO_MATCH ||
-                    (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY && consecutiveRetries < 3)
-                if (continuousEnabled && recoverable) {
-                    consecutiveRetries++
-                    destroyNowKeepCallbacks()
-                    mainHandler.postDelayed({
-                        if (!userStopped) bindAndStart(currentLangTag, isRestart = true)
-                    }, 150L)
-                    return
-                }
-                userStopped = true
-                errorCallback?.invoke("Android Speech error ($error)")
-                destroyNow()
-            }
+    fun destroyNow() = Unit
 
-            override fun onResults(results: Bundle?) {
-                consecutiveRetries = 0
-                val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                val best = matches?.firstOrNull().orEmpty().trim()
-                if (best.isNotBlank()) {
-                    finalCallback?.invoke(best)
-                }
-                if (continuousEnabled && !userStopped) {
-                    destroyNowKeepCallbacks()
-                    mainHandler.postDelayed({
-                        if (!userStopped) bindAndStart(currentLangTag, isRestart = true)
-                    }, 140L)
-                } else {
-                    userStopped = true
-                    destroyNow()
-                }
-            }
-
-            override fun onPartialResults(partialResults: Bundle?) {
-                consecutiveRetries = 0
-                val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                    ?.firstOrNull().orEmpty()
-                if (partial.isNotBlank()) partialCallback?.invoke(partial)
-            }
-
-            override fun onEvent(eventType: Int, params: Bundle?) {}
-        })
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, silenceTimeoutMs)
-            putExtra(
-                RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,
-                (silenceTimeoutMs * 85L / 100L).coerceAtLeast(6_000L)
-            )
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 2_500L)
-            if (languageTag != "auto" && languageTag.isNotBlank()) {
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, languageTag)
-            }
-        }
-        if (isRestart) {
-            suppressBeepTemporarily()
-        }
-        runCatching {
-            sr.startListening(intent)
-        }.onFailure { error ->
-            userStopped = true
-            destroyNow()
-            errorCallback?.invoke("Live speech unavailable (${error.message ?: "error"}). Switching to capture.")
-        }
-    }
-
-    fun finishListeningGracefully() {
-        continuousEnabled = false
-        userStopped = true
-        mainHandler.post {
-            runCatching { recognizer?.stopListening() }
-            restoreBeepStreams()
-        }
-    }
-
-    private fun destroyNowKeepCallbacks() {
-        val target = recognizer ?: return
-        recognizer = null
-        val cleanup = {
-            runCatching {
-                target.cancel()
-                target.destroy()
-            }
-            Unit
-        }
-        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
-            cleanup()
-        } else {
-            mainHandler.post { cleanup() }
-        }
-    }
-
-    fun destroyNow() {
-        userStopped = true
-        continuousEnabled = false
-        levelCallback = null
-        partialCallback = null
-        finalCallback = null
-        errorCallback = null
-        restoreBeepStreams()
-        destroyNowKeepCallbacks()
-    }
-
-    fun stop() {
-        destroyNow()
-    }
+    fun stop() = Unit
 }

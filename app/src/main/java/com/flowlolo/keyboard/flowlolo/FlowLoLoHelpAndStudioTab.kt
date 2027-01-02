@@ -211,12 +211,12 @@ fun FlowLoLoHelpTab(
         // 3) Collapsible Offline Pack & RAM Guide
         HelpAccordionCard(
             title = "Offline Pack & RAM Guide",
-            subtitle = "Recommended Whisper, Moonshine & Piper models by device RAM",
+            subtitle = "Recommended Whisper, Moonshine, Kokoro, Supertonic, Kitten & Piper models",
             expanded = ramGuideExpanded,
             onToggle = { ramGuideExpanded = !ramGuideExpanded }
         ) {
-            ManualBullet("3–4 GB RAM phones", "Use Whisper Tiny (42 MB) or Moonshine v2 + System TTS for fast, zero-lag offline dictation.")
-            ManualBullet("6–8 GB+ RAM phones", "Whisper Base (85 MB) and Studio Piper Female/Male voices (~21–35 MB) run effortlessly offline.")
+            ManualBullet("3–4 GB RAM phones", "Use Whisper Tiny or Moonshine Tiny + Kitten Nano EN (31 MB) or Piper Hindi/EN voices (21 MB).")
+            ManualBullet("6–8 GB+ RAM phones", "Whisper Base + Kokoro 82M Studio (Hindi + EN) or Supertonic Studio run smoothly offline.")
             ManualBullet("Any RAM with Internet", "Free Groq Whisper v3 Turbo, OpenRouter, or Gemini Live require 0 MB of local model storage.")
         }
 
@@ -249,7 +249,7 @@ fun FlowLoLoHelpTab(
             }
         }
 
-        // 5) About FlowLoLo + Community + Tucked Open Source Licenses (GPLv3)
+        // 5) About FlowLoLo + Community + Collapsible Open Source Licenses (all 3 root licenses)
         Card(
             shape = RoundedCornerShape(18.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -279,7 +279,7 @@ fun FlowLoLoHelpTab(
                     }
                 }
                 Text(
-                    "Privacy-first Hindi, Hinglish & English AI keyboard with offline Whisper/Piper voice packs, BYOK cloud AI, 2-column clipboard, and rich media.",
+                    "Privacy-first Hindi, Hinglish & English AI keyboard with offline Whisper/Kokoro/Supertonic/Piper voice packs, BYOK cloud AI, 2-column clipboard, and rich media.",
                     fontSize = 12.sp,
                     lineHeight = 18.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -343,7 +343,7 @@ fun FlowLoLoHelpTab(
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Open Source Licenses", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                             Text(
-                                "GNU GPLv3 · HeliBoard attribution",
+                                "GPL v3.0 · Apache 2.0 · CC-BY-SA-4.0",
                                 fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -365,29 +365,35 @@ fun FlowLoLoHelpTab(
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
-                                "FlowLoLo is free and open-source software licensed under the GNU General Public License v3.0 (GPL-3.0-only).",
+                                "FlowLoLo is free and open-source software covering three root license files in the repository:",
                                 fontSize = 12.sp,
                                 lineHeight = 17.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                "Built upon HeliBoard (AOSP / OpenBoard fork, GPL-3.0-only). Also incorporates Sherpa-ONNX / Piper TTS runtime components and Noto Emoji assets.",
+                                "Attributions: HeliBoard (AOSP / OpenBoard fork, GPL-3.0-only), Sherpa-ONNX (Apache-2.0), Piper TTS (MIT), and Noto Emoji (Apache-2.0 / CC-BY-4.0).",
                                 fontSize = 11.sp,
                                 lineHeight = 16.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            OutlinedButton(
-                                onClick = {
-                                    runCatching {
-                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(Links.FLOWLOLO_LICENSE)))
-                                    }
-                                },
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Icon(Icons.Rounded.OpenInBrowser, contentDescription = null, modifier = Modifier.size(15.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("View Full GPLv3 License", fontSize = 12.sp, maxLines = 1, softWrap = false)
+                            listOf(
+                                "GNU GPL v3.0 (LICENSE)" to Links.FLOWLOLO_LICENSE,
+                                "Apache License 2.0 (LICENSE-Apache-2.0)" to Links.FLOWLOLO_APACHE_LICENSE,
+                                "CC-BY-SA-4.0 (LICENSE-CC-BY-SA-4.0)" to Links.FLOWLOLO_CC_BY_SA_LICENSE
+                            ).forEach { (label, url) ->
+                                OutlinedButton(
+                                    onClick = {
+                                        runCatching {
+                                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(Icons.Rounded.OpenInBrowser, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(label, fontSize = 11.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                }
                             }
                         }
                     }

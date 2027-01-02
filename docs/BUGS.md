@@ -392,3 +392,38 @@
 - **Resolved In:** Part 3 (`v2.6.0-flowlolo` — unit-tested in `Part3UiAndModeVerificationTest`)
 - **Root Cause & Fix:** Split Section 4 into `Cloud Keys` | `Custom OpenAI API` with encrypted `SavedCustomPreset` CRUD + `Test Connection` latency/HTTP diagnostics; converted Help lists to collapsible accordions; tucked GPLv3 & HeliBoard notice inside `"Open Source Licenses"` under `"About FlowLoLo"`; added `FLOWLOLO_GITHUB`/`FLOWLOLO_LICENSE` while preserving upstream `Links.*` (`XLinkTest` intact); refined Paper Studio & Personal Dictionary spacing. (**NOT TESTED on phone**)
 
+---
+
+## 11. FlowLoLo `v2.6.1-flowlolo` (`versionCode 4910`) — 10-Point Master Fix Log
+
+### BUG-038: Quick Voice & AI Flips Inverted Underneath Emoji Panel (`ActivePanel` State Machine)
+- **Root Cause & Fix:** Split native vs Compose overlay flags allowed `QuickSettingsInlineDrawer` and `UpgradedEmojiDrawer` simultaneously in a vertical `Column`. Replaced with single mutually exclusive `ActivePanel { NONE, QUICK_VOICE, MEDIA, CLIPBOARD, LIVE_SPEECH }` in `FlowLoLoEngineRuntime` / `FlowLoLoImeBridge` (`Part4V261MasterFixesTest`). (**NOT TESTED on phone**)
+
+### BUG-039: Live Speech 1-Frame Double-Stack Jump, Micro-Bounce & `"Cleaning up..."` Overlay + Silence Auto-Cancel
+- **Root Cause & Fix:** `VoiceOnlyDock.onDoneTap` synchronously invoked `onRestoreFullKeyboard()` before `PROCESSING` ended, while `wrap_content` heights shifted on mount. Wrapped native slot and `#flowlolo_full_panel_overlay` inside `#keyboard_panel_container`, locked height to measured `qwertyHeightPx`, removed premature `onRestoreFullKeyboard()` so QWERTY remains `View.GONE` through `"Cleaning up..."`, and disabled silence auto-cancel completely (`Part4V261MasterFixesTest`). (**NOT TESTED on phone**)
+
+### BUG-040: Repeated `"Tunuk-Tunuk"` System SpeechRecognizer Beeps & Mid-Sentence Cutoff
+- **Root Cause & Fix:** Routing/fallback to `AndroidSystemSttController` caused OS `SpeechRecognizer` restart beeps and 2–3s silence timeouts. Deprecated all `SpeechRecognizer` capture loops cleanly and routed continuous 16 kHz mono `AudioRecord` PCM until Stop/Done, with `vadSensitivity` trimming only dead-air padding (`trimDeadAirPcm16`) (`Part4V261MasterFixesTest`). (**NOT TESTED on phone**)
+
+### BUG-041: Voice + Keys Compact Strip Lacks Scrollable Live Partial Words
+- **Root Cause & Fix:** Upgraded `ListeningPanelInline` to pair the `14dp` waveform with a dedicated `38dp` vertically scrollable 1–2 line partial transcript strip that auto-scrolls smoothly as words stream and allows manual scroll dragging without dismissing IME. (**NOT TESTED on phone**)
+
+### BUG-042: Clipboard 50/50 Modal Covers `< Clipboard` Header & Uses Oversized Pills
+- **Root Cause & Fix:** `#clipboard_card_menu_overlay` overlapped `#clipboard_header_bar` inside `#clipboard_content_container`. Reparented the modal inside the inner body `FrameLayout` below `#clipboard_header_bar`, added Gear (`#clipboard_settings_btn`) alongside `< Clipboard` & Search, and styled the right 50% dark slate panel with 4 compact `42dp` rows (`Paste`, `Pin / Unpin`, `Search the web`, `Delete`) (`Part4V261MasterFixesTest`). (**NOT TESTED on phone**)
+
+### BUG-043: Currency `$` Long-Press Wraps 6 Symbols Into 3x2 Instead of 1-Row Horizontal Bar
+- **Root Cause & Fix:** Missing `!fixedColumnOrder!6` on currency popups plus `maxPopupKeysColumn = 5` & `spaceForKeys` width wrapping caused `$` popups to split `€ ¥ £ ₹ $ ¢` into 3x2. Forced `!fixedColumnOrder!<count>` in `PopupKeysUtils` and single-row key width clamping in `PopupKeysKeyboard.Builder` (`Part4V261MasterFixesTest`). (**NOT TESTED on phone**)
+
+### BUG-044: Emoji Search Bloats 75% Screen & Leaks QWERTY/Batch Keystrokes Into Host App (`Jeke/Enme/Kak`)
+- **Root Cause & Fix:** Left-open `118dp` grid plus unguarded `onTextInput`, `onKeyDown`, glide/batch input (`PointerTracker` / `onStartBatchInput`), and space/delete swipe handlers leaked letters into host search boxes. Collapsed active Emoji Search into a `44dp` horizontal strip above `Search emojis` + `→` grid-expand button while intercepting ALL QWERTY/gesture/multi-char inputs internally (normal Emoji browsing layout/grid left unchanged; `Part4V261MasterFixesTest`). (**NOT TESTED on phone**)
+
+### BUG-045: Fake Static Emoji GIFs, Blank `Birthday GIF` Icon, Text-Only Stickers, Buried `Vibes` Tab & Immortal Recents
+- **Root Cause & Fix:** Added `KlipyGifClient` + GIF/WebP header validation + `Birthday` main-thread `post` & emoji underlay fix; upgraded Stickers to stylized Canvas bitmaps (`image/webp`/`image/png` via `commitContent`); promoted `Vibes` to `RichMediaTab`; added 24-hour auto-expiring Recents (cap 32) with Settings retention (`6h / 24h / 7d / Clear Now`) (`Part4V261MasterFixesTest`). (**NOT TESTED on phone**)
+
+### BUG-046: Custom OpenAI Preset Slot Overwrites, Voice/Text Collision, Fix/Trans Fallback & Piper-Only Offline TTS
+- **Root Cause & Fix:** Isolated every provider & preset slot (`custom_groq`, `custom_sarvam`, `custom_together`, `custom_openai`, `custom_openrouter`, `custom_ollama`, UUID profiles, `PROVIDER_KLIPY`) in `SecurePrefs` with separate Voice vs Text active slots, card badges (`Connected ✓`, `Active: Voice`, `Active: Text`, `Key Missing`), `MultiProviderResolver` + `FallbackLlmChainEngine` wired into `Fix`/`Trans`, and expanded Sherpa-ONNX Kokoro 82M (`multi-lang v1.0`, `en v0.19`), Supertonic, and Kitten voices alongside Piper (`Part4V261MasterFixesTest`). (**NOT TESTED on phone**)
+
+### BUG-047: Stale `rkinfluventamedia` GitHub Link & Partial Licenses List
+- **Root Cause & Fix:** Pointed `Links.FLOWLOLO_GITHUB`, `AboutScreen`, and `FlowLoLoHelpAndStudioTab` to live `https://github.com/KrishnGupta1/flowlolo` and exposed all root open-source licenses (`LICENSE` GPL-3.0, `LICENSE-Apache-2.0`, `LICENSE-CC-BY-SA-4.0`) plus HeliBoard, Sherpa-ONNX, Piper TTS, and Noto Emoji attributions (`Part4V261MasterFixesTest`). (**NOT TESTED on phone**)
+
+

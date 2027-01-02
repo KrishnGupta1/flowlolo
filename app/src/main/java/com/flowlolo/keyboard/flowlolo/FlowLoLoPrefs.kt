@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.flowlolo.keyboard.flowlolo.FlowLoLoConfig.HindiLayout
@@ -90,7 +91,12 @@ data class FlowLoLoSettings(
 
     // Business Mode (RK Influventa Media) & Active AI Template Folder
     val rkSignatureEnabled: Boolean = true,
-    val activeTemplateFolderId: String? = null
+    val activeTemplateFolderId: String? = null,
+
+    // Multi-provider role isolation & emoji privacy retention (v2.6.1)
+    val voiceCustomSlotId: String = SecurePrefs.DEFAULT_CUSTOM_SLOT_ID,
+    val textCustomSlotId: String = SecurePrefs.DEFAULT_CUSTOM_SLOT_ID,
+    val recentEmojiRetentionHours: Int = 24
 )
 
 /**
@@ -99,8 +105,13 @@ data class FlowLoLoSettings(
  */
 object FlowLoLoPrefs {
 
+    val VALID_RECENT_EMOJI_RETENTION_HOURS = listOf(6, 24, 168)
+
     private val _snapshot = MutableStateFlow(FlowLoLoSettings())
     val snapshot: StateFlow<FlowLoLoSettings> = _snapshot.asStateFlow()
+
+    private fun normalizeRetentionHours(raw: Int?): Int =
+        if (raw != null && raw in VALID_RECENT_EMOJI_RETENTION_HOURS) raw else 24
 
     private object Keys {
         val SPEECH_PROVIDER = stringPreferencesKey("speech_provider")
@@ -151,6 +162,10 @@ object FlowLoLoPrefs {
         val SHORTCUT_IDS = stringPreferencesKey("custom_shortcut_ids")
         val RK_SIG_ENABLED = booleanPreferencesKey("rk_sig_enabled")
         val ACTIVE_TEMPLATE_FOLDER_ID = stringPreferencesKey("active_template_folder_id")
+
+        val VOICE_CUSTOM_SLOT_ID = stringPreferencesKey("voice_custom_slot_id")
+        val TEXT_CUSTOM_SLOT_ID = stringPreferencesKey("text_custom_slot_id")
+        val RECENT_EMOJI_RETENTION_HOURS = intPreferencesKey("recent_emoji_retention_hours")
     }
 
     fun observe(context: Context): Flow<FlowLoLoSettings> {
@@ -264,7 +279,11 @@ object FlowLoLoPrefs {
             quickTourCompleted = p[Keys.TOUR_DONE] ?: false,
             customShortcutIds = p[Keys.SHORTCUT_IDS] ?: "brand_outreach,creator_outreach_dm,follow_up,payment_reminder",
             rkSignatureEnabled = p[Keys.RK_SIG_ENABLED] ?: true,
-            activeTemplateFolderId = p[Keys.ACTIVE_TEMPLATE_FOLDER_ID]?.takeIf { it.isNotBlank() }
+            activeTemplateFolderId = p[Keys.ACTIVE_TEMPLATE_FOLDER_ID]?.takeIf { it.isNotBlank() },
+
+            voiceCustomSlotId = p[Keys.VOICE_CUSTOM_SLOT_ID]?.takeIf { it.isNotBlank() } ?: SecurePrefs.DEFAULT_CUSTOM_SLOT_ID,
+            textCustomSlotId = p[Keys.TEXT_CUSTOM_SLOT_ID]?.takeIf { it.isNotBlank() } ?: SecurePrefs.DEFAULT_CUSTOM_SLOT_ID,
+            recentEmojiRetentionHours = normalizeRetentionHours(p[Keys.RECENT_EMOJI_RETENTION_HOURS])
         )
     }
 
@@ -322,5 +341,8 @@ object FlowLoLoPrefs {
         } else {
             mutable.remove(Keys.ACTIVE_TEMPLATE_FOLDER_ID)
         }
+        mutable[Keys.VOICE_CUSTOM_SLOT_ID] = s.voiceCustomSlotId.trim().ifBlank { SecurePrefs.DEFAULT_CUSTOM_SLOT_ID }
+        mutable[Keys.TEXT_CUSTOM_SLOT_ID] = s.textCustomSlotId.trim().ifBlank { SecurePrefs.DEFAULT_CUSTOM_SLOT_ID }
+        mutable[Keys.RECENT_EMOJI_RETENTION_HOURS] = normalizeRetentionHours(s.recentEmojiRetentionHours)
     }
 }

@@ -108,7 +108,7 @@ fun FlowLoLoVoiceTab(
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    "Voice works out-of-the-box via Android System Speech, or download any Offline Whisper/Piper pack below for airplane-mode speed with zero internet.",
+                    "Choose any cloud provider or download Offline Whisper + Studio Kokoro / Supertonic / Kitten / Piper packs below for zero-internet use.",
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -265,12 +265,71 @@ fun FlowLoLoVoiceTab(
             }
         }
 
-        // 4) Offline Piper TTS Packs
+        // 4) Offline Studio & Piper Read-Aloud Voices
         SectionCard(
-            title = "Offline Read-Aloud Voices (Piper)",
-            subtitle = "Speak replies cleanly even when your phone has zero internet."
+            title = "Offline Read-Aloud Voices",
+            subtitle = "Studio Natural (Kokoro · Supertonic · Kitten) or compact Piper — works with zero internet."
         ) {
-            ModelCatalog.TTS_MODELS.forEach { spec ->
+            Text(
+                "Studio Natural Voices (24 kHz Multi-Speaker)",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Text(
+                "Kokoro Multi-Lang speaks Hindi & English naturally. Supertonic is ultra-fast; Kitten Nano is only 31 MB.",
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            ModelCatalog.STUDIO_TTS_MODELS.forEach { spec ->
+                OfflineModelRow(
+                    spec = spec,
+                    isSelected = settings.ttsProvider == FlowLoLoConfig.TtsProvider.OFFLINE_PIPER &&
+                        settings.offlinePiperId == spec.id,
+                    wifiOnly = settings.wifiOnlyDownloads,
+                    deviceRamMb = deviceRamMb,
+                    refreshTick = refreshTick,
+                    onSelect = {
+                        scope.launch {
+                            FlowLoLoPrefs.update(context) {
+                                it.copy(
+                                    offlinePiperId = spec.id,
+                                    ttsProvider = FlowLoLoConfig.TtsProvider.OFFLINE_PIPER
+                                )
+                            }
+                            refreshTick++
+                        }
+                    },
+                    onDeactivate = {
+                        scope.launch {
+                            FlowLoLoPrefs.update(context) {
+                                it.copy(ttsProvider = FlowLoLoConfig.TtsProvider.ANDROID_SYSTEM)
+                            }
+                            refreshTick++
+                            Toast.makeText(
+                                context,
+                                "Paused ${spec.displayName} — using Android System TTS",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    },
+                    onStateChanged = { refreshTick++ }
+                )
+            }
+
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "Compact Piper Voices (21–35 MB)",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                "Best for low-RAM phones or minimal storage usage.",
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            ModelCatalog.PIPER_TTS_MODELS.forEach { spec ->
                 OfflineModelRow(
                     spec = spec,
                     isSelected = settings.ttsProvider == FlowLoLoConfig.TtsProvider.OFFLINE_PIPER &&

@@ -87,45 +87,62 @@ object AiCatalog {
         val endpoint: String,
         val model: String,
         val notes: String,
-        val defaultHeader: String = ""
+        val defaultHeader: String = "",
+        val id: String = "custom_${name.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_')}",
+        val sttModel: String = ""
     )
 
     val CUSTOM_PRESETS = listOf(
         CustomPreset(
+            id = "custom_groq",
             name = "Groq OpenAI",
             endpoint = "https://api.groq.com/openai/v1",
             model = "openai/gpt-oss-20b",
+            sttModel = "whisper-large-v3-turbo",
             notes = "OpenAI-compatible ultra-fast Groq endpoint"
         ),
         CustomPreset(
+            id = "custom_sarvam",
             name = "Sarvam AI (Indic)",
             endpoint = "https://api.sarvam.ai/v1",
             model = "sarvam-m",
+            sttModel = "saarika:v2.5",
             notes = "Indian languages & Hinglish API"
         ),
         CustomPreset(
+            id = "custom_together",
             name = "Together AI",
             endpoint = "https://api.together.xyz/v1",
             model = "Qwen/Qwen2.5-72B-Instruct-Turbo",
+            sttModel = "openai/whisper-large-v3",
             notes = "OpenAI-compatible open-weights cloud inference"
         ),
         CustomPreset(
+            id = "custom_openai",
             name = "OpenAI Official",
             endpoint = "https://api.openai.com/v1",
             model = "gpt-4o-mini",
+            sttModel = "whisper-1",
             notes = "Official OpenAI chat & Whisper endpoint"
         ),
         CustomPreset(
+            id = "custom_openrouter",
             name = "OpenRouter API",
             endpoint = "https://openrouter.ai/api/v1",
             model = "openrouter/free",
+            sttModel = "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
             notes = "Unified OpenAI-compatible free & pro model router"
         ),
         CustomPreset(
+            id = "custom_ollama",
             name = "Local Ollama / LM Studio",
             endpoint = "http://127.0.0.1:11434/v1",
             model = "gemma4:latest",
+            sttModel = "whisper-1",
             notes = "Local on-LAN / on-device OpenAI API"
         )
     )
+
+    fun findCustomPresetById(id: String): CustomPreset? =
+        CUSTOM_PRESETS.firstOrNull { it.id == id }
 }

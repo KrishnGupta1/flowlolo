@@ -45,12 +45,18 @@ fun createPopupKeysArray(popupSet: PopupSet<*>?, params: KeyboardParams, label: 
         if (fco.substringAfter(Key.POPUP_KEYS_FIXED_COLUMN_ORDER).toIntOrNull() != fcoExpected)
             popupKeys.remove(fco) // maybe rather adjust the number instead of remove?
     }
-    if (popupKeys.size > 1 && (label == "(" || label == ")")) { // add fixed column order for that case (typically other variants of brackets / parentheses
+    val isCurrencyKey = label == "$$$" || label == "$" || label == params.mLocaleKeyboardInfos.currencyKey.first
+    if (popupKeys.size > 1 && (label == "(" || label == ")" || isCurrencyKey)) { // add fixed column order for brackets/parentheses and currency bars
         // not really fast, but no other way to add first in a LinkedHashSet
-        val tmp = popupKeys.toList()
-        popupKeys.clear()
-        popupKeys.add("${Key.POPUP_KEYS_FIXED_COLUMN_ORDER}${tmp.size}")
-        popupKeys.addAll(tmp)
+        val tmp = popupKeys.filterNot {
+            it.startsWith(Key.POPUP_KEYS_FIXED_COLUMN_ORDER) || it.startsWith(Key.POPUP_KEYS_AUTO_COLUMN_ORDER)
+        }
+        val count = tmp.count { !(it.length > 2 && it.startsWith("!") && it.endsWith("!")) }
+        if (count > 1) {
+            popupKeys.clear()
+            popupKeys.add("${Key.POPUP_KEYS_FIXED_COLUMN_ORDER}$count")
+            popupKeys.addAll(tmp)
+        }
     }
     // autoColumnOrder should be fine
 

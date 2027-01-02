@@ -73,7 +73,7 @@ fun createAboutSettings(context: Context) = listOf(
     Setting(context, SettingsWithoutKey.APP, R.string.english_ime_name, R.string.app_slogan) {
         Preference(
             name = it.title,
-            description = "Privacy-first Hindi, Hinglish & English AI keyboard built on HeliBoard (GPLv3)",
+            description = "Privacy-first Hindi, Hinglish & English AI keyboard built on HeliBoard, Sherpa-ONNX, Piper TTS & Noto Emoji",
             onClick = { },
             icon = R.mipmap.ic_launcher_round
         )
@@ -100,12 +100,33 @@ fun createAboutSettings(context: Context) = listOf(
         val ctx = LocalContext.current
         Preference(
             name = it.title,
-            description = it.description,
+            description = "GNU GPL v3.0 · Apache 2.0 · CC-BY-SA-4.0",
             onClick = {
-                val intent = Intent()
-                intent.data = Links.LICENSE.toUri()
-                intent.action = Intent.ACTION_VIEW
-                runCatching { ctx.startActivity(intent) }
+                val html = buildString {
+                    append("FlowLoLo includes open-source code and assets under three root license files:<br/><br/>")
+                    append("• <a href=\"${Links.FLOWLOLO_LICENSE}\">GNU GPL v3.0 (LICENSE)</a><br/>")
+                    append("• <a href=\"${Links.FLOWLOLO_APACHE_LICENSE}\">Apache License 2.0 (LICENSE-Apache-2.0)</a><br/>")
+                    append("• <a href=\"${Links.FLOWLOLO_CC_BY_SA_LICENSE}\">CC-BY-SA-4.0 (LICENSE-CC-BY-SA-4.0)</a><br/><br/>")
+                    append("Attributions:<br/>")
+                    append("• <b>HeliBoard</b> (AOSP / OpenBoard fork, GPL-3.0-only)<br/>")
+                    append("• <b>Sherpa-ONNX</b> (Apache-2.0)<br/>")
+                    append("• <b>Piper TTS</b> (MIT)<br/>")
+                    append("• <b>Noto Emoji</b> (Apache-2.0 / CC-BY-4.0)<br/><br/>")
+                    append("Repository: <a href=\"${Links.FLOWLOLO_GITHUB}\">${Links.FLOWLOLO_GITHUB}</a>")
+                }
+                val dialog = AlertDialog.Builder(ctx)
+                    .setIcon(R.drawable.ic_settings_about_license)
+                    .setTitle(R.string.license)
+                    .setMessage(SpannableStringUtils.fromHtml(html))
+                    .setPositiveButton(R.string.dialog_close, null)
+                    .setNeutralButton(R.string.gnu_gpl) { _, _ ->
+                        val intent = Intent(Intent.ACTION_VIEW, Links.FLOWLOLO_LICENSE.toUri())
+                        runCatching { ctx.startActivity(intent) }
+                    }
+                    .create()
+                dialog.show()
+                (dialog.findViewById<View>(android.R.id.message) as? TextView)?.movementMethod =
+                    LinkMovementMethod.getInstance()
             },
             icon = R.drawable.ic_settings_about_license
         )

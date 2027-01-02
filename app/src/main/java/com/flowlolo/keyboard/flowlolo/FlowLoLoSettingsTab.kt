@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FolderSpecial
 import androidx.compose.material.icons.rounded.Key
@@ -92,6 +93,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.edit
 import com.flowlolo.keyboard.keyboard.KeyboardSwitcher
 import com.flowlolo.keyboard.keyboard.KeyboardTheme
+import com.flowlolo.keyboard.keyboard.emoji.RecentEmojis
 import com.flowlolo.keyboard.latin.settings.Defaults
 import com.flowlolo.keyboard.latin.settings.Settings
 import com.flowlolo.keyboard.latin.settings.createPrefKeyForBooleanSettings
@@ -284,7 +286,7 @@ fun FlowLoLoSettingsTab(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 FlowLoLoConfig.SpeechProvider.CUSTOM_OPENAI -> Text(
-                    "Uses Custom Whisper endpoint from Section 4",
+                    "Active custom voice slot: ${resolveCustomSlotLabel(secure, settings.voiceCustomSlotId)} (edit in Section 4)",
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -324,7 +326,7 @@ fun FlowLoLoSettingsTab(
                     onSelect = { m -> scope.launch { FlowLoLoPrefs.update(context) { it.copy(geminiModel = m) } } }
                 )
                 FlowLoLoConfig.LlmProvider.CUSTOM_OPENAI -> Text(
-                    "Uses Custom LLM endpoint from Section 4",
+                    "Active custom text slot: ${resolveCustomSlotLabel(secure, settings.textCustomSlotId)} (edit in Section 4)",
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -354,7 +356,11 @@ fun FlowLoLoSettingsTab(
                     SettingChoiceChip(gender.label, settings.ttsVoiceGender == gender) {
                         scope.launch {
                             FlowLoLoPrefs.update(context) { s ->
+                                val isStudioMultiSpeaker = s.offlinePiperId.startsWith("kokoro_") ||
+                                    s.offlinePiperId.startsWith("supertonic_") ||
+                                    s.offlinePiperId.startsWith("kitten_")
                                 val nextPiper = when {
+                                    isStudioMultiSpeaker -> s.offlinePiperId
                                     gender == FlowLoLoConfig.TtsVoiceGender.FEMALE && (s.offlinePiperId.contains("_rohan") || s.offlinePiperId.contains("_pratham")) -> "piper_hi_priyamvada"
                                     gender == FlowLoLoConfig.TtsVoiceGender.FEMALE && s.offlinePiperId.contains("_lessac") -> "piper_en_cori_high"
                                     gender == FlowLoLoConfig.TtsVoiceGender.MALE && s.offlinePiperId.contains("_priyamvada") -> "piper_hi_rohan"
@@ -471,7 +477,9 @@ fun FlowLoLoSettingsTab(
                             providerId = SecurePrefs.PROVIDER_GROQ,
                             portalUrl = FlowLoLoConfig.GROQ_CONSOLE_URL,
                             hint = "gsk_...",
-                            securePrefs = secure
+                            securePrefs = secure,
+                            isActiveVoice = settings.speechProvider == FlowLoLoConfig.SpeechProvider.GROQ,
+                            isActiveText = settings.llmProvider == FlowLoLoConfig.LlmProvider.GROQ
                         ) { key ->
                             val res = OpenAiCompatClient.testEndpoint(
                                 baseUrl = "https://api.groq.com/openai/v1",
@@ -493,7 +501,9 @@ fun FlowLoLoSettingsTab(
                             providerId = SecurePrefs.PROVIDER_OPENROUTER,
                             portalUrl = FlowLoLoConfig.OPENROUTER_KEYS_URL,
                             hint = "sk-or-v1-...",
-                            securePrefs = secure
+                            securePrefs = secure,
+                            isActiveVoice = settings.speechProvider == FlowLoLoConfig.SpeechProvider.OPENROUTER_OMNI,
+                            isActiveText = settings.llmProvider == FlowLoLoConfig.LlmProvider.OPENROUTER
                         ) { key ->
                             val res = OpenAiCompatClient.testEndpoint(
                                 baseUrl = "https://openrouter.ai/api/v1",
@@ -519,7 +529,10 @@ fun FlowLoLoSettingsTab(
                             providerId = SecurePrefs.PROVIDER_GEMINI,
                             portalUrl = FlowLoLoConfig.GEMINI_KEYS_URL,
                             hint = "AIza...",
-                            securePrefs = secure
+                            securePrefs = secure,
+                            isActiveVoice = settings.speechProvider == FlowLoLoConfig.SpeechProvider.GEMINI_LIVE ||
+                                settings.speechProvider == FlowLoLoConfig.SpeechProvider.GEMINI_REST,
+                            isActiveText = settings.llmProvider == FlowLoLoConfig.LlmProvider.GEMINI
                         ) { key ->
                             val res = GeminiRestClient.testConnection(
                                 apiKey = key,
@@ -534,11 +547,25 @@ fun FlowLoLoSettingsTab(
                             }
                             res
                         }
+
+                        ApiKeyCard(
+                            title = "Klipy GIF API Key (Optional · Live GIF Search)",
+                            providerId = SecurePrefs.PROVIDER_KLIPY,
+                            portalUrl = null,
+                            hint = "Optional Klipy key (free Noto GIFs work without key)",
+                            securePrefs = secure,
+                            isOptional = true,
+                            optionalIdleLabel = "Optional · Free GIFs",
+                            onTest = null
+                        )
                     }
                 }
             } else {
                 key(wipeTick) {
-                    CustomEndpointCard(securePrefs = secure)
+                    CustomEndpointCard(
+                        securePrefs = secure,
+                        settings = settings
+                    )
                 }
             }
         }
@@ -826,6 +853,47 @@ fun FlowLoLoSettingsTab(
                 settings.autoLearnCorrections
             ) { v ->
                 scope.launch { FlowLoLoPrefs.update(context) { it.copy(autoLearnCorrections = v) } }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Recent Emojis Retention", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                Text(
+                    "Auto-expire recently used emojis (capped at 32 items)",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    listOf(
+                        6 to "6h",
+                        24 to "24h (Default)",
+                        168 to "7d"
+                    ).forEach { (hours, label) ->
+                        SettingChoiceChip(label, settings.recentEmojiRetentionHours == hours) {
+                            scope.launch {
+                                FlowLoLoPrefs.update(context) { it.copy(recentEmojiRetentionHours = hours) }
+                            }
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            runCatching { RecentEmojis.clear() }
+                            Toast.makeText(context, "Recent emojis cleared", Toast.LENGTH_SHORT).show()
+                        },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier.heightIn(min = 38.dp)
+                    ) {
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Clear Now", fontSize = 12.sp, maxLines = 1, softWrap = false)
+                    }
+                }
             }
 
             if (!setupState.notificationsGranted) {
@@ -1181,14 +1249,72 @@ private fun SettingToggleRow(title: String, subtitle: String, checked: Boolean, 
     }
 }
 
+private enum class BadgeTone { SUCCESS, ACTIVE_ROLE, WARNING, NEUTRAL }
+
+@Composable
+private fun StatusBadgePill(
+    label: String,
+    tone: BadgeTone,
+    isDark: Boolean
+) {
+    val (bg, fg, border) = when (tone) {
+        BadgeTone.SUCCESS -> if (isDark) {
+            Triple(Color(0xFF0F2E1E), Color(0xFF86EFAC), Color(0xFF16A34A))
+        } else {
+            Triple(Color(0xFFDCFCE7), Color(0xFF166534), Color(0xFF16A34A))
+        }
+        BadgeTone.ACTIVE_ROLE -> if (isDark) {
+            Triple(Color(0xFF2E235C), Color(0xFFEDE9FE), Color(0xFF7C3AED))
+        } else {
+            Triple(Color(0xFFEDE9FE), Color(0xFF4C1D95), Color(0xFF7C3AED))
+        }
+        BadgeTone.WARNING -> if (isDark) {
+            Triple(Color(0xFF33141B), Color(0xFFFCA5A5), Color(0xFFDC2626))
+        } else {
+            Triple(Color(0xFFFEE2E2), Color(0xFF991B1B), Color(0xFFDC2626))
+        }
+        BadgeTone.NEUTRAL -> if (isDark) {
+            Triple(Color(0xFF1E2438), Color(0xFFCBD5E1), Color(0xFF475569))
+        } else {
+            Triple(Color(0xFFEEF2F6), Color(0xFF334155), Color(0xFF94A3B8))
+        }
+    }
+    Surface(
+        shape = RoundedCornerShape(7.dp),
+        color = bg,
+        modifier = Modifier.border(1.dp, border.copy(alpha = 0.7f), RoundedCornerShape(7.dp))
+    ) {
+        Text(
+            text = label,
+            color = fg,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+        )
+    }
+}
+
+private fun resolveCustomSlotLabel(securePrefs: SecurePrefs, slotId: String): String {
+    securePrefs.getProviderNameForSlot(slotId)?.takeIf { it.isNotBlank() }?.let { return it }
+    AiCatalog.findCustomPresetById(slotId)?.let { return it.name }
+    securePrefs.listCustomEndpointPresets().firstOrNull { it.id == slotId }?.let { return it.name }
+    return securePrefs.getProviderName(SecurePrefs.PROVIDER_CUSTOM_LLM) ?: slotId
+}
+
 @Composable
 private fun ApiKeyCard(
     title: String,
     providerId: String,
-    portalUrl: String,
+    portalUrl: String?,
     hint: String,
     securePrefs: SecurePrefs,
-    onTest: suspend (String) -> EngineResult<Long>
+    isActiveVoice: Boolean = false,
+    isActiveText: Boolean = false,
+    isOptional: Boolean = false,
+    optionalIdleLabel: String = "Optional",
+    onTest: (suspend (String) -> EngineResult<Long>)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -1198,6 +1324,8 @@ private fun ApiKeyCard(
     var statusText by remember { mutableStateOf<String?>(null) }
     var statusOk by remember { mutableStateOf<Boolean?>(null) }
     var testing by remember { mutableStateOf(false) }
+
+    val hasKey = keyVal.isNotBlank()
 
     Column(
         modifier = Modifier
@@ -1209,6 +1337,25 @@ private fun ApiKeyCard(
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Text(title, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (hasKey) {
+                StatusBadgePill("Connected ✓", BadgeTone.SUCCESS, isDark)
+            } else if (isOptional) {
+                StatusBadgePill(optionalIdleLabel, BadgeTone.NEUTRAL, isDark)
+            } else {
+                StatusBadgePill("Key Missing", BadgeTone.WARNING, isDark)
+            }
+            if (isActiveVoice) {
+                StatusBadgePill("Active: Voice", BadgeTone.ACTIVE_ROLE, isDark)
+            }
+            if (isActiveText) {
+                StatusBadgePill("Active: Text", BadgeTone.ACTIVE_ROLE, isDark)
+            }
+        }
         OutlinedTextField(
             value = keyVal,
             onValueChange = {
@@ -1229,59 +1376,77 @@ private fun ApiKeyCard(
             modifier = Modifier.fillMaxWidth()
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedButton(
-                onClick = {
-                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(portalUrl))) }
-                },
-                modifier = Modifier.heightIn(min = 42.dp)
-            ) {
-                Icon(Icons.Rounded.OpenInBrowser, contentDescription = null, modifier = Modifier.size(15.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Get Free Key", fontSize = 11.sp, maxLines = 1, softWrap = false)
-            }
-            Button(
-                enabled = !testing && keyVal.isNotBlank(),
-                onClick = {
-                    testing = true
-                    statusText = null
-                    statusOk = null
-                    scope.launch {
-                        when (val res = onTest(keyVal.trim())) {
-                            is EngineResult.Success -> {
-                                statusOk = true
-                                statusText = "Connected · ${res.value} ms"
-                            }
-                            is EngineResult.Failure -> {
-                                statusOk = false
-                                statusText = "Failed: ${res.message}"
-                            }
-                            EngineResult.NotConfigured -> {
-                                statusOk = false
-                                statusText = "Enter API key first"
-                            }
-                            EngineResult.OfflineOnly -> {
-                                statusOk = false
-                                statusText = "Strict Offline mode is active"
-                            }
-                        }
-                        testing = false
-                    }
-                },
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = Color(0xFF7C3AED),
-                    contentColor = Color.White
-                ),
-                modifier = Modifier.heightIn(min = 42.dp)
-            ) {
-                if (testing) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(14.dp),
-                        strokeWidth = 2.dp,
-                        color = Color.White
-                    )
-                    Spacer(Modifier.width(6.dp))
+            if (!portalUrl.isNullOrBlank()) {
+                OutlinedButton(
+                    onClick = {
+                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(portalUrl))) }
+                    },
+                    modifier = Modifier.heightIn(min = 42.dp)
+                ) {
+                    Icon(Icons.Rounded.OpenInBrowser, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Get Free Key", fontSize = 11.sp, maxLines = 1, softWrap = false)
                 }
-                Text(if (testing) "Testing..." else "Test Key", fontSize = 11.sp, maxLines = 1, softWrap = false)
+            } else if (hasKey) {
+                OutlinedButton(
+                    onClick = {
+                        keyVal = ""
+                        securePrefs.putApiKey(providerId, "")
+                        statusText = null
+                        statusOk = null
+                    },
+                    modifier = Modifier.heightIn(min = 42.dp)
+                ) {
+                    Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Clear Key", fontSize = 11.sp, maxLines = 1, softWrap = false)
+                }
+            }
+            if (onTest != null) {
+                Button(
+                    enabled = !testing && keyVal.isNotBlank(),
+                    onClick = {
+                        testing = true
+                        statusText = null
+                        statusOk = null
+                        scope.launch {
+                            when (val res = onTest(keyVal.trim())) {
+                                is EngineResult.Success -> {
+                                    statusOk = true
+                                    statusText = "Connected · ${res.value} ms"
+                                }
+                                is EngineResult.Failure -> {
+                                    statusOk = false
+                                    statusText = "Failed: ${res.message}"
+                                }
+                                EngineResult.NotConfigured -> {
+                                    statusOk = false
+                                    statusText = "Enter API key first"
+                                }
+                                EngineResult.OfflineOnly -> {
+                                    statusOk = false
+                                    statusText = "Strict Offline mode is active"
+                                }
+                            }
+                            testing = false
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF7C3AED),
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier.heightIn(min = 42.dp)
+                ) {
+                    if (testing) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            strokeWidth = 2.dp,
+                            color = Color.White
+                        )
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    Text(if (testing) "Testing..." else "Test Key", fontSize = 11.sp, maxLines = 1, softWrap = false)
+                }
             }
         }
         statusText?.let { msg ->
@@ -1291,22 +1456,103 @@ private fun ApiKeyCard(
 }
 
 @Composable
-private fun CustomEndpointCard(securePrefs: SecurePrefs) {
+private fun CustomEndpointCard(
+    securePrefs: SecurePrefs,
+    settings: FlowLoLoSettings = FlowLoLoPrefs.snapshot.value
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val isDark = isDarkSettingsSurface()
 
     var savedPresets by remember { mutableStateOf(securePrefs.listCustomEndpointPresets()) }
-    var activePresetId by remember { mutableStateOf<String?>(null) }
-    var providerName by remember { mutableStateOf(securePrefs.getProviderName(SecurePrefs.PROVIDER_CUSTOM_LLM).orEmpty()) }
-    var baseUrl by remember { mutableStateOf(securePrefs.getEndpoint(SecurePrefs.PROVIDER_CUSTOM_LLM).orEmpty()) }
-    var apiKey by remember { mutableStateOf(securePrefs.getApiKey(SecurePrefs.PROVIDER_CUSTOM_LLM).orEmpty()) }
+    var voiceSlotId by remember(settings.voiceCustomSlotId) {
+        mutableStateOf(securePrefs.getActiveVoiceCustomSlot().ifBlank { settings.voiceCustomSlotId })
+    }
+    var textSlotId by remember(settings.textCustomSlotId) {
+        mutableStateOf(securePrefs.getActiveTextCustomSlot().ifBlank { settings.textCustomSlotId })
+    }
+
+    val initialSlotId = remember {
+        if (settings.speechProvider == FlowLoLoConfig.SpeechProvider.CUSTOM_OPENAI &&
+            settings.llmProvider != FlowLoLoConfig.LlmProvider.CUSTOM_OPENAI
+        ) {
+            securePrefs.getActiveVoiceCustomSlot()
+        } else {
+            securePrefs.getActiveTextCustomSlot()
+        }
+    }
+
+    fun loadSlotFields(slotId: String): Array<String> {
+        val builtin = AiCatalog.findCustomPresetById(slotId)
+        val saved = savedPresets.firstOrNull { it.id == slotId }
+        val name = securePrefs.getProviderNameForSlot(slotId)
+            ?: saved?.name
+            ?: builtin?.name.orEmpty()
+        val url = securePrefs.getEndpointForSlot(slotId)
+            ?: saved?.baseUrl
+            ?: builtin?.endpoint.orEmpty()
+        val key = securePrefs.getApiKeyForSlot(slotId)
+            ?: saved?.apiKey.orEmpty()
+        val llmModel = securePrefs.getModelForSlot(slotId)
+            ?: saved?.model
+            ?: builtin?.model.orEmpty()
+        val sttModel = securePrefs.getSttModelForSlot(slotId)
+            ?: builtin?.sttModel.orEmpty()
+        val header = securePrefs.getCustomHeaderForSlot(slotId)
+            ?: saved?.headerLine
+            ?: builtin?.defaultHeader.orEmpty()
+        return arrayOf(name, url, key, llmModel, sttModel, header)
+    }
+
+    var selectedSlotId by remember { mutableStateOf(initialSlotId) }
+    val initialFields = remember { loadSlotFields(initialSlotId) }
+
+    var providerName by remember { mutableStateOf(initialFields[0]) }
+    var baseUrl by remember { mutableStateOf(initialFields[1]) }
+    var apiKey by remember { mutableStateOf(initialFields[2]) }
     var apiKeyVisible by remember { mutableStateOf(false) }
-    var model by remember { mutableStateOf(securePrefs.getModel(SecurePrefs.PROVIDER_CUSTOM_LLM).orEmpty()) }
-    var headerLine by remember { mutableStateOf(securePrefs.getCustomHeader(SecurePrefs.PROVIDER_CUSTOM_LLM).orEmpty()) }
+    var model by remember { mutableStateOf(initialFields[3]) }
+    var sttModel by remember { mutableStateOf(initialFields[4]) }
+    var headerLine by remember { mutableStateOf(initialFields[5]) }
     var testing by remember { mutableStateOf(false) }
     var statusOk by remember { mutableStateOf<Boolean?>(null) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
+
+    fun persistSlotMirrorIfAssigned(slotId: String) {
+        val forVoice = (slotId == voiceSlotId)
+        val forText = (slotId == textSlotId)
+        if (forVoice || forText) {
+            securePrefs.syncRoleMirrorFromSlot(slotId, forVoice = forVoice, forText = forText)
+        }
+    }
+
+    fun switchToSlot(slotId: String) {
+        selectedSlotId = slotId
+        val fields = loadSlotFields(slotId)
+        providerName = fields[0]
+        baseUrl = fields[1]
+        apiKey = fields[2]
+        model = fields[3]
+        sttModel = fields[4]
+        headerLine = fields[5]
+        statusMessage = null
+        statusOk = null
+    }
+
+    fun ensureSlotSeededInPrefs(slotId: String) {
+        if (baseUrl.isNotBlank()) securePrefs.putEndpointForSlot(slotId, baseUrl)
+        if (providerName.isNotBlank()) securePrefs.putProviderNameForSlot(slotId, providerName)
+        if (model.isNotBlank()) securePrefs.putModelForSlot(slotId, model)
+        if (sttModel.isNotBlank()) securePrefs.putSttModelForSlot(slotId, sttModel)
+        securePrefs.putApiKeyForSlot(slotId, apiKey)
+        securePrefs.putCustomHeaderForSlot(slotId, headerLine)
+    }
+
+    val isSelectedLocal = selectedSlotId == SecurePrefs.SLOT_CUSTOM_OLLAMA ||
+        baseUrl.contains("127.0.0.1") || baseUrl.contains("localhost") || baseUrl.contains("10.0.2.2")
+    val isSelectedVoice = selectedSlotId == voiceSlotId && settings.speechProvider == FlowLoLoConfig.SpeechProvider.CUSTOM_OPENAI
+    val isSelectedText = selectedSlotId == textSlotId && settings.llmProvider == FlowLoLoConfig.LlmProvider.CUSTOM_OPENAI
+    val isSelectedReady = baseUrl.isNotBlank() && (isSelectedLocal || apiKey.isNotBlank())
 
     Column(
         modifier = Modifier
@@ -1317,9 +1563,36 @@ private fun CustomEndpointCard(securePrefs: SecurePrefs) {
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        // Active slot assignment summary so multi-provider pairing is always transparent
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                StatusBadgePill(
+                    label = if (isSelectedReady) "Connected ✓" else "Key Missing",
+                    tone = if (isSelectedReady) BadgeTone.SUCCESS else BadgeTone.WARNING,
+                    isDark = isDark
+                )
+                if (isSelectedVoice) {
+                    StatusBadgePill("Active: Voice", BadgeTone.ACTIVE_ROLE, isDark)
+                }
+                if (isSelectedText) {
+                    StatusBadgePill("Active: Text", BadgeTone.ACTIVE_ROLE, isDark)
+                }
+            }
+            Text(
+                "Voice slot: ${resolveCustomSlotLabel(securePrefs, voiceSlotId)} · Text slot: ${resolveCustomSlotLabel(securePrefs, textSlotId)}",
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        // Built-in presets — each stored under its own independent encrypted slot ID
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
-                "Quick OpenAI-Compatible Presets",
+                "Quick OpenAI-Compatible Presets (Isolated Keys)",
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurface
@@ -1329,25 +1602,16 @@ private fun CustomEndpointCard(securePrefs: SecurePrefs) {
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 AiCatalog.CUSTOM_PRESETS.forEach { preset ->
-                    val isBuiltInSelected = activePresetId == null &&
-                        baseUrl.trim().equals(preset.endpoint, ignoreCase = true) &&
-                        (providerName.isBlank() || providerName.trim().equals(preset.name, ignoreCase = true))
-                    SettingChoiceChip(preset.name, isBuiltInSelected) {
-                        activePresetId = null
-                        providerName = preset.name
-                        baseUrl = preset.endpoint
-                        model = preset.model
-                        if (preset.defaultHeader.isNotBlank()) {
-                            headerLine = preset.defaultHeader
-                        }
-                        securePrefs.putProviderName(SecurePrefs.PROVIDER_CUSTOM_LLM, preset.name)
-                        securePrefs.putProviderName(SecurePrefs.PROVIDER_CUSTOM_STT, preset.name)
-                        securePrefs.putEndpoint(SecurePrefs.PROVIDER_CUSTOM_LLM, preset.endpoint)
-                        securePrefs.putEndpoint(SecurePrefs.PROVIDER_CUSTOM_STT, preset.endpoint)
-                        securePrefs.putModel(SecurePrefs.PROVIDER_CUSTOM_LLM, preset.model)
-                        securePrefs.putModel(SecurePrefs.PROVIDER_CUSTOM_STT, preset.model)
-                        statusMessage = null
-                        statusOk = null
+                    val roleTag = when {
+                        preset.id == voiceSlotId && preset.id == textSlotId -> " · V+T"
+                        preset.id == voiceSlotId -> " · V"
+                        preset.id == textSlotId -> " · T"
+                        else -> ""
+                    }
+                    val hasSlotKey = securePrefs.hasApiKeyForSlot(preset.id)
+                    val chipLabel = "${preset.name}${if (hasSlotKey) " ✓" else ""}$roleTag"
+                    SettingChoiceChip(chipLabel, selectedSlotId == preset.id) {
+                        switchToSlot(preset.id)
                     }
                 }
             }
@@ -1366,32 +1630,24 @@ private fun CustomEndpointCard(securePrefs: SecurePrefs) {
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     savedPresets.forEach { saved ->
-                        val isSavedSelected = activePresetId == saved.id || (
-                            activePresetId == null &&
-                                baseUrl.trim() == saved.baseUrl &&
-                                providerName.trim() == saved.name &&
-                                model.trim() == saved.model
-                            )
+                        val roleTag = when {
+                            saved.id == voiceSlotId && saved.id == textSlotId -> " · V+T"
+                            saved.id == voiceSlotId -> " · V"
+                            saved.id == textSlotId -> " · T"
+                            else -> ""
+                        }
                         SavedPresetChip(
-                            name = saved.name,
-                            selected = isSavedSelected,
+                            name = "${saved.name}$roleTag",
+                            selected = selectedSlotId == saved.id,
                             isDark = isDark,
-                            onSelect = {
-                                activePresetId = saved.id
-                                providerName = saved.name
-                                baseUrl = saved.baseUrl
-                                apiKey = saved.apiKey
-                                model = saved.model
-                                headerLine = saved.headerLine
-                                securePrefs.applyCustomEndpointPreset(saved)
-                                statusMessage = null
-                                statusOk = null
-                            },
+                            onSelect = { switchToSlot(saved.id) },
                             onDelete = {
                                 securePrefs.deleteCustomEndpointPreset(saved.id)
                                 savedPresets = securePrefs.listCustomEndpointPresets()
-                                if (activePresetId == saved.id) {
-                                    activePresetId = null
+                                voiceSlotId = securePrefs.getActiveVoiceCustomSlot()
+                                textSlotId = securePrefs.getActiveTextCustomSlot()
+                                if (selectedSlotId == saved.id) {
+                                    switchToSlot(SecurePrefs.DEFAULT_CUSTOM_SLOT_ID)
                                 }
                                 Toast.makeText(context, "Deleted preset \"${saved.name}\"", Toast.LENGTH_SHORT).show()
                             }
@@ -1401,16 +1657,73 @@ private fun CustomEndpointCard(securePrefs: SecurePrefs) {
             }
         }
 
+        // Assign Role pills — route Voice Input and Text AI independently to separate slots!
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                "Assign Role for \"$providerName\"",
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                SettingChoiceChip("Set for Voice Input", isSelectedVoice && !isSelectedText) {
+                    ensureSlotSeededInPrefs(selectedSlotId)
+                    securePrefs.setActiveVoiceCustomSlot(selectedSlotId)
+                    voiceSlotId = selectedSlotId
+                    scope.launch {
+                        FlowLoLoPrefs.update(context) {
+                            it.copy(
+                                voiceCustomSlotId = selectedSlotId,
+                                speechProvider = FlowLoLoConfig.SpeechProvider.CUSTOM_OPENAI
+                            )
+                        }
+                    }
+                    Toast.makeText(context, "Voice Input → ${providerName.ifBlank { selectedSlotId }}", Toast.LENGTH_SHORT).show()
+                }
+                SettingChoiceChip("Set for Text AI", isSelectedText && !isSelectedVoice) {
+                    ensureSlotSeededInPrefs(selectedSlotId)
+                    securePrefs.setActiveTextCustomSlot(selectedSlotId)
+                    textSlotId = selectedSlotId
+                    scope.launch {
+                        FlowLoLoPrefs.update(context) {
+                            it.copy(
+                                textCustomSlotId = selectedSlotId,
+                                llmProvider = FlowLoLoConfig.LlmProvider.CUSTOM_OPENAI
+                            )
+                        }
+                    }
+                    Toast.makeText(context, "Text AI → ${providerName.ifBlank { selectedSlotId }}", Toast.LENGTH_SHORT).show()
+                }
+                SettingChoiceChip("Both", isSelectedVoice && isSelectedText) {
+                    ensureSlotSeededInPrefs(selectedSlotId)
+                    securePrefs.setActiveVoiceCustomSlot(selectedSlotId)
+                    securePrefs.setActiveTextCustomSlot(selectedSlotId)
+                    voiceSlotId = selectedSlotId
+                    textSlotId = selectedSlotId
+                    scope.launch {
+                        FlowLoLoPrefs.update(context) {
+                            it.copy(
+                                voiceCustomSlotId = selectedSlotId,
+                                textCustomSlotId = selectedSlotId,
+                                speechProvider = FlowLoLoConfig.SpeechProvider.CUSTOM_OPENAI,
+                                llmProvider = FlowLoLoConfig.LlmProvider.CUSTOM_OPENAI
+                            )
+                        }
+                    }
+                    Toast.makeText(context, "Voice + Text AI → ${providerName.ifBlank { selectedSlotId }}", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
         OutlinedTextField(
             value = providerName,
             onValueChange = { next ->
-                val currentSaved = savedPresets.firstOrNull { it.id == activePresetId }
-                if (currentSaved != null && next.trim() != currentSaved.name) {
-                    activePresetId = null
-                }
                 providerName = next
-                securePrefs.putProviderName(SecurePrefs.PROVIDER_CUSTOM_LLM, next)
-                securePrefs.putProviderName(SecurePrefs.PROVIDER_CUSTOM_STT, next)
+                securePrefs.putProviderNameForSlot(selectedSlotId, next)
+                persistSlotMirrorIfAssigned(selectedSlotId)
             },
             label = { Text("Provider Name") },
             placeholder = { Text("e.g. My Groq, Sarvam Indic, Local Ollama") },
@@ -1422,8 +1735,8 @@ private fun CustomEndpointCard(securePrefs: SecurePrefs) {
             value = baseUrl,
             onValueChange = { next ->
                 baseUrl = next
-                securePrefs.putEndpoint(SecurePrefs.PROVIDER_CUSTOM_LLM, next)
-                securePrefs.putEndpoint(SecurePrefs.PROVIDER_CUSTOM_STT, next)
+                securePrefs.putEndpointForSlot(selectedSlotId, next)
+                persistSlotMirrorIfAssigned(selectedSlotId)
             },
             label = { Text("Base URL") },
             placeholder = { Text("https://api.openai.com/v1 or http://127.0.0.1:11434/v1") },
@@ -1435,10 +1748,10 @@ private fun CustomEndpointCard(securePrefs: SecurePrefs) {
             value = apiKey,
             onValueChange = { next ->
                 apiKey = next
-                securePrefs.putApiKey(SecurePrefs.PROVIDER_CUSTOM_LLM, next)
-                securePrefs.putApiKey(SecurePrefs.PROVIDER_CUSTOM_STT, next)
+                securePrefs.putApiKeyForSlot(selectedSlotId, next)
+                persistSlotMirrorIfAssigned(selectedSlotId)
             },
-            label = { Text("API Key") },
+            label = { Text("API Key (isolated for this preset)") },
             placeholder = { Text("sk-... (optional for local Ollama)") },
             singleLine = true,
             visualTransformation = if (apiKeyVisible) VisualTransformation.None else PasswordVisualTransformation(),
@@ -1457,11 +1770,24 @@ private fun CustomEndpointCard(securePrefs: SecurePrefs) {
             value = model,
             onValueChange = { next ->
                 model = next
-                securePrefs.putModel(SecurePrefs.PROVIDER_CUSTOM_LLM, next)
-                securePrefs.putModel(SecurePrefs.PROVIDER_CUSTOM_STT, next)
+                securePrefs.putModelForSlot(selectedSlotId, next)
+                persistSlotMirrorIfAssigned(selectedSlotId)
             },
-            label = { Text("Model Name") },
+            label = { Text("Text AI Model Name") },
             placeholder = { Text("e.g. gpt-4o-mini, sarvam-m, gemma4:latest") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        OutlinedTextField(
+            value = sttModel,
+            onValueChange = { next ->
+                sttModel = next
+                securePrefs.putSttModelForSlot(selectedSlotId, next)
+                persistSlotMirrorIfAssigned(selectedSlotId)
+            },
+            label = { Text("Voice STT Model (Optional)") },
+            placeholder = { Text("e.g. whisper-large-v3-turbo, saarika:v2.5, whisper-1") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
@@ -1470,8 +1796,8 @@ private fun CustomEndpointCard(securePrefs: SecurePrefs) {
             value = headerLine,
             onValueChange = { next ->
                 headerLine = next
-                securePrefs.putCustomHeader(SecurePrefs.PROVIDER_CUSTOM_LLM, next)
-                securePrefs.putCustomHeader(SecurePrefs.PROVIDER_CUSTOM_STT, next)
+                securePrefs.putCustomHeaderForSlot(selectedSlotId, next)
+                persistSlotMirrorIfAssigned(selectedSlotId)
             },
             label = { Text("Optional Custom Header") },
             placeholder = { Text("e.g. api-subscription-key: xxx") },
@@ -1496,20 +1822,22 @@ private fun CustomEndpointCard(securePrefs: SecurePrefs) {
                     val derivedName = providerName.trim().ifBlank {
                         runCatching { URI(trimmedUrl).host }.getOrNull()?.takeIf { it.isNotBlank() } ?: "Custom API"
                     }
-                    val saved = securePrefs.saveCustomEndpointPreset(
+                    val targetId = if (selectedSlotId in SecurePrefs.BUILTIN_CUSTOM_SLOT_IDS) null else selectedSlotId
+                    val saved = securePrefs.saveIsolatedCustomPreset(
                         name = derivedName,
                         baseUrl = trimmedUrl,
                         apiKey = apiKey,
                         model = model,
+                        sttModel = sttModel,
                         headerLine = headerLine,
-                        id = activePresetId
+                        id = targetId
                     )
                     if (saved != null) {
                         providerName = saved.name
-                        activePresetId = saved.id
+                        selectedSlotId = saved.id
                         savedPresets = securePrefs.listCustomEndpointPresets()
                         statusOk = true
-                        statusMessage = "Saved preset \"${saved.name}\" (AES-256 encrypted)"
+                        statusMessage = "Saved isolated preset \"${saved.name}\" (AES-256 encrypted)"
                         Toast.makeText(context, "Saved preset \"${saved.name}\"", Toast.LENGTH_SHORT).show()
                     } else {
                         statusOk = false

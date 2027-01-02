@@ -15,6 +15,7 @@ import android.view.ContextThemeWrapper
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
+import android.view.ViewGroup
 import android.view.ViewGroup.MarginLayoutParams
 import android.view.animation.AnimationUtils
 import android.view.inputmethod.EditorInfo
@@ -23,6 +24,9 @@ import android.widget.HorizontalScrollView
 import android.widget.Toast
 import androidx.core.view.isGone
 import androidx.core.view.isVisible
+import com.flowlolo.keyboard.flowlolo.ActivePanel
+import com.flowlolo.keyboard.flowlolo.FlowLoLoEngineRuntime
+import com.flowlolo.keyboard.flowlolo.FlowLoLoImeBridge
 import com.flowlolo.keyboard.event.Event
 import com.flowlolo.keyboard.keyboard.KeyboardLayoutSet.Companion.KeyboardLayoutSetException
 import com.flowlolo.keyboard.keyboard.KeyboardTheme.Companion.getKeyboardTheme
@@ -112,11 +116,49 @@ class KeyboardSwitcher private constructor() {
     val keyboardCapsMode get() = keyboard?.mId?.element?.capsMode ?: CapsMode.OFF
     val localeAndConfidenceInfo: String? get() = latinIME.localeAndConfidenceInfo // used for debug
     val keyboardSwitchState: KeyboardSwitchState get() = when {
-        isShowingEmojiPalettes -> KeyboardSwitchState.EMOJI
+        isShowingEmojiPalettes || FlowLoLoImeBridge.isEmojiPanelOpen.value -> KeyboardSwitchState.EMOJI
         isShowingClipboardHistory -> KeyboardSwitchState.CLIPBOARD
-        (keyboardLayoutSet == null || inputView?.keyboardView?.isShown != true) && stripContainer?.isShown != true -> KeyboardSwitchState.HIDDEN
+        (keyboardLayoutSet == null || inputView?.keyboardView?.isShown != true) &&
+            stripContainer?.isShown != true &&
+            inputView?.fullPanelOverlay?.isShown != true -> KeyboardSwitchState.HIDDEN
         isShowingKeyboardId(KeyboardElement.SYMBOLS_SHIFTED) -> KeyboardSwitchState.SYMBOLS_SHIFTED
         else -> KeyboardSwitchState.OTHER
+    }
+
+    @Volatile
+    private var measuredQwertyHeightPx: Int = 0
+    @Volatile
+    private var measuredStripHeightPx: Int = 0
+    @Volatile
+    private var measuredTopBarHeightPx: Int = 0
+    private var lastCapturedOrientation: Int = Configuration.ORIENTATION_UNDEFINED
+
+    fun resetMeasuredPanelHeights() {
+        measuredQwertyHeightPx = 0
+        measuredStripHeightPx = 0
+        measuredTopBarHeightPx = 0
+    }
+
+    fun getLockedFullPanelHeightPx(includeTopBar: Boolean = true): Int {
+        val res = if (this::themeContext.isInitialized) themeContext.resources else latinIME.resources
+        val sv = Settings.getValues()
+        val qwertyH = if (measuredQwertyHeightPx > 0) {
+            measuredQwertyHeightPx
+        } else {
+            ResourceUtils.getKeyboardHeight(res, sv)
+        }
+        val stripH = when {
+            !latinIME.hasSuggestionStripView() -> 0
+            measuredStripHeightPx > 0 -> measuredStripHeightPx
+            else -> res.getDimensionPixelSize(R.dimen.config_suggestions_strip_height)
+        }
+        val topBarH = when {
+            !includeTopBar -> 0
+            measuredTopBarHeightPx > 0 -> measuredTopBarHeightPx
+            else -> 42.dpToPx(res)
+        }
+        val minFloor = if (res.configuration.screenHeightDp < 460) 190.dpToPx(res) else 220.dpToPx(res)
+        return (qwertyH + stripH + topBarH).coerceAtLeast(minFloor)
     }
 
     private fun initInternal(latinIme: LatinIME) {
@@ -137,6 +179,11 @@ class KeyboardSwitcher private constructor() {
             Settings.getInstance().loadSettings(displayContext, Settings.getValues().mLocale, Settings.getValues().mInputAttributes)
 
         updateKeyboardThemeAndContextThemeWrapper(displayContext, getKeyboardTheme(displayContext))
+        val newOrientation = displayContext.resources.configuration.orientation
+        if (lastCapturedOrientation != newOrientation) {
+            lastCapturedOrientation = newOrientation
+            resetMeasuredPanelHeights()
+        }
         val inputView = InputViewBinding.inflate(LayoutInflater.from(themeContext))
         this.inputView = inputView
         emojiPalettes = null
@@ -155,10 +202,47 @@ class KeyboardSwitcher private constructor() {
                 v.post { updateSoftInputWindowLayoutParameters() }
             }
         }
+        // Capture exact rendered QWERTY / strip / compact-top-bar heights to lock LiveSpeechPanel with zero bounce.
+        inputView.keyboardView.addOnLayoutChangeListener { v, _, top, _, bottom, _, _, _, _ ->
+            val h = bottom - top
+            if (h > 0 && v.visibility == View.VISIBLE &&
+                !isVoiceOnlyHidden &&
+                !isShowingClipboardHistory &&
+                !isShowingEmojiPalettes &&
+                !FlowLoLoImeBridge.isEmojiPanelOpen.value
+            ) {
+                measuredQwertyHeightPx = h
+            }
+        }
+        inputView.wrapperView.addOnLayoutChangeListener { v, _, top, _, bottom, _, _, _, _ ->
+            val h = bottom - top
+            if (measuredQwertyHeightPx <= 0 && h > 0 && v.visibility == View.VISIBLE &&
+                !isVoiceOnlyHidden &&
+                !isShowingClipboardHistory &&
+                !isShowingEmojiPalettes &&
+                !FlowLoLoImeBridge.isEmojiPanelOpen.value
+            ) {
+                measuredQwertyHeightPx = h
+            }
+        }
+        inputView.stripContainer.addOnLayoutChangeListener { v, _, top, _, bottom, _, _, _, _ ->
+            val h = bottom - top
+            if (h > 0 && v.visibility == View.VISIBLE && latinIME.hasSuggestionStripView()) {
+                measuredStripHeightPx = h
+            }
+        }
+        inputView.composeOverlay.addOnLayoutChangeListener { v, _, top, _, bottom, _, _, _, _ ->
+            val h = bottom - top
+            if (h > 0 && v.visibility == View.VISIBLE &&
+                FlowLoLoEngineRuntime.peekInstance()?.isIdleCompactTopBarOnly() == true
+            ) {
+                measuredTopBarHeightPx = h
+            }
+        }
 
         prefs.registerOnSharedPreferenceChangeListener(inputView.suggestionStripView)
         PointerTracker.switchTo(inputView.keyboardView)
-        com.flowlolo.keyboard.flowlolo.FlowLoLoImeBridge.attachOverlay(latinIME, inputView.root)
+        FlowLoLoImeBridge.attachOverlay(latinIME, inputView.root)
         return inputView.root
     }
 
@@ -225,8 +309,12 @@ class KeyboardSwitcher private constructor() {
         val inputView = inputView ?: return
 
         val visibleKeyboardView = inputView.wrapperView
+        val panelContainer = inputView.panelContainer
+        val fullPanelOverlay = inputView.fullPanelOverlay
         val inputHeight = inputView.root.height
-        if (isImeSuppressedByHardwareKeyboard(Settings.getValues(), keyboardSwitchState) && !visibleKeyboardView.isShown) {
+        if (isImeSuppressedByHardwareKeyboard(Settings.getValues(), keyboardSwitchState) &&
+            !visibleKeyboardView.isShown && !fullPanelOverlay.isShown
+        ) {
             // If there is a hardware keyboard and a visible software keyboard view has been hidden,
             // no visual element will be shown on the screen.
             // for some reason setting contentTopInsets and visibleTopInsets broke somewhere along the
@@ -234,20 +322,19 @@ class KeyboardSwitcher private constructor() {
             insetsUpdater.setInsets(outInsets, inputView.root)
             return
         }
-        val stripContainer = inputView.stripContainer
-        val stripHeight = if (stripContainer.isShown) stripContainer.height else 0
-        val composeOverlay = inputView.mainKeyboardFrame.flowloloComposeOverlay
+        val composeOverlay = inputView.composeOverlay
         val overlayHeight = if (composeOverlay.isShown) composeOverlay.height else 0
+        val panelHeight = if (panelContainer.isShown) panelContainer.height else 0
         val floatHandles = inputView.mainKeyboardFrame.floatHandleContainer
         val floatHandleHeight = if (floatHandles.isShown) floatHandles.height else 0
         val keyboardFrame = inputView.keyboardFrame
         val measuredFrameTop = if (keyboardFrame.isShown && keyboardFrame.height > 0 && !Settings.getValues().mIsFloatingKeyboard) {
-            listOf(composeOverlay, stripContainer, visibleKeyboardView, floatHandles)
+            listOf(composeOverlay, panelContainer, floatHandles)
                 .filter { it.isShown && it.height > 0 }
                 .minOfOrNull { keyboardFrame.top + it.top }
-                ?: (inputHeight - (if (visibleKeyboardView.isShown) visibleKeyboardView.height else 0) - stripHeight - overlayHeight - floatHandleHeight)
+                ?: (inputHeight - panelHeight - overlayHeight - floatHandleHeight)
         } else {
-            inputHeight - (if (visibleKeyboardView.isShown) visibleKeyboardView.height else 0) - stripHeight - overlayHeight - floatHandleHeight
+            inputHeight - panelHeight - overlayHeight - floatHandleHeight
         }
         var visibleTopY = measuredFrameTop.coerceIn(0, inputHeight)
         if (Settings.getValues().mIsFloatingKeyboard)
@@ -257,12 +344,14 @@ class KeyboardSwitcher private constructor() {
             inputView.suggestionStripView.setMoreSuggestionsHeight(visibleTopY)
         }
 
-        // Need to set expanded touchable region when keyboard OR FlowLoLo overlay is shown.
-        if (visibleKeyboardView.isShown || composeOverlay.isShown || (Settings.getValues().mIsFloatingKeyboard && inputView.root.isShown)) {
+        // Need to set expanded touchable region when keyboard OR FlowLoLo overlay/full panel is shown.
+        if (visibleKeyboardView.isShown || composeOverlay.isShown || fullPanelOverlay.isShown ||
+            (Settings.getValues().mIsFloatingKeyboard && inputView.root.isShown)
+        ) {
             var touchLeft = 0
             val needsPopupTouchRegion = isShowingPopupKeysPanel || inputView.suggestionStripView.isShowingMoreSuggestionPanel
             var touchTop = if (needsPopupTouchRegion) 0 else visibleTopY
-            var touchRight = maxOf(visibleKeyboardView.width, composeOverlay.width, inputView.root.width)
+            var touchRight = maxOf(visibleKeyboardView.width, panelContainer.width, composeOverlay.width, inputView.root.width)
             var touchBottom = inputHeight + EXTENDED_TOUCHABLE_REGION_HEIGHT // Extend touchable region below the keyboard.
             if (Settings.getValues().mIsFloatingKeyboard) {
                 val xy = FloatingKeyboardUtils.readPosition(themeContext, Int.MAX_VALUE, Int.MAX_VALUE)
@@ -324,6 +413,28 @@ class KeyboardSwitcher private constructor() {
     @Volatile
     private var isVoiceOnlyHidden = false
 
+    private fun isEmojiSearchCapturingNow(): Boolean {
+        val rt = FlowLoLoEngineRuntime.peekInstance() ?: return false
+        val s = rt.uiState.value
+        return s.activePanel == ActivePanel.MEDIA &&
+            s.emojiSearchVisible &&
+            s.inlineSearchCapturing &&
+            s.inlineSearchTarget == com.flowlolo.keyboard.flowlolo.InlineSearchTarget.EMOJI_GIF
+    }
+
+    private fun resetPanelContainerWrapContent(inputView: InputViewBinding) {
+        val pcLp = inputView.panelContainer.layoutParams
+        if (pcLp.height != ViewGroup.LayoutParams.WRAP_CONTENT) {
+            pcLp.height = ViewGroup.LayoutParams.WRAP_CONTENT
+            inputView.panelContainer.layoutParams = pcLp
+        }
+        val fpLp = inputView.fullPanelOverlay.layoutParams
+        if (fpLp.height != ViewGroup.LayoutParams.WRAP_CONTENT) {
+            fpLp.height = ViewGroup.LayoutParams.WRAP_CONTENT
+            inputView.fullPanelOverlay.layoutParams = fpLp
+        }
+    }
+
     private fun shouldKeepKeysVisibleForEditor(): Boolean {
         val ei = runCatching { latinIME.currentInputEditorInfo }.getOrNull() ?: return false
         val sv = Settings.getValues()
@@ -336,43 +447,144 @@ class KeyboardSwitcher private constructor() {
             typeClass == EditorInfo.TYPE_CLASS_DATETIME
     }
 
-    fun setVoiceOnlyKeyboardHidden(voiceOnly: Boolean) {
-        isVoiceOnlyHidden = voiceOnly
+    /**
+     * Atomically swaps native QWERTY/strip slot against the height-locked full-panel Compose host
+     * in a single UI pass so switching never double-stacks or bounces.
+     */
+    fun applyPanelModeAtomic(panel: ActivePanel, emojiSearchCapturing: Boolean = false) {
         val inputView = inputView ?: return
-        val effectiveVoiceOnly = voiceOnly && !shouldKeepKeysVisibleForEditor()
-        if (effectiveVoiceOnly) {
-            inputView.wrapperView.isGone = true
-            inputView.stripContainer.isGone = true
-        } else {
-            val showToolbarOnly = Settings.getInstance().readShowToolbarOnly()
-            inputView.keyboardFrame.isGone = false
-            when {
-                isShowingClipboardHistory -> {
-                    inputView.wrapperView.isGone = false
-                    inputView.keyboardView.isGone = true
-                    emojiPalettes?.isGone = true
-                    clipboardHistory?.isGone = false
-                    inputView.clipboardStripScrollView.isGone = true
-                    inputView.stripContainer.isGone = true
+        val res = if (this::themeContext.isInitialized) themeContext.resources else latinIME.resources
+        val showToolbarOnly = Settings.getInstance().readShowToolbarOnly()
+        val effectiveVoiceOnly = panel == ActivePanel.LIVE_SPEECH && !shouldKeepKeysVisibleForEditor()
+
+        when {
+            effectiveVoiceOnly -> {
+                isVoiceOnlyHidden = true
+                val lockedH = getLockedFullPanelHeightPx(includeTopBar = true)
+                val pcLp = inputView.panelContainer.layoutParams
+                if (pcLp.height != lockedH) {
+                    pcLp.height = lockedH
+                    inputView.panelContainer.layoutParams = pcLp
                 }
-                isShowingEmojiPalettes -> {
+                val fpLp = inputView.fullPanelOverlay.layoutParams
+                if (fpLp.height != lockedH) {
+                    fpLp.height = lockedH
+                    inputView.fullPanelOverlay.layoutParams = fpLp
+                }
+                emojiPalettes?.isGone = true
+                emojiPalettes?.stopEmojiPalettes()
+                clipboardHistory?.isGone = true
+                clipboardHistory?.stopClipboardHistory()
+                inputView.keyboardFrame.isGone = false
+                inputView.panelContainer.isGone = false
+                inputView.composeOverlay.isGone = true
+                inputView.nativeKeyboardSlot.isGone = true
+                inputView.wrapperView.isGone = true
+                inputView.keyboardView.isGone = true
+                inputView.stripContainer.isGone = true
+                inputView.fullPanelOverlay.isGone = false
+            }
+            panel == ActivePanel.MEDIA && !emojiSearchCapturing -> {
+                isVoiceOnlyHidden = false
+                if (FlowLoLoImeBridge.isFullPanelHostAttached) {
+                    val isLandscapeShort = res.configuration.screenHeightDp < 460
+                    val minMediaH = if (isLandscapeShort) 220.dpToPx(res) else 300.dpToPx(res)
+                    val lockedMediaH = maxOf(getLockedFullPanelHeightPx(includeTopBar = true), minMediaH)
+                    val pcLp = inputView.panelContainer.layoutParams
+                    if (pcLp.height != lockedMediaH) {
+                        pcLp.height = lockedMediaH
+                        inputView.panelContainer.layoutParams = pcLp
+                    }
+                    val fpLp = inputView.fullPanelOverlay.layoutParams
+                    if (fpLp.height != lockedMediaH) {
+                        fpLp.height = lockedMediaH
+                        inputView.fullPanelOverlay.layoutParams = fpLp
+                    }
+                    clipboardHistory?.isGone = true
+                    clipboardHistory?.stopClipboardHistory()
+                    emojiPalettes?.isGone = true
+                    emojiPalettes?.stopEmojiPalettes()
+                    inputView.keyboardFrame.isGone = false
+                    inputView.panelContainer.isGone = false
+                    inputView.composeOverlay.isGone = true
+                    inputView.nativeKeyboardSlot.isGone = true
+                    inputView.wrapperView.isGone = true
+                    inputView.keyboardView.isGone = true
+                    inputView.stripContainer.isGone = true
+                    inputView.emojiTabStrip.isGone = true
+                    inputView.clipboardStripScrollView.isGone = true
+                    inputView.fullPanelOverlay.isGone = false
+                } else {
+                    resetPanelContainerWrapContent(inputView)
+                    inputView.fullPanelOverlay.isGone = true
+                    inputView.composeOverlay.isGone = false
+                    inputView.nativeKeyboardSlot.isGone = false
                     inputView.wrapperView.isGone = false
+                    inputView.keyboardFrame.isGone = false
                     inputView.keyboardView.isGone = true
                     clipboardHistory?.isGone = true
-                    inputView.emojiPalettesView.isGone = false
+                    emojiPalettes?.isGone = false
                     inputView.stripContainer.isVisible = Settings.getValues().isSecondaryStripVisible
                 }
-                else -> {
-                    inputView.wrapperView.isGone = showToolbarOnly
-                    inputView.keyboardView.isGone = showToolbarOnly
-                    emojiPalettes?.isGone = true
-                    clipboardHistory?.isGone = true
-                    inputView.stripContainer.isVisible = latinIME.hasSuggestionStripView()
-                    inputView.suggestionStripView.isVisible = latinIME.hasSuggestionStripView()
-                }
+            }
+            panel == ActivePanel.MEDIA && emojiSearchCapturing -> {
+                isVoiceOnlyHidden = false
+                resetPanelContainerWrapContent(inputView)
+                emojiPalettes?.isGone = true
+                emojiPalettes?.stopEmojiPalettes()
+                clipboardHistory?.isGone = true
+                clipboardHistory?.stopClipboardHistory()
+                inputView.keyboardFrame.isGone = false
+                inputView.panelContainer.isGone = false
+                inputView.fullPanelOverlay.isGone = true
+                inputView.composeOverlay.isGone = false
+                inputView.nativeKeyboardSlot.isGone = false
+                inputView.wrapperView.isGone = false
+                inputView.keyboardView.isGone = false
+                inputView.stripContainer.isGone = true
+                inputView.emojiTabStrip.isGone = true
+                inputView.clipboardStripScrollView.isGone = true
+            }
+            panel == ActivePanel.CLIPBOARD -> {
+                isVoiceOnlyHidden = false
+                resetPanelContainerWrapContent(inputView)
+                emojiPalettes?.isGone = true
+                emojiPalettes?.stopEmojiPalettes()
+                inputView.keyboardFrame.isGone = false
+                inputView.panelContainer.isGone = false
+                inputView.fullPanelOverlay.isGone = true
+                inputView.composeOverlay.isGone = false
+                inputView.nativeKeyboardSlot.isGone = false
+                inputView.wrapperView.isGone = false
+                inputView.keyboardView.isGone = true
+                inputView.emojiTabStrip.isGone = true
+                inputView.suggestionStripView.isGone = true
+                inputView.clipboardStripScrollView.isGone = true
+                inputView.stripContainer.isGone = true
+                clipboardHistory?.isGone = false
+            }
+            else -> {
+                isVoiceOnlyHidden = false
+                resetPanelContainerWrapContent(inputView)
+                emojiPalettes?.isGone = true
+                emojiPalettes?.stopEmojiPalettes()
+                clipboardHistory?.isGone = true
+                clipboardHistory?.stopClipboardHistory()
+                inputView.fullPanelOverlay.isGone = true
+                inputView.composeOverlay.isGone = false
+                inputView.keyboardFrame.isGone = false
+                inputView.panelContainer.isGone = false
+                inputView.nativeKeyboardSlot.isGone = false
+                inputView.wrapperView.isGone = showToolbarOnly
+                inputView.keyboardView.isGone = showToolbarOnly
+                inputView.emojiTabStrip.isGone = true
+                inputView.clipboardStripScrollView.isGone = true
+                val showStrip = latinIME.hasSuggestionStripView()
+                inputView.stripContainer.isVisible = showStrip
+                inputView.suggestionStripView.isVisible = showStrip
             }
         }
-        inputView.wrapperView.requestLayout()
+        inputView.panelContainer.requestLayout()
         inputView.keyboardFrame.requestLayout()
         inputView.root.requestLayout()
         inputView.root.invalidate()
@@ -381,56 +593,115 @@ class KeyboardSwitcher private constructor() {
         inputView.root.post { updateSoftInputWindowLayoutParameters() }
     }
 
-    fun restoreMainKeyboard() {
-        isVoiceOnlyHidden = false
-        com.flowlolo.keyboard.flowlolo.FlowLoLoImeBridge.setClipboardPanelOpen(false)
-        com.flowlolo.keyboard.flowlolo.FlowLoLoImeBridge.setEmojiPanelOpen(false)
+    /**
+     * Closes native Emoji/Clipboard views if open so compact overlays (Quick Voice, Draw Pad, Search)
+     * never render stacked underneath or over a stale secondary panel.
+     */
+    fun closeSecondaryPanelsForOverlay() {
         val inputView = inputView ?: return
-        val showToolbarOnly = Settings.getInstance().readShowToolbarOnly()
-        val settingsValues = Settings.getValues()
-        inputView.keyboardFrame.isGone = false
-        inputView.wrapperView.isGone = showToolbarOnly
-        inputView.keyboardView.isGone = showToolbarOnly
+        val hadNativeSecondary = isShowingEmojiPalettes || isShowingClipboardHistory ||
+            FlowLoLoImeBridge.isEmojiPanelOpen.value || FlowLoLoImeBridge.isClipboardPanelOpen.value
         emojiPalettes?.isGone = true
         emojiPalettes?.stopEmojiPalettes()
         clipboardHistory?.isGone = true
         clipboardHistory?.stopClipboardHistory()
         inputView.emojiTabStrip.isGone = true
         inputView.clipboardStripScrollView.isGone = true
-        inputView.stripContainer.isVisible = latinIME.hasSuggestionStripView()
-        inputView.suggestionStripView.isVisible = latinIME.hasSuggestionStripView()
+        if (hadNativeSecondary) {
+            state.onResetKeyboardStateToAlphabet(latinIME.currentAutoCapsState, latinIME.currentRecapitalizeState)
+        }
+    }
+
+    fun setVoiceOnlyKeyboardHidden(voiceOnly: Boolean) {
+        isVoiceOnlyHidden = voiceOnly
+        val inputView = inputView ?: return
+        val effectiveVoiceOnly = voiceOnly && !shouldKeepKeysVisibleForEditor()
+        if (effectiveVoiceOnly) {
+            FlowLoLoImeBridge.onNativePanelChanged(ActivePanel.LIVE_SPEECH)
+            applyPanelModeAtomic(ActivePanel.LIVE_SPEECH, emojiSearchCapturing = false)
+        } else {
+            val panel = when {
+                isShowingClipboardHistory || FlowLoLoImeBridge.isClipboardPanelOpen.value -> ActivePanel.CLIPBOARD
+                isShowingEmojiPalettes || FlowLoLoImeBridge.isEmojiPanelOpen.value -> ActivePanel.MEDIA
+                isEmojiSearchCapturingNow() -> ActivePanel.MEDIA
+                FlowLoLoImeBridge.activePanel.value == ActivePanel.QUICK_VOICE -> ActivePanel.QUICK_VOICE
+                else -> ActivePanel.NONE
+            }
+            if (FlowLoLoImeBridge.activePanel.value == ActivePanel.LIVE_SPEECH) {
+                FlowLoLoImeBridge.onNativePanelChanged(panel)
+            }
+            applyPanelModeAtomic(panel, emojiSearchCapturing = isEmojiSearchCapturingNow())
+        }
+    }
+
+    fun restoreMainKeyboard() {
+        isVoiceOnlyHidden = false
+        FlowLoLoImeBridge.onNativePanelChanged(ActivePanel.NONE)
+        val inputView = inputView ?: return
+        val settingsValues = Settings.getValues()
+        applyPanelModeAtomic(ActivePanel.NONE, emojiSearchCapturing = false)
         if (keyboard == null && !isImeSuppressedByHardwareKeyboard(settingsValues, KeyboardSwitchState.OTHER)) {
             onToggleKeyboard(KeyboardSwitchState.OTHER)
         }
-        inputView.wrapperView.requestLayout()
-        inputView.keyboardFrame.requestLayout()
-        inputView.root.requestLayout()
-        inputView.root.invalidate()
-        latinIME.updateInputViewShown()
-        updateSoftInputWindowLayoutParameters()
-        inputView.root.post { updateSoftInputWindowLayoutParameters() }
     }
 
     fun updateSoftInputWindowLayoutParameters() = latinIME.updateSoftInputWindowLayoutParameters(inputView?.root)
 
     private fun setMainKeyboardFrame(settingsValues: SettingsValues, toggleState: KeyboardSwitchState) {
         val inputView = inputView ?: return
-        com.flowlolo.keyboard.flowlolo.FlowLoLoImeBridge.setEmojiPanelOpen(false)
-        com.flowlolo.keyboard.flowlolo.FlowLoLoImeBridge.setClipboardPanelOpen(false)
+        val emojiSearchCapture = isEmojiSearchCapturingNow()
+        if (!emojiSearchCapture &&
+            !isVoiceOnlyHidden &&
+            (FlowLoLoImeBridge.isEmojiPanelOpen.value || FlowLoLoImeBridge.isClipboardPanelOpen.value)
+        ) {
+            FlowLoLoImeBridge.onNativePanelChanged(ActivePanel.NONE)
+        }
         val isGone = isImeSuppressedByHardwareKeyboard(settingsValues, toggleState)
-        val effectiveVoiceOnly = isVoiceOnlyHidden && !shouldKeepKeysVisibleForEditor()
-        inputView.stripContainer.isVisible = latinIME.hasSuggestionStripView() && !(effectiveVoiceOnly && toggleState == KeyboardSwitchState.OTHER)
+        val effectiveVoiceOnly = isVoiceOnlyHidden && !shouldKeepKeysVisibleForEditor() && !emojiSearchCapture
         PointerTracker.switchTo(inputView.keyboardView)
-        inputView.keyboardView.isGone = isGone
-        inputView.keyboardFrame.isGone = isGone
-        inputView.wrapperView.isGone = (Settings.getInstance().readShowToolbarOnly() || effectiveVoiceOnly) && toggleState == KeyboardSwitchState.OTHER
         emojiPalettes?.isGone = true
         emojiPalettes?.stopEmojiPalettes()
-        inputView.emojiTabStrip.isGone = true
-        inputView.clipboardStripScrollView.isGone = true
-        inputView.suggestionStripView.isVisible = latinIME.hasSuggestionStripView()
         clipboardHistory?.isGone = true
         clipboardHistory?.stopClipboardHistory()
+        inputView.emojiTabStrip.isGone = true
+        inputView.clipboardStripScrollView.isGone = true
+
+        if (effectiveVoiceOnly && toggleState == KeyboardSwitchState.OTHER) {
+            val lockedH = getLockedFullPanelHeightPx(includeTopBar = true)
+            inputView.panelContainer.layoutParams.let { lp ->
+                if (lp.height != lockedH) {
+                    lp.height = lockedH
+                    inputView.panelContainer.layoutParams = lp
+                }
+            }
+            inputView.fullPanelOverlay.layoutParams.let { lp ->
+                if (lp.height != lockedH) {
+                    lp.height = lockedH
+                    inputView.fullPanelOverlay.layoutParams = lp
+                }
+            }
+            inputView.keyboardFrame.isGone = isGone
+            inputView.panelContainer.isGone = isGone
+            inputView.composeOverlay.isGone = true
+            inputView.nativeKeyboardSlot.isGone = true
+            inputView.wrapperView.isGone = true
+            inputView.keyboardView.isGone = true
+            inputView.stripContainer.isGone = true
+            inputView.fullPanelOverlay.isGone = isGone
+        } else {
+            resetPanelContainerWrapContent(inputView)
+            inputView.fullPanelOverlay.isGone = true
+            inputView.composeOverlay.isGone = false
+            inputView.keyboardFrame.isGone = isGone
+            inputView.panelContainer.isGone = isGone
+            inputView.nativeKeyboardSlot.isGone = isGone
+            val hideWrapper = Settings.getInstance().readShowToolbarOnly() && toggleState == KeyboardSwitchState.OTHER
+            inputView.wrapperView.isGone = hideWrapper
+            inputView.keyboardView.isGone = isGone || hideWrapper
+            val showStrip = !emojiSearchCapture && latinIME.hasSuggestionStripView()
+            inputView.stripContainer.isVisible = showStrip
+            inputView.suggestionStripView.isVisible = showStrip
+        }
     }
 
     fun onToggleKeyboard(toggleState: KeyboardSwitchState) {
@@ -455,6 +726,9 @@ class KeyboardSwitcher private constructor() {
                 clipboardHistory?.stopClipboardHistory()
                 clipboardHistory?.isGone = true
 
+                inputView?.fullPanelOverlay?.isGone = true
+                inputView?.composeOverlay?.isGone = false
+                inputView?.nativeKeyboardSlot?.isGone = false
                 inputView?.keyboardFrame?.isGone = false
                 inputView?.keyboardView?.isGone = false
                 if (toggleState == KeyboardSwitchState.SYMBOLS_SHIFTED)
@@ -492,19 +766,23 @@ class KeyboardSwitcher private constructor() {
 
     fun reloadKeyboard() {
         if (inputView == null) return
+        resetMeasuredPanelHeights()
         emojiPalettes?.clearKeyboardCache()
         reloadMainKeyboard()
     }
 
     fun reloadMainKeyboard() {
         // Reload the entire keyboard, and switch to the previous layout
-        val wasEmoji = isShowingEmojiPalettes
+        val wasVoice = isVoiceOnlyHidden || FlowLoLoImeBridge.activePanel.value == ActivePanel.LIVE_SPEECH
+        val wasEmoji = isShowingEmojiPalettes || FlowLoLoImeBridge.isEmojiPanelOpen.value
         val wasClipboard = isShowingClipboardHistory
         loadKeyboard(
             latinIME.currentInputEditorInfo, Settings.getValues(),
             latinIME.currentAutoCapsState, latinIME.currentRecapitalizeState, null
         )
-        if (wasEmoji) {
+        if (wasVoice && !shouldKeepKeysVisibleForEditor()) {
+            setVoiceOnlyKeyboardHidden(true)
+        } else if (wasEmoji) {
             setEmojiKeyboard()
         } else if (wasClipboard) {
             setClipboardKeyboard()
@@ -677,6 +955,12 @@ class KeyboardSwitcher private constructor() {
             if (KeyboardState.SwitchActions.DEBUG_ACTION) {
                 Log.d(TAG, "setEmojiKeyboard")
             }
+            if (FlowLoLoImeBridge.isFullPanelHostAttached) {
+                isVoiceOnlyHidden = false
+                FlowLoLoImeBridge.onNativePanelChanged(ActivePanel.MEDIA, keepInlineSearchQuery = true)
+                applyPanelModeAtomic(ActivePanel.MEDIA, emojiSearchCapturing = false)
+                return
+            }
             val editorInfo = latinIME.currentInputEditorInfo ?: android.view.inputmethod.EditorInfo()
             val started = runCatching {
                 inputView.emojiPalettesView.startEmojiPalettes(
@@ -687,23 +971,16 @@ class KeyboardSwitcher private constructor() {
                 Log.w(TAG, "Failed to start emoji palettes", error)
             }.isSuccess
             if (!started) {
-                com.flowlolo.keyboard.flowlolo.FlowLoLoImeBridge.setEmojiPanelOpen(false)
-                inputView.emojiPalettesView.isGone = true
-                inputView.keyboardView.isGone = false
+                FlowLoLoImeBridge.onNativePanelChanged(ActivePanel.NONE)
+                applyPanelModeAtomic(ActivePanel.NONE, emojiSearchCapturing = false)
                 return
             }
             isVoiceOnlyHidden = false
-            com.flowlolo.keyboard.flowlolo.FlowLoLoImeBridge.setClipboardPanelOpen(false)
-            com.flowlolo.keyboard.flowlolo.FlowLoLoImeBridge.setEmojiPanelOpen(true)
-            inputView.wrapperView.isGone = false
-            inputView.keyboardFrame.isGone = false
+            FlowLoLoImeBridge.onNativePanelChanged(ActivePanel.MEDIA, keepInlineSearchQuery = true)
+            applyPanelModeAtomic(ActivePanel.MEDIA, emojiSearchCapturing = false)
             inputView.suggestionStripView.isGone = true
-            inputView.stripContainer.isVisible = Settings.getValues().isSecondaryStripVisible
             inputView.clipboardStripScrollView.isGone = true
             inputView.emojiTabStrip.isGone = false
-            clipboardHistory?.isGone = true
-            inputView.emojiPalettesView.isGone = false
-            inputView.keyboardView.isGone = true
         }
 
         override fun setClipboardKeyboard() {
@@ -726,28 +1003,15 @@ class KeyboardSwitcher private constructor() {
                 Log.w(TAG, "Failed to start clipboard history", error)
             }.isSuccess
             if (!started) {
-                com.flowlolo.keyboard.flowlolo.FlowLoLoImeBridge.setEmojiPanelOpen(false)
-                com.flowlolo.keyboard.flowlolo.FlowLoLoImeBridge.setClipboardPanelOpen(false)
-                clipboardHistory?.isGone = true
-                emojiPalettes?.isGone = true
-                inputView.wrapperView.isGone = false
-                inputView.keyboardFrame.isGone = false
-                inputView.keyboardView.isGone = false
+                FlowLoLoImeBridge.onNativePanelChanged(ActivePanel.NONE)
+                applyPanelModeAtomic(ActivePanel.NONE, emojiSearchCapturing = false)
                 showToast("Could not open clipboard", true)
                 return
             }
             isVoiceOnlyHidden = false
-            com.flowlolo.keyboard.flowlolo.FlowLoLoImeBridge.setEmojiPanelOpen(false)
-            com.flowlolo.keyboard.flowlolo.FlowLoLoImeBridge.setClipboardPanelOpen(true)
-            inputView.wrapperView.isGone = false
-            inputView.keyboardFrame.isGone = false
-            inputView.emojiTabStrip.isGone = true
-            inputView.suggestionStripView.isGone = true
-            inputView.clipboardStripScrollView.isGone = true
-            inputView.stripContainer.isGone = true
-            emojiPalettes?.isGone = true
+            FlowLoLoImeBridge.onNativePanelChanged(ActivePanel.CLIPBOARD)
+            applyPanelModeAtomic(ActivePanel.CLIPBOARD, emojiSearchCapturing = false)
             clipView.isGone = false
-            inputView.keyboardView.isGone = true
         }
 
         override fun setNumpadKeyboard() {
@@ -861,6 +1125,10 @@ class KeyboardSwitcher private constructor() {
         fun isImeSuppressedByHardwareKeyboard(settingsValues: SettingsValues, toggleState: KeyboardSwitchState) =
             settingsValues.mHasHardwareKeyboard && toggleState == KeyboardSwitchState.HIDDEN
 
+        private val InputViewBinding.panelContainer get() = mainKeyboardFrame.keyboardPanelContainer
+        private val InputViewBinding.nativeKeyboardSlot get() = mainKeyboardFrame.nativeKeyboardSlot
+        private val InputViewBinding.fullPanelOverlay get() = mainKeyboardFrame.flowloloFullPanelOverlay
+        private val InputViewBinding.composeOverlay get() = mainKeyboardFrame.flowloloComposeOverlay
         private val InputViewBinding.wrapperView get() = mainKeyboardFrame.keyboardViewWrapper
         private val InputViewBinding.keyboardFrame get() = mainKeyboardFrame.root
         private val InputViewBinding.keyboardView get() = mainKeyboardFrame.keyboardView

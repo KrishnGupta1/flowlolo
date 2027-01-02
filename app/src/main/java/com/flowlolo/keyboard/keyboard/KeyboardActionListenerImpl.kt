@@ -85,6 +85,9 @@ class KeyboardActionListenerImpl(private val latinIME: LatinIME, private val inp
         return inputLogic.mCurrentlyPressedHardwareKeys.remove(keyIdentifier)
     }
 
+    private fun isInlineSearchCapturing(): Boolean =
+        com.flowlolo.keyboard.flowlolo.FlowLoLoEngineRuntime.peekInstance()?.isCapturingInlineSearch() == true
+
     override fun onKeyDown(keyCode: Int, keyEvent: KeyEvent): Boolean {
         emojiAltPhysicalKeyDetector.onKeyDown(keyEvent)
         if (!settings.current.mEnableHardwareKeyboard)
@@ -101,6 +104,25 @@ class KeyboardActionListenerImpl(private val latinIME: LatinIME, private val inp
         }
 
         if (event.isHandled) {
+            if (isInlineSearchCapturing()) {
+                val runtime = com.flowlolo.keyboard.flowlolo.FlowLoLoEngineRuntime.peekInstance()
+                if ((event.metaState and KeyEvent.META_CTRL_ON) != 0) {
+                    if (keyCode == KeyEvent.KEYCODE_V) {
+                        runtime?.pasteIntoInlineSearch()
+                    }
+                    return true
+                }
+                val text = event.text?.toString()
+                if (!text.isNullOrEmpty()) {
+                    runtime?.handleInlineSearchText(text)
+                } else {
+                    when {
+                        event.codePoint != Event.NOT_A_CODE_POINT -> runtime?.handleInlineSearchKey(event.codePoint)
+                        event.keyCode < 0 -> runtime?.handleInlineSearchKey(event.keyCode)
+                    }
+                }
+                return true
+            }
             inputLogic.onCodeInput(
                 settings.current, event,
                 keyboardSwitcher.keyboardCapsMode, // TODO: this is not necessarily correct for a hardware keyboard right now
@@ -112,7 +134,16 @@ class KeyboardActionListenerImpl(private val latinIME: LatinIME, private val inp
     }
 
     override fun onCodeInput(primaryCode: Int, x: Int, y: Int, isKeyRepeat: Boolean) {
-        if (primaryCode != KeyCode.VOICE_INPUT &&
+        val capturing = isInlineSearchCapturing()
+        if (capturing) {
+            val runtime = com.flowlolo.keyboard.flowlolo.FlowLoLoEngineRuntime.peekInstance()
+            if (primaryCode != KeyCode.VOICE_INPUT && runtime?.handleInlineSearchKey(primaryCode) == true) {
+                return
+            }
+            if (primaryCode !in inlineSearchAllowedEscapeCodes) {
+                return
+            }
+        } else if (primaryCode != KeyCode.VOICE_INPUT &&
             com.flowlolo.keyboard.flowlolo.FlowLoLoEngineRuntime.peekInstance()?.handleInlineSearchKey(primaryCode) == true
         ) {
             return
@@ -178,7 +209,15 @@ class KeyboardActionListenerImpl(private val latinIME: LatinIME, private val inp
         metaAfterCodeInput(primaryCode)
     }
 
-    override fun onTextInput(text: String?) = latinIME.onTextInput(text)
+    override fun onTextInput(text: String?) {
+        if (isInlineSearchCapturing()) {
+            if (!text.isNullOrEmpty()) {
+                com.flowlolo.keyboard.flowlolo.FlowLoLoEngineRuntime.peekInstance()?.handleInlineSearchText(text)
+            }
+            return
+        }
+        latinIME.onTextInput(text)
+    }
 
     override fun onContent(content: InputContentInfoCompat) {
         val editorInfo = latinIME.currentInputEditorInfo
@@ -190,13 +229,25 @@ class KeyboardActionListenerImpl(private val latinIME: LatinIME, private val inp
         }
     }
 
-    override fun onStartBatchInput() = latinIME.onStartBatchInput()
+    override fun onStartBatchInput() {
+        if (isInlineSearchCapturing()) return
+        latinIME.onStartBatchInput()
+    }
 
-    override fun onUpdateBatchInput(batchPointers: InputPointers?) = latinIME.onUpdateBatchInput(batchPointers)
+    override fun onUpdateBatchInput(batchPointers: InputPointers?) {
+        if (isInlineSearchCapturing()) return
+        latinIME.onUpdateBatchInput(batchPointers)
+    }
 
-    override fun onEndBatchInput(batchPointers: InputPointers?) = latinIME.onEndBatchInput(batchPointers)
+    override fun onEndBatchInput(batchPointers: InputPointers?) {
+        if (isInlineSearchCapturing()) return
+        latinIME.onEndBatchInput(batchPointers)
+    }
 
-    override fun onCancelBatchInput() = latinIME.onCancelBatchInput()
+    override fun onCancelBatchInput() {
+        if (isInlineSearchCapturing()) return
+        latinIME.onCancelBatchInput()
+    }
 
     // User released a finger outside any key
     override fun onCancelInput() { }
@@ -220,49 +271,55 @@ class KeyboardActionListenerImpl(private val latinIME: LatinIME, private val inp
         }
     }
 
-    override fun onHorizontalSpaceSwipe(steps: Int): Boolean = when (Settings.getValues().mSpaceSwipeHorizontal) {
-        KeyboardActionListener.SwipeAction.MOVE_CURSOR -> onMoveCursorHorizontally(steps)
-        KeyboardActionListener.SwipeAction.SWITCH_LANGUAGE -> onLanguageSlide(steps)
-        KeyboardActionListener.SwipeAction.TOGGLE_NUMPAD -> {
-            toggleLayout(LayoutDirective.Utility.NUMPAD, latinIME.currentAutoCapsState, latinIME.currentRecapitalizeState)
-            true
+    override fun onHorizontalSpaceSwipe(steps: Int): Boolean {
+        if (isInlineSearchCapturing()) return true
+        return when (Settings.getValues().mSpaceSwipeHorizontal) {
+            KeyboardActionListener.SwipeAction.MOVE_CURSOR -> onMoveCursorHorizontally(steps)
+            KeyboardActionListener.SwipeAction.SWITCH_LANGUAGE -> onLanguageSlide(steps)
+            KeyboardActionListener.SwipeAction.TOGGLE_NUMPAD -> {
+                toggleLayout(LayoutDirective.Utility.NUMPAD, latinIME.currentAutoCapsState, latinIME.currentRecapitalizeState)
+                true
+            }
+            KeyboardActionListener.SwipeAction.TOGGLE_DPAD -> {
+                toggleLayout(LayoutDirective.Utility.DPAD, latinIME.currentAutoCapsState, latinIME.currentRecapitalizeState)
+                true
+            }
+            else -> false
         }
-        KeyboardActionListener.SwipeAction.TOGGLE_DPAD -> {
-            toggleLayout(LayoutDirective.Utility.DPAD, latinIME.currentAutoCapsState, latinIME.currentRecapitalizeState)
-            true
-        }
-        else -> false
     }
 
-    override fun onVerticalSpaceSwipe(steps: Int): Boolean = when (Settings.getValues().mSpaceSwipeVertical) {
-        KeyboardActionListener.SwipeAction.MOVE_CURSOR -> onMoveCursorVertically(steps)
-        KeyboardActionListener.SwipeAction.SWITCH_LANGUAGE -> onLanguageSlide(steps)
-        KeyboardActionListener.SwipeAction.TOGGLE_NUMPAD -> {
-            toggleLayout(LayoutDirective.Utility.NUMPAD, latinIME.currentAutoCapsState, latinIME.currentRecapitalizeState)
-            true
-        }
-        KeyboardActionListener.SwipeAction.TOGGLE_DPAD -> {
-            toggleLayout(LayoutDirective.Utility.DPAD, latinIME.currentAutoCapsState, latinIME.currentRecapitalizeState)
-            true
-        }
-        KeyboardActionListener.SwipeAction.HIDE_KEYBOARD -> {
-            latinIME.requestHideSelf(0)
-            true
-        }
-        KeyboardActionListener.SwipeAction.TOUCHPAD_MODE -> {
-            // Activate touchpad mode - the actual cursor movement will be handled in PointerTracker
-
-            // Activation and ensure enough room for navigation.
-            val requiredSteps = 8
-
-            if (abs(steps) >= requiredSteps) {
-                TouchpadHandler.setTouchpadModeActive(true)
+    override fun onVerticalSpaceSwipe(steps: Int): Boolean {
+        if (isInlineSearchCapturing()) return true
+        return when (Settings.getValues().mSpaceSwipeVertical) {
+            KeyboardActionListener.SwipeAction.MOVE_CURSOR -> onMoveCursorVertically(steps)
+            KeyboardActionListener.SwipeAction.SWITCH_LANGUAGE -> onLanguageSlide(steps)
+            KeyboardActionListener.SwipeAction.TOGGLE_NUMPAD -> {
+                toggleLayout(LayoutDirective.Utility.NUMPAD, latinIME.currentAutoCapsState, latinIME.currentRecapitalizeState)
                 true
-            } else {
-                false
             }
+            KeyboardActionListener.SwipeAction.TOGGLE_DPAD -> {
+                toggleLayout(LayoutDirective.Utility.DPAD, latinIME.currentAutoCapsState, latinIME.currentRecapitalizeState)
+                true
+            }
+            KeyboardActionListener.SwipeAction.HIDE_KEYBOARD -> {
+                latinIME.requestHideSelf(0)
+                true
+            }
+            KeyboardActionListener.SwipeAction.TOUCHPAD_MODE -> {
+                // Activate touchpad mode - the actual cursor movement will be handled in PointerTracker
+
+                // Activation and ensure enough room for navigation.
+                val requiredSteps = 8
+
+                if (abs(steps) >= requiredSteps) {
+                    TouchpadHandler.setTouchpadModeActive(true)
+                    true
+                } else {
+                    false
+                }
+            }
+            else -> false
         }
-        else -> false
     }
 
     override fun onEndSpaceSwipe() {
@@ -279,6 +336,7 @@ class KeyboardActionListenerImpl(private val latinIME: LatinIME, private val inp
     }
 
     override fun onMoveDeletePointer(steps: Int) {
+        if (isInlineSearchCapturing()) return
         inputLogic.finishInput()
         val end = connection.expectedSelectionEnd
         val actualSteps = actualSteps(steps)
@@ -301,6 +359,10 @@ class KeyboardActionListenerImpl(private val latinIME: LatinIME, private val inp
     }
 
     override fun onUpWithDeletePointerActive() {
+        if (isInlineSearchCapturing()) {
+            com.flowlolo.keyboard.flowlolo.FlowLoLoEngineRuntime.peekInstance()?.backspaceInlineSearch()
+            return
+        }
         if (!connection.hasSelection()) return
         inputLogic.finishInput()
         onCodeInput(KeyCode.DELETE, Constants.NOT_A_COORDINATE, Constants.NOT_A_COORDINATE, false)
@@ -339,6 +401,7 @@ class KeyboardActionListenerImpl(private val latinIME: LatinIME, private val inp
     }
 
     private fun onMoveCursorVertically(steps: Int): Boolean {
+        if (isInlineSearchCapturing()) return true
         if (steps == 0) return false
         val code = if (steps < 0) {
             gestureMoveBackHaptics()
@@ -352,6 +415,7 @@ class KeyboardActionListenerImpl(private val latinIME: LatinIME, private val inp
     }
 
     private fun onMoveCursorHorizontally(rawSteps: Int): Boolean {
+        if (isInlineSearchCapturing()) return true
         if (rawSteps == 0) return false
         // for RTL languages we want to invert pointer movement
         val rtl = RichInputMethodManager.getInstance().currentSubtype.isRtlSubtype
@@ -591,6 +655,29 @@ class KeyboardActionListenerImpl(private val latinIME: LatinIME, private val inp
             KeyCode.CLIPBOARD,
             KeyCode.NUMPAD,
             KeyCode.DPAD
+        )
+
+        private val inlineSearchAllowedEscapeCodes = setOf(
+            KeyCode.EMOJI,
+            KeyCode.CLIPBOARD,
+            KeyCode.ALPHA,
+            KeyCode.SYMBOL,
+            KeyCode.SYMBOL_ALPHA,
+            KeyCode.NUMPAD,
+            KeyCode.DPAD,
+            KeyCode.SHIFT,
+            KeyCode.CAPS_LOCK,
+            KeyCode.VOICE_INPUT,
+            KeyCode.SETTINGS,
+            KeyCode.LANGUAGE_SWITCH,
+            KeyCode.IME_HIDE_UI,
+            KeyCode.SYSTEM_INPUT_METHOD_PICKER,
+            KeyCode.EMOJI_SEARCH,
+            KeyCode.TOGGLE_ONE_HANDED_MODE,
+            KeyCode.TOGGLE_ONE_HANDED_MODE_2,
+            KeyCode.SWITCH_ONE_HANDED_MODE,
+            KeyCode.TOGGLE_FLOATING_WINDOW,
+            KeyCode.SPLIT_LAYOUT
         )
 
         private fun Int.isMetaLock() = this == KeyCode.CTRL_LOCK || this == KeyCode.ALT_LOCK || this == KeyCode.FN_LOCK || this == KeyCode.META_LOCK
