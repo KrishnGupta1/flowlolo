@@ -104,8 +104,16 @@ class Part2UiVerificationTest {
         dao.addClip(System.currentTimeMillis(), false, "Groq Whisper Transcript")
 
         val ks = KeyboardSwitcher.getInstance()
-        val inputRoot = ks.onCreateInputView(latinIME, true)!!
-        Robolectric.buildActivity(android.app.Activity::class.java).setup().get().setContentView(inputRoot)
+        val inputRoot = ks.onCreateInputView(latinIME, true)
+        val hostActivity = Robolectric.buildActivity(androidx.activity.ComponentActivity::class.java).setup().get()
+        val imeLifecycle = ImeComposeLifecycleOwner()
+        imeLifecycle.attachTo(
+            hostActivity.window.decorView,
+            inputRoot,
+            inputRoot.findViewById(R.id.flowlolo_compose_overlay)
+        )
+        imeLifecycle.onWindowShown()
+        hostActivity.setContentView(inputRoot)
         ks.reloadMainKeyboard()
         val keyVisualAttr = ks.mainKeyboardView!!.keyVisualAttribute
 
@@ -166,7 +174,7 @@ class Part2UiVerificationTest {
         assertEquals(6, FlowLoLoMediaCatalog.MAX_SIGNATURES)
         val stroke = listOf(listOf(Offset(10f, 10f), Offset(90f, 70f)) to Color.Black)
         repeat(8) {
-            val saved = FlowLoLoMediaCatalog.renderAndSaveSignaturePng(ctx, stroke, 400, 200)
+            val saved = FlowLoLoMediaCatalog.saveSignatureFile(ctx, stroke, 400, 200)
             assertNotNull("Expected signature #$it to save cleanly", saved)
         }
         val stored = FlowLoLoMediaCatalog.listSavedSignatures(ctx)

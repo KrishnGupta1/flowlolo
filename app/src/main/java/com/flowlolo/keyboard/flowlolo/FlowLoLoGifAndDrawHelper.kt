@@ -670,7 +670,7 @@ object FlowLoLoMediaCatalog {
         }.orEmpty()
         val valid = mutableListOf<File>()
         for (f in all) {
-            if (f.length() > 100L) {
+            if (f.length() > 64L) {
                 valid += f
             } else {
                 runCatching { f.delete() }
@@ -697,12 +697,12 @@ object FlowLoLoMediaCatalog {
         runCatching { file.delete() }
     }
 
-    fun renderAndSaveSignaturePng(
+    fun saveSignatureFile(
         context: Context,
         strokes: List<Pair<List<Offset>, Color>>,
         canvasWidth: Int,
         canvasHeight: Int
-    ): Pair<File, Uri>? {
+    ): File? {
         if (strokes.isEmpty() || canvasWidth <= 0 || canvasHeight <= 0) return null
         val outW = 640
         val outH = 280
@@ -739,18 +739,32 @@ object FlowLoLoMediaCatalog {
         val seq = sigSequence.incrementAndGet().toString().padStart(4, '0')
         val file = File(dir, "flowlolo_sig_${System.currentTimeMillis()}_$seq.png")
         return runCatching {
-            try {
+            val ok = try {
                 FileOutputStream(file).use { fos ->
                     bitmap.compress(Bitmap.CompressFormat.PNG, 95, fos)
                 }
             } finally {
                 if (!bitmap.isRecycled) bitmap.recycle()
             }
+            if (!ok || !file.exists() || file.length() <= 64L) {
+                runCatching { file.delete() }
+                return null
+            }
             // Enforce strict MAX_SIGNATURES = 6 on disk & catalog list
             trimBeyond(context, MAX_SIGNATURES)
-            val uri = uriForClipboardFile(context, file) ?: return null
-            file to uri
+            if (file.exists()) file else null
         }.getOrNull()
+    }
+
+    fun renderAndSaveSignaturePng(
+        context: Context,
+        strokes: List<Pair<List<Offset>, Color>>,
+        canvasWidth: Int,
+        canvasHeight: Int
+    ): Pair<File, Uri>? {
+        val file = saveSignatureFile(context, strokes, canvasWidth, canvasHeight) ?: return null
+        val uri = uriForClipboardFile(context, file) ?: return null
+        return file to uri
     }
 }
 
@@ -1236,7 +1250,7 @@ fun DrawAndSignatureOverlay(
                     .background(if (isDarkSurface) Color(0xFF252B3B) else Color.White)
                     .border(0.75.dp, if (hasStrokes) borderColor else borderColor.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
                     .clickable(enabled = hasStrokes) {
-                        val saved = FlowLoLoMediaCatalog.renderAndSaveSignaturePng(
+                        val saved = FlowLoLoMediaCatalog.saveSignatureFile(
                             context, strokes.toList(), canvasSize.width, canvasSize.height
                         )
                         if (saved != null) {
