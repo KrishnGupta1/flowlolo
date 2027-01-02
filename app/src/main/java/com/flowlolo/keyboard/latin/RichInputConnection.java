@@ -22,6 +22,7 @@ import com.flowlolo.keyboard.latin.common.ConstantsKt;
 import com.flowlolo.keyboard.latin.define.DebugFlags;
 import com.flowlolo.keyboard.latin.settings.Settings;
 import com.flowlolo.keyboard.latin.utils.Log;
+import android.view.KeyCharacterMap;
 import android.view.KeyEvent;
 import android.view.inputmethod.CompletionInfo;
 import android.view.inputmethod.CorrectionInfo;
@@ -704,6 +705,9 @@ public final class RichInputConnection implements PrivateCommandPerformer {
                 }
                 break;
             default:
+                if (keyEvent.isCtrlPressed() || keyEvent.isAltPressed() || keyEvent.isMetaPressed()) {
+                    break; // shortcuts like Ctrl+Z / Ctrl+Shift+Z do not append literal text
+                }
                 final int codePoint = keyEvent.getUnicodeChar();
                 if (Character.isISOControl(codePoint))
                     break; // don't append text if there is no actual text
@@ -812,31 +816,124 @@ public final class RichInputConnection implements PrivateCommandPerformer {
         return reloadTextCache();
     }
 
-    public void selectAll() {
-        if (!isConnected()) return;
-        if (mExpectedSelStart != mExpectedSelEnd && mExpectedSelStart == 0 && !hasTextAfterCursor()) { // all text already selected
-            mIC.setSelection(mExpectedSelEnd, mExpectedSelEnd);
-        } else if (!mIC.performContextMenuAction(android.R.id.selectAll)) {
-            final ExtractedText et = mIC.getExtractedText(new ExtractedTextRequest(), 0);
-            if (et != null && et.text != null && et.text.length() > 0) {
-                mIC.setSelection(0, et.text.length());
+    private boolean mLastCutCopied = false;
+
+    public boolean wasLastCutCopied() {
+        return mLastCutCopied;
+    }
+
+    public boolean performUndo() {
+        mIC = mParent.getCurrentInputConnection();
+        if (!isConnected()) return false;
+        finishComposingText();
+        try {
+            if (mIC.performContextMenuAction(android.R.id.undo)) {
+                return true;
             }
+        } catch (Throwable t) {
+            Log.w(TAG, "performUndo context action failed", t);
+        }
+        try {
+            final long eventTime = SystemClock.uptimeMillis();
+            sendKeyEvent(new KeyEvent(eventTime, eventTime,
+                    KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_Z, 0, KeyEvent.META_CTRL_ON,
+                    KeyCharacterMap.VIRTUAL_KEYBOARD, 0,
+                    KeyEvent.FLAG_SOFT_KEYBOARD | KeyEvent.FLAG_KEEP_TOUCH_MODE));
+            sendKeyEvent(new KeyEvent(SystemClock.uptimeMillis(), eventTime,
+                    KeyEvent.ACTION_UP, KeyEvent.KEYCODE_Z, 0, KeyEvent.META_CTRL_ON,
+                    KeyCharacterMap.VIRTUAL_KEYBOARD, 0,
+                    KeyEvent.FLAG_SOFT_KEYBOARD | KeyEvent.FLAG_KEEP_TOUCH_MODE));
+            return true;
+        } catch (Throwable t) {
+            Log.w(TAG, "performUndo key fallback failed", t);
+            return false;
+        }
+    }
+
+    public boolean performRedo() {
+        mIC = mParent.getCurrentInputConnection();
+        if (!isConnected()) return false;
+        finishComposingText();
+        try {
+            if (mIC.performContextMenuAction(android.R.id.redo)) {
+                return true;
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "performRedo context action failed", t);
+        }
+        try {
+            final long eventTime = SystemClock.uptimeMillis();
+            sendKeyEvent(new KeyEvent(eventTime, eventTime,
+                    KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_Z, 0,
+                    KeyEvent.META_CTRL_ON | KeyEvent.META_SHIFT_ON,
+                    KeyCharacterMap.VIRTUAL_KEYBOARD, 0,
+                    KeyEvent.FLAG_SOFT_KEYBOARD | KeyEvent.FLAG_KEEP_TOUCH_MODE));
+            sendKeyEvent(new KeyEvent(SystemClock.uptimeMillis(), eventTime,
+                    KeyEvent.ACTION_UP, KeyEvent.KEYCODE_Z, 0,
+                    KeyEvent.META_CTRL_ON | KeyEvent.META_SHIFT_ON,
+                    KeyCharacterMap.VIRTUAL_KEYBOARD, 0,
+                    KeyEvent.FLAG_SOFT_KEYBOARD | KeyEvent.FLAG_KEEP_TOUCH_MODE));
+            return true;
+        } catch (Throwable t) {
+            Log.w(TAG, "performRedo key fallback failed", t);
+            return false;
+        }
+    }
+
+    public void selectAll() {
+        mIC = mParent.getCurrentInputConnection();
+        if (!isConnected()) return;
+        finishComposingText();
+        if (mExpectedSelStart != mExpectedSelEnd && mExpectedSelStart == 0 && !hasTextAfterCursor()) { // all text already selected
+            setSelection(mExpectedSelEnd, mExpectedSelEnd);
+            return;
+        }
+        boolean contextMenuOk = false;
+        try {
+            contextMenuOk = mIC.performContextMenuAction(android.R.id.selectAll);
+        } catch (Throwable t) {
+            Log.w(TAG, "selectAll performContextMenuAction failed", t);
+        }
+        if (contextMenuOk) {
+            reloadCursorPosition();
+            return;
+        }
+        final ExtractedText et = mIC.getExtractedText(new ExtractedTextRequest(), 0);
+        if (et != null && et.text != null) {
+            if (et.text.length() > 0) {
+                setSelection(0, et.text.length());
+            }
+            return;
+        }
+        final CharSequence before = getTextBeforeCursor(Constants.EDITOR_CONTENTS_CACHE_SIZE, 0);
+        final CharSequence sel = getSelectedText(0);
+        final CharSequence after = getTextAfterCursor(Constants.EDITOR_CONTENTS_CACHE_SIZE, 0);
+        final int totalLength = (before != null ? before.length() : 0)
+                + (sel != null ? sel.length() : 0)
+                + (after != null ? after.length() : 0);
+        if (totalLength > 0) {
+            setSelection(0, totalLength);
         }
     }
 
     public void selectWord(SpacingAndPunctuations spacingAndPunctuations) {
+        mIC = mParent.getCurrentInputConnection();
         if (!isConnected()) return;
+        finishComposingText();
         if (mExpectedSelStart != mExpectedSelEnd) { // already something selected
-            mIC.setSelection(mExpectedSelEnd, mExpectedSelEnd);
+            setSelection(mExpectedSelEnd, mExpectedSelEnd);
             return;
         }
-        TextAtCursor text = getTextAtCursor();
-        if (text != null) {
+        if (mExpectedSelStart < 0) {
+            reloadCursorPosition();
+        }
+        TextAtCursor text = spacingAndPunctuations != null ? getTextAtCursor() : null;
+        if (text != null && mExpectedSelStart >= 0) {
             TextAtCursor.WordAtCursor wordAtCursor = text.getWordAtCursor(spacingAndPunctuations);
             final int start = Math.max(0, mExpectedSelStart - wordAtCursor.getNumberOfCharsBeforeCursor());
             final int end = Math.max(start, mExpectedSelStart + wordAtCursor.getNumberOfCharsAfterCursor());
             if (end > start) {
-                mIC.setSelection(start, end);
+                setSelection(start, end);
                 return;
             }
         }
@@ -853,7 +950,7 @@ public final class RichInputConnection implements PrivateCommandPerformer {
                 end++;
             }
             if (end > start) {
-                mIC.setSelection(start, end);
+                setSelection(start, end);
                 return;
             }
         }
@@ -861,22 +958,19 @@ public final class RichInputConnection implements PrivateCommandPerformer {
     }
 
     public boolean copyText(final boolean getSelection) {
+        mIC = mParent.getCurrentInputConnection();
         if (!isConnected()) return false;
+        finishComposingText();
         CharSequence text = null;
+        ExtractedText et = null;
         if (getSelection) {
             text = getSelectedText(InputConnection.GET_TEXT_WITH_STYLES);
-            if ((text == null || text.length() == 0) && mIC.performContextMenuAction(android.R.id.copy)) {
-                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-                    KeyboardSwitcher.getInstance().showToast(mParent.getString(R.string.toast_msg_clipboard_copy), true);
-                }
-                return true;
-            }
         }
         if (text == null || text.length() == 0) {
             final ExtractedTextRequest etr = new ExtractedTextRequest();
             etr.flags = InputConnection.GET_TEXT_WITH_STYLES;
             etr.hintMaxChars = 100_000;
-            final ExtractedText et = mIC.getExtractedText(etr, 0);
+            et = mIC.getExtractedText(etr, 0);
             if (et != null && et.text != null) {
                 if (getSelection && et.selectionStart >= 0 && et.selectionEnd >= 0 && et.selectionStart != et.selectionEnd) {
                     final int a = Math.min(et.selectionStart, et.selectionEnd);
@@ -887,6 +981,36 @@ public final class RichInputConnection implements PrivateCommandPerformer {
                 } else if (!getSelection) {
                     text = et.text;
                 }
+            }
+        }
+        if (getSelection && (text == null || text.length() == 0)) {
+            final boolean editorKnowsNoSelection = !hasSelection()
+                    && ((et != null && et.selectionStart >= 0 && et.selectionStart == et.selectionEnd) || text != null);
+            if (!editorKnowsNoSelection) {
+                boolean contextCopied = false;
+                try {
+                    contextCopied = mIC.performContextMenuAction(android.R.id.copy);
+                } catch (Throwable t) {
+                    Log.w(TAG, "copyText performContextMenuAction failed", t);
+                }
+                if (contextCopied) {
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                        KeyboardSwitcher.getInstance().showToast("Copied", true);
+                    }
+                    return true;
+                }
+            }
+        }
+        if (!getSelection && (text == null || text.length() == 0)) {
+            final CharSequence before = getTextBeforeCursor(Constants.EDITOR_CONTENTS_CACHE_SIZE, 0);
+            final CharSequence sel = getSelectedText(0);
+            final CharSequence after = getTextAfterCursor(Constants.EDITOR_CONTENTS_CACHE_SIZE, 0);
+            final StringBuilder sb = new StringBuilder();
+            if (before != null) sb.append(before);
+            if (sel != null) sb.append(sel);
+            if (after != null) sb.append(after);
+            if (sb.length() > 0) {
+                text = sb.toString();
             }
         }
         if (text == null || text.length() == 0) {
@@ -904,47 +1028,81 @@ public final class RichInputConnection implements PrivateCommandPerformer {
             return false;
         }
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-            KeyboardSwitcher.getInstance().showToast(mParent.getString(R.string.toast_msg_clipboard_copy), true);
+            KeyboardSwitcher.getInstance().showToast("Copied", true);
         }
         return true;
     }
 
     public boolean cutText() {
+        mLastCutCopied = false;
+        mIC = mParent.getCurrentInputConnection();
         if (!isConnected()) return false;
+        finishComposingText();
         CharSequence sel = getSelectedText(InputConnection.GET_TEXT_WITH_STYLES);
+        ExtractedText et = null;
         if (sel == null || sel.length() == 0) {
-            final ExtractedText et = mIC.getExtractedText(new ExtractedTextRequest(), 0);
+            final ExtractedTextRequest etr = new ExtractedTextRequest();
+            etr.flags = InputConnection.GET_TEXT_WITH_STYLES;
+            etr.hintMaxChars = 100_000;
+            et = mIC.getExtractedText(etr, 0);
             if (et != null && et.text != null && et.selectionStart >= 0 && et.selectionEnd >= 0 && et.selectionStart != et.selectionEnd) {
                 final int a = Math.min(et.selectionStart, et.selectionEnd);
                 final int b = Math.min(et.text.length(), Math.max(et.selectionStart, et.selectionEnd));
                 if (a < b) {
                     sel = et.text.subSequence(a, b);
                 }
-            }
-        }
-        if ((sel == null || sel.length() == 0) && !hasSelection()) {
-            return false;
-        }
-        if (sel != null && sel.length() > 0) {
-            final ClipboardManager cm = (ClipboardManager) mParent.getSystemService(Context.CLIPBOARD_SERVICE);
-            if (cm != null) {
-                final CharSequence safeCut = sel.length() > 100_000 ? sel.subSequence(0, 100_000) : sel;
-                try {
-                    cm.setPrimaryClip(ClipData.newPlainText("cut text", safeCut));
-                } catch (Throwable t) {
-                    Log.w(TAG, "cutText setPrimaryClip failed", t);
+                if (!hasSelection()) {
+                    mExpectedSelStart = Math.min(et.selectionStart, et.selectionEnd);
+                    mExpectedSelEnd = Math.max(et.selectionStart, et.selectionEnd);
                 }
             }
         }
-        final boolean ok = mIC.performContextMenuAction(android.R.id.cut);
+        if (sel == null || sel.length() == 0) {
+            final boolean editorKnowsNoSelection = !hasSelection()
+                    && ((et != null && et.selectionStart >= 0 && et.selectionStart == et.selectionEnd) || sel != null);
+            if (editorKnowsNoSelection) {
+                return false;
+            }
+            boolean contextCut = false;
+            try {
+                contextCut = mIC.performContextMenuAction(android.R.id.cut);
+            } catch (Throwable t) {
+                Log.w(TAG, "cutText performContextMenuAction failed", t);
+            }
+            if (contextCut) {
+                KeyboardSwitcher.getInstance().showToast("Cut", true);
+            }
+            return contextCut;
+        }
+        if (!hasSelection()) {
+            reloadCursorPosition();
+        }
+        final ClipboardManager cm = (ClipboardManager) mParent.getSystemService(Context.CLIPBOARD_SERVICE);
+        if (cm != null) {
+            final CharSequence safeCut = sel.length() > 100_000 ? sel.subSequence(0, 100_000) : sel;
+            try {
+                cm.setPrimaryClip(ClipData.newPlainText("cut text", safeCut));
+                mLastCutCopied = true;
+            } catch (Throwable t) {
+                Log.w(TAG, "cutText setPrimaryClip failed", t);
+            }
+        }
+        boolean ok = false;
+        try {
+            ok = mIC.performContextMenuAction(android.R.id.cut);
+        } catch (Throwable t) {
+            Log.w(TAG, "cutText performContextMenuAction failed", t);
+        }
         if (ok) {
-            KeyboardSwitcher.getInstance().showToast("Cut to clipboard", true);
+            KeyboardSwitcher.getInstance().showToast("Cut", true);
         }
         return ok;
     }
 
     public boolean pasteFromContextMenu() {
+        mIC = mParent.getCurrentInputConnection();
         if (!isConnected()) return false;
+        finishComposingText();
         try {
             return mIC.performContextMenuAction(android.R.id.paste);
         } catch (Throwable t) {

@@ -247,7 +247,7 @@ class FlowLoLoEngineRuntime private constructor(context: Context) {
 
     fun deleteInAppCharOrSelection() {
         val ic = activeInputConnectionProvider?.invoke() ?: return
-        val selected = SafeInputConnection.readSelectedText(ic)
+        val selected = runCatching { ic.getSelectedText(0) }.getOrNull()
         if (!selected.isNullOrEmpty()) {
             ic.commitText("", 1)
         } else {

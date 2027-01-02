@@ -352,7 +352,8 @@ class KeyboardSwitcher private constructor() {
                     inputView.keyboardView.isGone = true
                     emojiPalettes?.isGone = true
                     clipboardHistory?.isGone = false
-                    inputView.stripContainer.isVisible = Settings.getValues().isSecondaryStripVisible
+                    inputView.clipboardStripScrollView.isGone = true
+                    inputView.stripContainer.isGone = true
                 }
                 isShowingEmojiPalettes -> {
                     inputView.wrapperView.isGone = false
@@ -742,9 +743,8 @@ class KeyboardSwitcher private constructor() {
             inputView.keyboardFrame.isGone = false
             inputView.emojiTabStrip.isGone = true
             inputView.suggestionStripView.isGone = true
-            inputView.stripContainer.isVisible = Settings.getValues().isSecondaryStripVisible
-            inputView.clipboardStripScrollView.post { inputView.clipboardStripScrollView.fullScroll(HorizontalScrollView.FOCUS_RIGHT) }
-            inputView.clipboardStripScrollView.isGone = false
+            inputView.clipboardStripScrollView.isGone = true
+            inputView.stripContainer.isGone = true
             emojiPalettes?.isGone = true
             clipView.isGone = false
             inputView.keyboardView.isGone = true

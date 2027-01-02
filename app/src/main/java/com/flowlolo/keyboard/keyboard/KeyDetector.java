@@ -6,6 +6,12 @@
 
 package com.flowlolo.keyboard.keyboard;
 
+import android.graphics.Rect;
+
+import com.flowlolo.keyboard.keyboard.internal.keyboard_parser.floris.KeyCode;
+
+import java.util.List;
+
 /**
  * This class handles key detection.
  */
@@ -76,20 +82,35 @@ public class KeyDetector {
      * @return the key that the touch point hits.
      */
     public Key detectHitKey(final int x, final int y) {
-        if (mKeyboard == null) {
+        if (mKeyboard == null || mKeyboard.mOccupiedWidth <= 0 || mKeyboard.mOccupiedHeight <= 0) {
             return null;
         }
         final int touchX = getTouchX(x);
         final int touchY = getTouchY(y);
+        if (touchX < 0 || touchY < 0 || touchX >= mKeyboard.mOccupiedWidth) {
+            return null;
+        }
+        final boolean isEmojiLayout = mKeyboard.mId != null && mKeyboard.mId.getElement().isEmojiLayout();
+        if (!isEmojiLayout && touchY >= mKeyboard.mOccupiedHeight) {
+            return null;
+        }
 
         int minDistance = Integer.MAX_VALUE;
         Key primaryKey = null;
-        for (final Key key: mKeyboard.getNearestKeys(touchX, touchY)) {
-            // An edge key always has its enlarged hitbox to respond to an event that occurred in
-            // the empty area around the key. (@see Key#markAsLeftEdge(KeyboardParams)} etc.)
-            if (!key.isOnKey(touchX, touchY)) {
+        boolean hitDisabledKey = false;
+        for (final Key key : mKeyboard.getNearestKeys(touchX, touchY)) {
+            if (key == null || !key.isOnKey(touchX, touchY)) {
                 continue;
             }
+            if (key.isSpacer()) {
+                continue;
+            }
+            if (!key.isEnabled() || key.getCode() == KeyCode.NOT_SPECIFIED) {
+                hitDisabledKey = true;
+                continue;
+            }
+            // An edge key always has its enlarged hitbox to respond to an event that occurred in
+            // the empty area around the key. (@see Key#markAsLeftEdge(KeyboardParams)} etc.)
             final int distance = key.squaredDistanceToEdge(touchX, touchY);
             if (distance > minDistance) {
                 continue;
@@ -101,6 +122,87 @@ public class KeyDetector {
                 primaryKey = key;
             }
         }
-        return primaryKey;
+        if (primaryKey != null) {
+            return primaryKey;
+        }
+        if (hitDisabledKey) {
+            return null;
+        }
+
+        // Fallback: snap fast thumb taps in small inter-key gaps or edge padding to the nearest
+        // valid enabled key in the target row, without snapping across wide empty gaps or disabled keys.
+        final List<Key> allKeys = mKeyboard.getSortedKeys();
+        if (allKeys.isEmpty()) {
+            return null;
+        }
+        if (isEmojiLayout) {
+            int maxEmojiBottom = mKeyboard.mOccupiedHeight;
+            for (final Key key : allKeys) {
+                if (key != null && !key.isSpacer()) {
+                    maxEmojiBottom = Math.max(maxEmojiBottom, key.getHitBox().bottom);
+                }
+            }
+            if (touchY >= maxEmojiBottom) {
+                return null;
+            }
+        }
+
+        final int refKeyWidth = mKeyboard.mMostCommonKeyWidth > 0
+                ? mKeyboard.mMostCommonKeyWidth : Math.max(1, mKeyboard.mOccupiedWidth / 10);
+        final int refKeyHeight = mKeyboard.mMostCommonKeyHeight > 0
+                ? mKeyboard.mMostCommonKeyHeight : Math.max(1, mKeyboard.mOccupiedHeight / 4);
+        final int maxSnapX = Math.max(4, refKeyWidth / 2);
+        final int maxSnapY = Math.max(4, refKeyHeight / 2);
+
+        Key bestKey = null;
+        int bestDy = Integer.MAX_VALUE;
+        int bestDx = Integer.MAX_VALUE;
+        int bestDistSq = Integer.MAX_VALUE;
+        for (final Key key : allKeys) {
+            if (key == null || key.isSpacer()) {
+                continue;
+            }
+            if (!key.isEnabled() || key.getCode() == KeyCode.NOT_SPECIFIED) {
+                if (key.isOnKey(touchX, touchY)) {
+                    return null;
+                }
+                continue;
+            }
+            if (key.isOnKey(touchX, touchY)) {
+                final int distSq = key.squaredDistanceToEdge(touchX, touchY);
+                if (bestKey == null || bestDy > 0 || bestDx > 0
+                        || distSq < bestDistSq
+                        || (distSq == bestDistSq && key.getCode() > bestKey.getCode())) {
+                    bestKey = key;
+                    bestDy = 0;
+                    bestDx = 0;
+                    bestDistSq = distSq;
+                }
+                continue;
+            }
+            final Rect hb = key.getHitBox();
+            if (hb.isEmpty()) {
+                continue;
+            }
+            final int clampedX = touchX < hb.left ? hb.left : (touchX >= hb.right ? hb.right - 1 : touchX);
+            final int clampedY = touchY < hb.top ? hb.top : (touchY >= hb.bottom ? hb.bottom - 1 : touchY);
+            final int dx = Math.abs(touchX - clampedX);
+            final int dy = Math.abs(touchY - clampedY);
+            if (dx > maxSnapX || dy > maxSnapY) {
+                continue;
+            }
+            final int distSq = key.squaredDistanceToEdge(touchX, touchY);
+            if (bestKey == null
+                    || dy < bestDy
+                    || (dy == bestDy && (dx < bestDx
+                        || (dx == bestDx && (distSq < bestDistSq
+                            || (distSq == bestDistSq && key.getCode() > bestKey.getCode())))))) {
+                bestKey = key;
+                bestDy = dy;
+                bestDx = dx;
+                bestDistSq = distSq;
+            }
+        }
+        return bestKey;
     }
 }

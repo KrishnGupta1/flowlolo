@@ -4,32 +4,40 @@ package com.flowlolo.keyboard.keyboard.clipboard
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.SharedPreferences
+import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.os.Looper
+import android.text.Editable
+import android.text.TextWatcher
 import android.util.AttributeSet
 import android.util.TypedValue
+import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
+import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
-import androidx.recyclerview.widget.StaggeredGridLayoutManager
+import androidx.core.graphics.ColorUtils
+import androidx.core.view.inputmethod.EditorInfoCompat
+import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.SimpleItemAnimator
 import com.flowlolo.keyboard.event.HapticEvent
 import com.flowlolo.keyboard.keyboard.KeyboardActionListener
-import com.flowlolo.keyboard.keyboard.KeyboardElement
-import com.flowlolo.keyboard.keyboard.KeyboardLayoutSet
 import com.flowlolo.keyboard.keyboard.KeyboardSwitcher
 import com.flowlolo.keyboard.keyboard.KeyboardTypeface
-import com.flowlolo.keyboard.keyboard.MainKeyboardView
-import com.flowlolo.keyboard.keyboard.PointerTracker
 import com.flowlolo.keyboard.keyboard.internal.KeyDrawParams
 import com.flowlolo.keyboard.keyboard.internal.KeyVisualAttributes
 import com.flowlolo.keyboard.keyboard.internal.keyboard_parser.floris.KeyCode
 import com.flowlolo.keyboard.latin.ClipboardHistoryEntry
 import com.flowlolo.keyboard.latin.ClipboardHistoryManager
+import com.flowlolo.keyboard.latin.LatinIME
 import com.flowlolo.keyboard.latin.R
 import com.flowlolo.keyboard.latin.common.ColorType
 import com.flowlolo.keyboard.latin.common.Constants
@@ -37,21 +45,17 @@ import com.flowlolo.keyboard.latin.database.ClipboardDao
 import com.flowlolo.keyboard.latin.settings.Settings
 import com.flowlolo.keyboard.latin.utils.ResourceUtils
 import com.flowlolo.keyboard.latin.utils.ToolbarKey
-import com.flowlolo.keyboard.latin.utils.createToolbarKey
-import com.flowlolo.keyboard.latin.utils.getEnabledClipboardToolbarKeys
-import com.flowlolo.keyboard.latin.utils.onClickToolbarKey
-import com.flowlolo.keyboard.latin.utils.onLongClickToolbarKey
 import com.flowlolo.keyboard.latin.utils.prefs
-import com.flowlolo.keyboard.latin.utils.setToolbarButtonsActivatedStateOnPrefChange
+import java.io.File
 
 @SuppressLint("CustomViewStyleable")
 class ClipboardHistoryView @JvmOverloads constructor(
         context: Context,
         attrs: AttributeSet?,
         defStyle: Int = R.attr.clipboardHistoryViewStyle
-) : LinearLayout(context, attrs, defStyle), View.OnClickListener,
+) : LinearLayout(context, attrs, defStyle),
     ClipboardDao.Listener, OnKeyEventListener,
-    View.OnLongClickListener, SharedPreferences.OnSharedPreferenceChangeListener {
+    SharedPreferences.OnSharedPreferenceChangeListener {
 
     private val clipboardLayoutParams = ClipboardLayoutParams(context)
     private val pinIconId: Int
@@ -63,17 +67,24 @@ class ClipboardHistoryView @JvmOverloads constructor(
     private lateinit var backIconView: ImageView
     private lateinit var filterAllView: TextView
     private lateinit var filterPinnedView: TextView
+    private lateinit var searchToggleButton: ImageButton
     private lateinit var clearUnpinnedButton: ImageButton
+    private lateinit var searchBarView: View
+    private lateinit var searchIconView: ImageView
+    private lateinit var searchInputView: EditText
+    private lateinit var searchClearButton: ImageButton
     private lateinit var cardMenuOverlay: View
     private lateinit var cardMenuSurface: View
+    private lateinit var menuPreviewScrollView: ScrollView
+    private lateinit var menuActionsScrollView: ScrollView
+    private lateinit var menuPreviewImageView: ImageView
     private lateinit var menuPreviewView: TextView
     private lateinit var menuPasteView: TextView
     private lateinit var menuPinView: TextView
     private lateinit var menuSearchView: TextView
     private lateinit var menuDeleteView: TextView
-    private lateinit var menuCloseButton: ImageButton
     private var activeMenuEntry: ClipboardHistoryEntry? = null
-    private val toolbarKeys = mutableListOf<ImageButton>()
+    private var isSearchBarVisible: Boolean = false
     private lateinit var clipboardAdapter: ClipboardAdapter
 
     lateinit var keyboardActionListener: KeyboardActionListener
@@ -91,26 +102,37 @@ class ClipboardHistoryView @JvmOverloads constructor(
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        val sv = runCatching { Settings.getValues() }.getOrNull()
+        if (sv == null) {
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+            return
+        }
         val res = context.resources
-        // The main keyboard expands to the entire this {@link KeyboardView}.
-        val width = ResourceUtils.getKeyboardWidth(context, Settings.getValues()) + paddingLeft + paddingRight
-        val height = ResourceUtils.getSecondaryKeyboardHeight(res, Settings.getValues()) + paddingTop + paddingBottom
+        // The clipboard panel matches the exact secondary keyboard dimensions.
+        val width = ResourceUtils.getKeyboardWidth(context, sv) + paddingLeft + paddingRight
+        val height = ResourceUtils.getSecondaryKeyboardHeight(res, sv) + paddingTop + paddingBottom
+        super.onMeasure(
+            MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY)
+        )
         setMeasuredDimension(width, height)
     }
 
-    private fun roundedBg(color: Int, cornerDp: Float): GradientDrawable {
+    private fun roundedBg(color: Int, cornerDp: Float, strokeColor: Int = 0): GradientDrawable {
+        val density = resources.displayMetrics.density
         return GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = cornerDp * resources.displayMetrics.density
+            cornerRadius = cornerDp * density
             setColor(color)
+            if (strokeColor != 0) {
+                setStroke((1f * density).toInt().coerceAtLeast(1), strokeColor)
+            }
         }
     }
 
     @SuppressLint("ClickableViewAccessibility")
-    private fun initialize() { // needs to be delayed for access to ClipboardStrip, which is not a child of this view
+    private fun initialize() {
         if (this::clipboardAdapter.isInitialized) return
-        val colors = Settings.getValues().mColors
         clipboardAdapter = ClipboardAdapter(clipboardLayoutParams, this).apply {
             itemBackgroundId = keyBackgroundId
             pinnedIconResId = pinIconId
@@ -122,42 +144,100 @@ class ClipboardHistoryView @JvmOverloads constructor(
         backIconView = findViewById(R.id.clipboard_back_icon)
         filterAllView = findViewById(R.id.clipboard_filter_all)
         filterPinnedView = findViewById(R.id.clipboard_filter_pinned)
+        searchToggleButton = findViewById(R.id.clipboard_search_toggle_btn)
         clearUnpinnedButton = findViewById(R.id.clipboard_clear_unpinned_btn)
+        searchBarView = findViewById(R.id.clipboard_search_bar)
+        searchIconView = findViewById(R.id.clipboard_search_icon)
+        searchInputView = findViewById(R.id.clipboard_search_input)
+        searchClearButton = findViewById(R.id.clipboard_search_clear_btn)
         cardMenuOverlay = findViewById(R.id.clipboard_card_menu_overlay)
         cardMenuSurface = findViewById(R.id.clipboard_card_menu_surface)
+        menuPreviewScrollView = findViewById(R.id.clipboard_menu_preview_scroll)
+        menuActionsScrollView = findViewById(R.id.clipboard_menu_actions_scroll)
+        menuPreviewImageView = findViewById(R.id.clipboard_menu_preview_image)
         menuPreviewView = findViewById(R.id.clipboard_menu_preview)
         menuPasteView = findViewById(R.id.clipboard_menu_paste)
         menuPinView = findViewById(R.id.clipboard_menu_pin)
         menuSearchView = findViewById(R.id.clipboard_menu_search)
         menuDeleteView = findViewById(R.id.clipboard_menu_delete)
-        menuCloseButton = findViewById(R.id.clipboard_menu_close)
+
+        findViewById<View?>(R.id.bottom_row_keyboard)?.visibility = GONE
 
         findViewById<View>(R.id.clipboard_back_btn).setOnClickListener {
-            closeCardMenu()
-            keyboardActionListener.onCodeInput(KeyCode.ALPHA, Constants.NOT_A_COORDINATE, Constants.NOT_A_COORDINATE, false)
+            if (isCardMenuOpen()) {
+                closeCardMenu()
+                return@setOnClickListener
+            }
+            setSearchBarVisible(false)
+            if (this::keyboardActionListener.isInitialized) {
+                runCatching {
+                    keyboardActionListener.onCodeInput(
+                        KeyCode.ALPHA,
+                        Constants.NOT_A_COORDINATE,
+                        Constants.NOT_A_COORDINATE,
+                        false
+                    )
+                }
+            }
         }
         filterAllView.setOnClickListener {
             closeCardMenu()
             clipboardAdapter.pinnedOnlyFilter = false
             updateHeaderAndFilterStyles()
-            updateEmptyHint()
             syncAdapter(scrollToTop = true)
         }
         filterPinnedView.setOnClickListener {
             closeCardMenu()
             clipboardAdapter.pinnedOnlyFilter = true
             updateHeaderAndFilterStyles()
-            updateEmptyHint()
             syncAdapter(scrollToTop = true)
+        }
+        searchToggleButton.setOnClickListener {
+            closeCardMenu()
+            setSearchBarVisible(!isSearchBarVisible)
+        }
+        searchClearButton.setOnClickListener {
+            searchInputView.setText("")
+            searchInputView.requestFocus()
+        }
+        searchInputView.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) {
+                val query = s?.toString().orEmpty()
+                searchClearButton.visibility = if (query.isEmpty()) GONE else VISIBLE
+                if (this@ClipboardHistoryView::clipboardAdapter.isInitialized && clipboardAdapter.searchQuery != query) {
+                    clipboardAdapter.searchQuery = query
+                    syncAdapter(scrollToTop = true)
+                }
+            }
+        })
+        searchInputView.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_SEARCH) {
+                searchInputView.clearFocus()
+                true
+            } else {
+                false
+            }
         }
         clearUnpinnedButton.setOnClickListener {
             closeCardMenu()
+            if (!this::clipboardHistoryManager.isInitialized) return@setOnClickListener
+            val entries = runCatching { clipboardHistoryManager.getAllHistoryEntries() }.getOrDefault(emptyList())
+            if (entries.isEmpty()) {
+                KeyboardSwitcher.getInstance().showToast("Clipboard is empty", true)
+                return@setOnClickListener
+            }
+            if (entries.none { !it.isPinned }) {
+                KeyboardSwitcher.getInstance().showToast("No unpinned items", true)
+                return@setOnClickListener
+            }
             runCatching { clipboardHistoryManager.clearHistory() }
             syncAdapter()
+            KeyboardSwitcher.getInstance().showToast("Cleared unpinned items", true)
         }
         cardMenuOverlay.setOnClickListener { closeCardMenu() }
         cardMenuSurface.setOnClickListener { /* consume inside card tap */ }
-        menuCloseButton.setOnClickListener { closeCardMenu() }
         menuPasteView.setOnClickListener {
             val entry = activeMenuEntry ?: return@setOnClickListener
             closeCardMenu()
@@ -166,7 +246,9 @@ class ClipboardHistoryView @JvmOverloads constructor(
         menuPinView.setOnClickListener {
             val entry = activeMenuEntry ?: return@setOnClickListener
             closeCardMenu()
-            runCatching { clipboardHistoryManager.toggleClipPinned(entry.id) }
+            if (this::clipboardHistoryManager.isInitialized) {
+                runCatching { clipboardHistoryManager.toggleClipPinned(entry.id) }
+            }
             syncAdapter()
         }
         menuSearchView.setOnClickListener {
@@ -188,39 +270,76 @@ class ClipboardHistoryView @JvmOverloads constructor(
         menuDeleteView.setOnClickListener {
             val entry = activeMenuEntry ?: return@setOnClickListener
             closeCardMenu()
-            runCatching { clipboardHistoryManager.removeEntryById(entry.id) }
+            if (this::clipboardHistoryManager.isInitialized) {
+                runCatching { clipboardHistoryManager.removeEntryById(entry.id) }
+            }
             syncAdapter()
         }
 
         clipboardRecyclerView = findViewById<ClipboardHistoryRecyclerView>(R.id.clipboard_list).apply {
-            val colCount = resources.getInteger(R.integer.config_clipboard_keyboard_col_count)
-            layoutManager = StaggeredGridLayoutManager(colCount, StaggeredGridLayoutManager.VERTICAL)
+            layoutManager = GridLayoutManager(context, 2)
+            (itemAnimator as? SimpleItemAnimator)?.supportsChangeAnimations = false
             @Suppress("deprecation")
             persistentDrawingCache = PERSISTENT_NO_CACHE
             clipboardLayoutParams.setListProperties(this)
             placeholderView = this@ClipboardHistoryView.placeholderView
         }
-        val clipboardStrip = KeyboardSwitcher.getInstance().clipboardStrip
-        if (clipboardStrip != null) getEnabledClipboardToolbarKeys(context.prefs()).forEach {
-            val key = createToolbarKey(context, it)
-            clipboardStrip.addView(key)
-            key.setOnClickListener(this@ClipboardHistoryView)
-            key.setOnLongClickListener(this@ClipboardHistoryView)
-            colors.setColor(key, ColorType.TOOL_BAR_KEY)
-            colors.setBackground(key, ColorType.STRIP_BACKGROUND)
-            toolbarKeys.add(key)
-        }
+        hideLegacyClipboardStrip()
         updateHeaderAndFilterStyles()
         updateEmptyHint()
+    }
+
+    private fun hideLegacyClipboardStrip() {
+        val clipboardStrip = KeyboardSwitcher.getInstance().clipboardStrip ?: return
+        for (i in clipboardStrip.childCount - 1 downTo 0) {
+            val child = clipboardStrip.getChildAt(i)
+            if (child is ImageButton && child.tag is ToolbarKey) {
+                clipboardStrip.removeViewAt(i)
+            }
+        }
+        clipboardStrip.visibility = GONE
+        (clipboardStrip.parent as? View)?.visibility = GONE
+    }
+
+    private fun setSearchBarVisible(visible: Boolean) {
+        isSearchBarVisible = visible
+        if (!this::searchBarView.isInitialized) return
+        if (visible) {
+            searchBarView.visibility = VISIBLE
+            searchClearButton.visibility = if (searchInputView.text.isNullOrEmpty()) GONE else VISIBLE
+            searchInputView.requestFocus()
+        } else {
+            if (!searchInputView.text.isNullOrEmpty()) {
+                searchInputView.setText("")
+            }
+            searchInputView.clearFocus()
+            searchClearButton.visibility = GONE
+            searchBarView.visibility = GONE
+            if (this::clipboardAdapter.isInitialized && clipboardAdapter.searchQuery.isNotEmpty()) {
+                clipboardAdapter.searchQuery = ""
+                syncAdapter(scrollToTop = true)
+            }
+        }
+        updateHeaderAndFilterStyles()
     }
 
     private fun updateEmptyHint() {
         if (!this::placeholderView.isInitialized) return
         val locked = com.flowlolo.keyboard.compat.isUserLocked(context) ||
             com.flowlolo.keyboard.compat.isDeviceLocked(context)
+        val query = if (this::clipboardAdapter.isInitialized) clipboardAdapter.searchQuery.trim() else ""
+        val pinnedOnly = this::clipboardAdapter.isInitialized && clipboardAdapter.pinnedOnlyFilter
         when {
             locked -> placeholderView.text = "Unlock your screen to view clipboard history."
-            this::clipboardAdapter.isInitialized && clipboardAdapter.pinnedOnlyFilter ->
+            query.isNotEmpty() -> {
+                val safeQuery = query.take(32)
+                placeholderView.text = if (pinnedOnly) {
+                    "No pinned clips match \"$safeQuery\"."
+                } else {
+                    "No clips match \"$safeQuery\"."
+                }
+            }
+            pinnedOnly ->
                 placeholderView.text = "No pinned clips yet.\nTap the pin icon on any clip to keep it."
             else -> placeholderView.setText(R.string.clipboard_empty_hint)
         }
@@ -230,18 +349,38 @@ class ClipboardHistoryView @JvmOverloads constructor(
     }
 
     private fun updateHeaderAndFilterStyles() {
-        val colors = Settings.getValues().mColors
+        val colors = runCatching { Settings.getValues().mColors }.getOrNull() ?: return
         val keyText = colors.get(ColorType.KEY_TEXT)
         val keyBg = colors.get(ColorType.KEY_BACKGROUND)
         val actionBg = colors.get(ColorType.ACTION_KEY_BACKGROUND)
-        val actionFg = colors.get(ColorType.ACTION_KEY_ICON)
+        val actionFg = if (ColorUtils.calculateLuminance(actionBg) > 0.6) {
+            Color.DKGRAY
+        } else {
+            colors.get(ColorType.ACTION_KEY_ICON)
+        }
         val funcBg = colors.get(ColorType.FUNCTIONAL_KEY_BACKGROUND)
         val popupBg = colors.get(ColorType.POPUP_KEYS_BACKGROUND)
         val popupText = colors.get(ColorType.POPUP_KEY_TEXT)
+        val isDarkSurface = ColorUtils.calculateLuminance(popupBg) < 0.5
 
         headerTitleView.setTextColor(keyText)
         backIconView.setColorFilter(keyText)
         clearUnpinnedButton.setColorFilter(keyText)
+
+        if (isSearchBarVisible) {
+            searchToggleButton.background = roundedBg(actionBg, 10f)
+            searchToggleButton.setColorFilter(actionFg)
+        } else {
+            searchToggleButton.setBackgroundResource(R.drawable.bg_clipboard_ripple_borderless)
+            searchToggleButton.setColorFilter(keyText)
+        }
+
+        val searchStroke = ColorUtils.setAlphaComponent(keyText, 44)
+        searchBarView.background = roundedBg(keyBg, 10f, searchStroke)
+        searchIconView.setColorFilter(ColorUtils.setAlphaComponent(keyText, 165))
+        searchInputView.setTextColor(keyText)
+        searchInputView.setHintTextColor(ColorUtils.setAlphaComponent(keyText, 135))
+        searchClearButton.setColorFilter(ColorUtils.setAlphaComponent(keyText, 180))
 
         val pinnedOnly = clipboardAdapter.pinnedOnlyFilter
         filterAllView.background = roundedBg(if (!pinnedOnly) actionBg else funcBg, 16f)
@@ -249,35 +388,84 @@ class ClipboardHistoryView @JvmOverloads constructor(
         filterPinnedView.background = roundedBg(if (pinnedOnly) actionBg else funcBg, 16f)
         filterPinnedView.setTextColor(if (pinnedOnly) actionFg else keyText)
 
-        cardMenuSurface.background = roundedBg(popupBg, 16f)
+        cardMenuSurface.background = roundedBg(popupBg, 16f, ColorUtils.setAlphaComponent(popupText, 30))
+        val previewCardBg = if (isDarkSurface) {
+            ColorUtils.blendARGB(popupBg, Color.WHITE, 0.06f)
+        } else {
+            ColorUtils.blendARGB(popupBg, Color.BLACK, 0.04f)
+        }
+        menuPreviewScrollView.background = roundedBg(previewCardBg, 12f, ColorUtils.setAlphaComponent(popupText, 24))
         menuPreviewView.setTextColor(popupText)
-        menuCloseButton.setColorFilter(popupText)
-        menuPasteView.background = roundedBg(actionBg, 12f)
+        menuPreviewView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+
+        menuPasteView.background = roundedBg(actionBg, 22f)
         menuPasteView.setTextColor(actionFg)
-        menuPinView.background = roundedBg(keyBg, 12f)
+        menuPinView.background = roundedBg(keyBg, 22f, ColorUtils.setAlphaComponent(keyText, 28))
         menuPinView.setTextColor(keyText)
-        menuSearchView.background = roundedBg(keyBg, 12f)
+        menuSearchView.background = roundedBg(keyBg, 22f, ColorUtils.setAlphaComponent(keyText, 28))
         menuSearchView.setTextColor(keyText)
-        menuDeleteView.background = roundedBg(funcBg, 12f)
-        menuDeleteView.setTextColor(keyText)
+        val dangerBg = if (isDarkSurface) Color.rgb(0x45, 0x1A, 0x24) else Color.rgb(0xFE, 0xE2, 0xE2)
+        val dangerFg = if (isDarkSurface) Color.rgb(0xFC, 0xA5, 0xA5) else Color.rgb(0xB9, 0x1C, 0x1C)
+        menuDeleteView.background = roundedBg(dangerBg, 22f)
+        menuDeleteView.setTextColor(dangerFg)
     }
+
+    private fun isCardMenuOpen(): Boolean =
+        this::cardMenuOverlay.isInitialized && cardMenuOverlay.visibility == VISIBLE
 
     private fun showCardMenu(entry: ClipboardHistoryEntry) {
         activeMenuEntry = entry
-        val preview = entry.text?.replace('\n', ' ')?.trim()?.takeIf { it.isNotEmpty() }
-            ?: entry.filename
-            ?: "Clipboard item"
-        menuPreviewView.text = preview.take(180)
+        menuPreviewScrollView.scrollTo(0, 0)
+        menuActionsScrollView.scrollTo(0, 0)
+        if (entry.filename != null) {
+            val safeName = entry.filename.takeIf { it.isNotBlank() }?.let { File(it).name }
+            val clipFile = safeName?.let { File(ClipboardDao.resolveClipFilesDir(context), it) }
+            if (clipFile != null && clipFile.isFile) {
+                menuPreviewImageView.visibility = VISIBLE
+                runCatching {
+                    entry.setImageAndDescription(menuPreviewImageView, menuPreviewView)
+                }.onFailure {
+                    menuPreviewImageView.setImageDrawable(null)
+                    menuPreviewImageView.visibility = GONE
+                    menuPreviewView.text = entry.text?.takeIf { t -> t.isNotBlank() }?.take(10_000)
+                        ?: "Clip file unavailable"
+                }
+            } else {
+                menuPreviewImageView.setImageDrawable(null)
+                menuPreviewImageView.visibility = GONE
+                val desc = entry.text?.trim().orEmpty()
+                menuPreviewView.text = if (desc.isNotEmpty()) {
+                    "Clip file unavailable\n${desc.take(2_000)}"
+                } else {
+                    "Clip file unavailable"
+                }
+            }
+            menuPreviewView.visibility = if (menuPreviewView.text.isNullOrEmpty()) GONE else VISIBLE
+        } else {
+            menuPreviewImageView.setImageDrawable(null)
+            menuPreviewImageView.visibility = GONE
+            val raw = entry.text.orEmpty()
+            menuPreviewView.text = when {
+                raw.isEmpty() -> "Empty clip"
+                raw.length > 10_000 -> raw.take(10_000) + "…"
+                else -> raw
+            }
+            menuPreviewView.visibility = VISIBLE
+        }
         menuPinView.text = context.getString(
             if (entry.isPinned) R.string.clipboard_action_unpin else R.string.clipboard_action_pin
         )
         menuSearchView.visibility = if (entry.text.isNullOrBlank()) GONE else VISIBLE
         updateHeaderAndFilterStyles()
         cardMenuOverlay.visibility = VISIBLE
+        cardMenuOverlay.bringToFront()
     }
 
     private fun closeCardMenu() {
         activeMenuEntry = null
+        if (this::menuPreviewImageView.isInitialized) {
+            menuPreviewImageView.setImageDrawable(null)
+        }
         if (this::cardMenuOverlay.isInitialized) {
             cardMenuOverlay.visibility = GONE
         }
@@ -285,8 +473,12 @@ class ClipboardHistoryView @JvmOverloads constructor(
 
     private fun runSafeRecyclerUpdate(block: () -> Unit) {
         if (!this::clipboardRecyclerView.isInitialized || !this::clipboardAdapter.isInitialized) return
-        if (clipboardRecyclerView.isComputingLayout) {
-            clipboardRecyclerView.post { runCatching { block() } }
+        if (Looper.myLooper() != Looper.getMainLooper() || clipboardRecyclerView.isComputingLayout) {
+            clipboardRecyclerView.post {
+                if (this::clipboardRecyclerView.isInitialized && this::clipboardAdapter.isInitialized) {
+                    runCatching { block() }
+                }
+            }
         } else {
             runCatching { block() }
         }
@@ -311,25 +503,6 @@ class ClipboardHistoryView @JvmOverloads constructor(
         }
     }
 
-    private fun setupToolbarKeys() {
-        // set layout params
-        val toolbarKeyLayoutParams = LayoutParams(resources.getDimensionPixelSize(R.dimen.config_suggestions_strip_edge_key_width), LayoutParams.MATCH_PARENT)
-        toolbarKeys.forEach { it.layoutParams = toolbarKeyLayoutParams }
-    }
-
-    private fun setupBottomRowKeyboard(editorInfo: EditorInfo, listener: KeyboardActionListener) {
-        val keyboardView = findViewById<MainKeyboardView?>(R.id.bottom_row_keyboard) ?: return
-        runCatching {
-            keyboardView.setKeyboardActionListener(listener)
-            PointerTracker.switchTo(keyboardView)
-            val kls = KeyboardLayoutSet.Builder.buildEmojiClipBottomRow(context, editorInfo)
-            val keyboard = kls.getKeyboard(KeyboardElement.CLIPBOARD_BOTTOM_ROW)
-            keyboardView.setKeyboard(keyboard)
-        }.onFailure {
-            com.flowlolo.keyboard.latin.utils.Log.w("ClipboardHistoryView", "Could not configure bottom row keyboard", it)
-        }
-    }
-
     fun setHardwareAcceleratedDrawingEnabled(enabled: Boolean) {
         if (!enabled) return
         setLayerType(LAYER_TYPE_HARDWARE, null)
@@ -341,10 +514,14 @@ class ClipboardHistoryView @JvmOverloads constructor(
             editorInfo: EditorInfo,
             keyboardActionListener: KeyboardActionListener
     ) {
+        this.keyboardActionListener = keyboardActionListener
         clipboardHistoryManager = historyManager
         initialize()
         closeCardMenu()
-        if (toolbarKeys.isNotEmpty()) setupToolbarKeys()
+        setSearchBarVisible(false)
+        hideLegacyClipboardStrip()
+        findViewById<View?>(R.id.bottom_row_keyboard)?.visibility = GONE
+
         runCatching { historyManager.prepareClipboardHistory() }
         historyManager.setHistoryChangeListener(this)
         clipboardAdapter.clipboardHistoryManager = historyManager
@@ -354,13 +531,13 @@ class ClipboardHistoryView @JvmOverloads constructor(
         val settings = Settings.getInstance()
         KeyboardTypeface.customTypeface()?.let { params.mTypeface = it }
         setupClipKey(params)
+        KeyboardTypeface.applyToTextView(searchInputView)
         updateHeaderAndFilterStyles()
-        setupBottomRowKeyboard(editorInfo, keyboardActionListener)
 
         placeholderView.apply {
             KeyboardTypeface.applyToTextView(this)
             setTextColor(params.mTextColor)
-            setTextSize(TypedValue.COMPLEX_UNIT_PX, (params.mLabelSize.toFloat().takeIf { it > 0f } ?: 32f) * 1.05f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
         }
         updateEmptyHint()
         clipboardRecyclerView.apply {
@@ -369,7 +546,6 @@ class ClipboardHistoryView @JvmOverloads constructor(
             layoutParams.width = keyboardWidth
             clipboardLayoutParams.setListProperties(this)
 
-            // set side padding
             val keyboardAttr = context.obtainStyledAttributes(
                 null, R.styleable.Keyboard, R.attr.keyboardStyle, R.style.Keyboard)
             try {
@@ -379,19 +555,31 @@ class ClipboardHistoryView @JvmOverloads constructor(
                 val rightPadding = (keyboardAttr.getFraction(R.styleable.Keyboard_keyboardRightPadding,
                     keyboardWidth, keyboardWidth, 0f)
                         * settings.current.mSidePaddingScale).toInt()
-                setPadding(leftPadding, paddingTop, rightPadding, paddingBottom)
+                val minSidePad = (4f * resources.displayMetrics.density).toInt()
+                setPadding(maxOf(minSidePad, leftPadding), paddingTop, maxOf(minSidePad, rightPadding), paddingBottom)
             } finally {
                 keyboardAttr.recycle()
             }
         }
         syncAdapter()
 
-        // absurd workaround so Android sets the correct color from stateList (depending on "activated")
-        toolbarKeys.forEach { it.isEnabled = false; it.isEnabled = true }
+        // Ensure legacy toolbar strip container does not leave an empty dead bar above clipboard header
+        post {
+            if (!isAttachedToWindow || visibility != VISIBLE) return@post
+            if (!KeyboardSwitcher.getInstance().isShowingClipboardHistory) return@post
+            hideLegacyClipboardStrip()
+            val container = KeyboardSwitcher.getInstance().stripContainer ?: return@post
+            val emojiVisible = container.findViewById<View?>(R.id.emoji_tab_strip)?.visibility == VISIBLE
+            val suggestionVisible = container.findViewById<View?>(R.id.suggestion_strip_view)?.visibility == VISIBLE
+            if (!emojiVisible && !suggestionVisible) {
+                container.visibility = GONE
+            }
+        }
     }
 
     fun stopClipboardHistory() {
         closeCardMenu()
+        setSearchBarVisible(false)
         if (!this::clipboardAdapter.isInitialized) return
         clipboardRecyclerView.adapter = null
         if (this::clipboardHistoryManager.isInitialized) {
@@ -400,57 +588,122 @@ class ClipboardHistoryView @JvmOverloads constructor(
         clipboardAdapter.clipboardHistoryManager = null
     }
 
-    override fun onClick(view: View) {
-        if (view.tag is ToolbarKey) {
-            onClickToolbarKey(view) {
-                keyboardActionListener.onCodeInput(it, Constants.NOT_A_COORDINATE, Constants.NOT_A_COORDINATE, false)
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode == KeyEvent.KEYCODE_BACK) {
+            if (isCardMenuOpen()) {
+                if (event.action == KeyEvent.ACTION_UP) {
+                    closeCardMenu()
+                }
+                return true
+            }
+            if (isSearchBarVisible) {
+                if (event.action == KeyEvent.ACTION_UP) {
+                    setSearchBarVisible(false)
+                }
+                return true
             }
         }
+        return super.dispatchKeyEvent(event)
     }
 
-    override fun onLongClick(view: View): Boolean {
-        if (view.tag is ToolbarKey) {
-            onLongClickToolbarKey(view) { code, isRepeat ->
-                keyboardActionListener.onCodeInput(code, Constants.NOT_A_COORDINATE, Constants.NOT_A_COORDINATE, isRepeat)
-            }
-            return true
+    override fun onVisibilityChanged(changedView: View, visibility: Int) {
+        super.onVisibilityChanged(changedView, visibility)
+        if (changedView === this && visibility != VISIBLE) {
+            closeCardMenu()
         }
-        return false
     }
 
     override fun onKeyDown(clipId: Long) {
-        keyboardActionListener.onPressKey(KeyCode.NOT_SPECIFIED, 0, 1, HapticEvent.KEY_PRESS)
+        if (this::keyboardActionListener.isInitialized) {
+            runCatching {
+                keyboardActionListener.onPressKey(KeyCode.NOT_SPECIFIED, 0, 1, HapticEvent.KEY_PRESS)
+            }
+        }
+    }
+
+    private tailrec fun findLatinIme(ctx: Context?): LatinIME? = when (ctx) {
+        is LatinIME -> ctx
+        is ContextWrapper -> findLatinIme(ctx.baseContext)
+        else -> null
     }
 
     override fun onKeyUp(clipId: Long) {
         val clipContent = if (this::clipboardHistoryManager.isInitialized) {
-            clipboardHistoryManager.getHistoryEntryContent(clipId)
+            runCatching { clipboardHistoryManager.getHistoryEntryContent(clipId) }.getOrNull()
         } else null
-        if (clipContent != null) {
-            if (clipContent.filename != null) {
+        if (clipContent == null) {
+            KeyboardSwitcher.getInstance().showToast("Clip unavailable", true)
+            if (this::keyboardActionListener.isInitialized) {
+                runCatching { keyboardActionListener.onReleaseKey(KeyCode.NOT_SPECIFIED, false) }
+            }
+            return
+        }
+
+        val ime = findLatinIme(context)
+        val ic = ime?.currentInputConnection
+        var pasted = false
+        if (clipContent.filename != null) {
+            val safeName = clipContent.filename.takeIf { it.isNotBlank() }?.let { File(it).name }
+            val clipFile = safeName?.let { File(ClipboardDao.resolveClipFilesDir(context), it) }
+            if (clipFile == null || !clipFile.isFile) {
+                KeyboardSwitcher.getInstance().showToast("Clip file unavailable", true)
+            } else {
                 val info = clipContent.getContentInfo(context)
-                if (info != null) {
-                    runCatching { keyboardActionListener.onContent(info) }
-                    KeyboardSwitcher.getInstance().showToast("Pasted", true)
-                } else if (!clipContent.text.isNullOrEmpty()) {
-                    runCatching { keyboardActionListener.onTextInput(clipContent.text) }
-                    KeyboardSwitcher.getInstance().showToast("Pasted", true)
-                } else {
+                if (info == null) {
                     KeyboardSwitcher.getInstance().showToast("Clip file unavailable", true)
+                } else if (ime != null && ic == null) {
+                    KeyboardSwitcher.getInstance().showToast("Edit box rejected paste", true)
+                } else {
+                    val editorInfo = ime?.currentInputEditorInfo
+                    val editorMimes = if (editorInfo != null) {
+                        EditorInfoCompat.getContentMimeTypes(editorInfo)
+                    } else {
+                        emptyArray()
+                    }
+                    if (editorMimes.isNotEmpty() && editorMimes.none { info.description.hasMimeType(it) }) {
+                        KeyboardSwitcher.getInstance().showToast("This field doesn't support pasting this file", true)
+                    } else if (this::keyboardActionListener.isInitialized) {
+                        pasted = runCatching { keyboardActionListener.onContent(info) }.isSuccess
+                        KeyboardSwitcher.getInstance().showToast(
+                            if (pasted) "Pasted" else "Edit box rejected paste",
+                            true
+                        )
+                    }
                 }
-            } else if (!clipContent.text.isNullOrEmpty()) {
-                runCatching { keyboardActionListener.onTextInput(clipContent.text) }
-                KeyboardSwitcher.getInstance().showToast("Pasted", true)
+            }
+        } else if (!clipContent.text.isNullOrEmpty()) {
+            if (ime != null && ic == null) {
+                KeyboardSwitcher.getInstance().showToast("Edit box rejected paste", true)
+            } else if (this::keyboardActionListener.isInitialized) {
+                pasted = runCatching { keyboardActionListener.onTextInput(clipContent.text) }.isSuccess
+                KeyboardSwitcher.getInstance().showToast(
+                    if (pasted) "Pasted" else "Edit box rejected paste",
+                    true
+                )
+            }
+        } else {
+            KeyboardSwitcher.getInstance().showToast("Clip unavailable", true)
+        }
+
+        if (this::keyboardActionListener.isInitialized) {
+            runCatching { keyboardActionListener.onReleaseKey(KeyCode.NOT_SPECIFIED, false) }
+            if (pasted && runCatching { Settings.getValues().mAlphaAfterClipHistoryEntry }.getOrDefault(false)) {
+                runCatching {
+                    keyboardActionListener.onCodeInput(
+                        KeyCode.ALPHA,
+                        Constants.NOT_A_COORDINATE,
+                        Constants.NOT_A_COORDINATE,
+                        false
+                    )
+                }
             }
         }
-        keyboardActionListener.onReleaseKey(KeyCode.NOT_SPECIFIED, false)
-        if (runCatching { Settings.getValues().mAlphaAfterClipHistoryEntry }.getOrDefault(false))
-            keyboardActionListener.onCodeInput(KeyCode.ALPHA, Constants.NOT_A_COORDINATE, Constants.NOT_A_COORDINATE, false)
     }
 
     override fun onClipInserted(position: Int) {
         runSafeRecyclerUpdate {
             clipboardAdapter.syncFromManager()
+            clipboardRecyclerView.updateEmptyState()
             if (clipboardAdapter.itemCount > 0) {
                 val target = position.coerceIn(0, clipboardAdapter.itemCount - 1)
                 clipboardRecyclerView.smoothScrollToPosition(target)
@@ -459,12 +712,22 @@ class ClipboardHistoryView @JvmOverloads constructor(
     }
 
     override fun onClipsRemoved(position: Int, count: Int) {
-        syncAdapter()
+        runSafeRecyclerUpdate {
+            val active = activeMenuEntry
+            if (active != null && this::clipboardHistoryManager.isInitialized &&
+                clipboardHistoryManager.getHistoryEntryContent(active.id) == null
+            ) {
+                closeCardMenu()
+            }
+            clipboardAdapter.syncFromManager()
+            clipboardRecyclerView.updateEmptyState()
+        }
     }
 
     override fun onClipMoved(oldPosition: Int, newPosition: Int) {
         runSafeRecyclerUpdate {
             clipboardAdapter.syncFromManager()
+            clipboardRecyclerView.updateEmptyState()
             if (newPosition < oldPosition && clipboardAdapter.itemCount > 0) {
                 val target = newPosition.coerceIn(0, clipboardAdapter.itemCount - 1)
                 clipboardRecyclerView.smoothScrollToPosition(target)
@@ -482,10 +745,6 @@ class ClipboardHistoryView @JvmOverloads constructor(
     }
 
     override fun onSharedPreferenceChanged(prefs: SharedPreferences?, key: String?) {
-        KeyboardSwitcher.getInstance().clipboardStrip?.let { strip ->
-            setToolbarButtonsActivatedStateOnPrefChange(strip, key)
-        }
-
         if (::clipboardHistoryManager.isInitialized && key == Settings.PREF_CLIPBOARD_HISTORY_PINNED_FIRST) {
             Settings.getInstance().onSharedPreferenceChanged(prefs, key)
             clipboardHistoryManager.sortHistoryEntries()

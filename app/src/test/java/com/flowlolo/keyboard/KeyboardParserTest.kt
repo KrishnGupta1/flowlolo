@@ -197,17 +197,17 @@ f""", // no newline at the end
     }
 
     @Test fun currencyKey() {
-        assertIsExpected("""[[{ "label": "$$$" }]]""", Expected('$'.code, "$", popups = listOf("£", "¢", "€", "¥", "₱").map { it to it.first().code }))
+        assertIsExpected("""[[{ "label": "$$$" }]]""", Expected('$'.code, "$", popups = listOf("€", "¥", "£", "₹", "$", "¢").map { it to it.first().code }))
     }
 
     @Test fun currencyKeyWithOtherCurrencyCode() {
-        assertIsExpected("""[[{ "label": "$$$", code: -805 }]]""", Expected('¥'.code, "$", popups = listOf("£", "¢", "€", "¥", "₱").map { it to it.first().code }))
+        assertIsExpected("""[[{ "label": "$$$", code: -805 }]]""", Expected('₹'.code, "$", popups = listOf("€", "¥", "£", "₹", "$", "¢").map { it to it.first().code }))
     }
 
     @Test fun currencyPopup() {
         assertIsExpected("""[[{ "label": "p", "popup": { "main": { "label": "$$$" } } }]]""", Expected('p'.code, "p", null, null, listOf("$" to '$'.code)))
-        assertIsExpected("""[[{ "label": "p", "popup": { "main": { "label": "a", "code": -804 } } }]]""", Expected('p'.code, "p", null, null, listOf("a" to '€'.code)))
-        assertIsExpected("""[[{ "label": "p", "popup": { "main": { "label": "!icon/clipboard_action_key", "code": -804 } } }]]""", Expected('p'.code, "p", null, null, listOf(null to '€'.code)))
+        assertIsExpected("""[[{ "label": "p", "popup": { "main": { "label": "a", "code": -804 } } }]]""", Expected('p'.code, "p", null, null, listOf("a" to '£'.code)))
+        assertIsExpected("""[[{ "label": "p", "popup": { "main": { "label": "!icon/clipboard_action_key", "code": -804 } } }]]""", Expected('p'.code, "p", null, null, listOf(null to '£'.code)))
     }
 
     @Test fun weirdCurrencyKey() {
@@ -220,7 +220,7 @@ f""", // no newline at the end
         { "code": -805, "label": "currency_slot_5" },
         { "code": -804, "label": "$$$4" }
       ]
-    } }]]""", Expected('$'.code, "$", popups = listOf("£" to '£'.code, "₱" to '₱'.code, "¢" to '¢'.code, "€" to '€'.code, "¥" to '¥'.code, "¥" to '€'.code)))
+    } }]]""", Expected('$'.code, "$", popups = listOf("€" to '€'.code, "$" to '$'.code, "¥" to '¥'.code, "£" to '£'.code, "₹" to '₹'.code, "₹" to '£'.code)))
     }
 
     @Test fun caseSelector() {
@@ -519,8 +519,8 @@ f""", // no newline at the end
         assertEquals(KeyCode.UNDO, keys[2].mPopupKeys?.first()?.mCode)
         assertEquals("$", keys[3].mPopupKeys?.first()?.mLabel)
         assertEquals('$'.code, keys[3].mPopupKeys?.first()?.mCode)
-        assertEquals("£", keys[4].mPopupKeys?.first()?.mLabel)
-        assertEquals('£'.code, keys[4].mPopupKeys?.first()?.mCode)
+        assertEquals("€", keys[4].mPopupKeys?.first()?.mLabel)
+        assertEquals('€'.code, keys[4].mPopupKeys?.first()?.mCode)
         assertEquals("blah", keys[5].mPopupKeys?.first()?.mLabel)
         assertEquals(KeyCode.MULTIPLE_CODE_POINTS, keys[5].mPopupKeys?.first()?.mCode)
         assertEquals("tab_key", keys[6].mIconName)

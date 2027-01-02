@@ -14,26 +14,29 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Backspace
 import androidx.compose.material.icons.rounded.Check
@@ -54,6 +57,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -66,13 +70,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.flowlolo.keyboard.keyboard.emoji.RecentEmojis
+import com.flowlolo.keyboard.latin.settings.Settings
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -399,72 +407,11 @@ private fun launchExternalSearch(context: Context, url: String) {
     }
 }
 
-private data class QuickEmojiToken(val glyph: String, val tags: String, val category: Int)
+private val KAOMOJI_SUB_TABS = listOf("All", "Happy", "Love", "Shrug", "Angry", "Cute", "Sad")
+private val ART_SUB_TABS = listOf("All", "Vibes", "Wishes", "Love", "Borders")
+private val STICKER_SUB_TABS = listOf("All", "Indian", "Reactions", "Wishes", "Work")
+private val GIF_SUB_TABS = listOf("All", "Reactions", "Love", "Celebrate", "Vibes")
 
-private val QUICK_EMOJI_CATALOG = listOf(
-    // 0 = Popular / Reactions (English + Hinglish keywords)
-    QuickEmojiToken("😂", "laugh funny lol haha comedy hasi hasna", 0),
-    QuickEmojiToken("❤️", "love heart red pyaar dil mohabbat", 0),
-    QuickEmojiToken("🙏", "namaste please thanks namaskar shukriya dhanyawad", 0),
-    QuickEmojiToken("🔥", "fire lit awesome mast zabardast", 0),
-    QuickEmojiToken("👍", "ok yes thumbs good nice haan sahi theek", 0),
-    QuickEmojiToken("😍", "heart eyes crush wow cute khubsurat", 0),
-    QuickEmojiToken("😭", "cry sad tears emotional rona dukhi", 0),
-    QuickEmojiToken("🥳", "party birthday congrats celebration janamdin badhai", 0),
-    QuickEmojiToken("✨", "sparkle magic clean shine chamak", 0),
-    QuickEmojiToken("😎", "cool swag sunglasses hero bhai", 0),
-    QuickEmojiToken("🤔", "think hmm question doubt soch kya", 0),
-    QuickEmojiToken("🙌", "hands praise cheer hurray wah", 0),
-    QuickEmojiToken("💯", "100 perfect agreed sach bilkul pakka", 0),
-    QuickEmojiToken("🤝", "handshake deal agree partner dosti milna", 0),
-    QuickEmojiToken("🎉", "confetti celebrate win jeet khushi", 0),
-    QuickEmojiToken("🤩", "starstruck amazed wow badhiya", 0),
-    QuickEmojiToken("🫶", "heart hands care support dil se", 0),
-    QuickEmojiToken("🫂", "hug comfort friend gale bhai yaar", 0),
-    QuickEmojiToken("🫡", "salute yes sir respect ji", 0),
-    QuickEmojiToken("🇮🇳", "india bharat flag tiranga desi", 0),
-    QuickEmojiToken("🚀", "rocket launch fast grow tezi", 0),
-    QuickEmojiToken("💼", "work office business job kaam", 0),
-    QuickEmojiToken("💰", "money cash payment salary paisa rupaye", 0),
-    QuickEmojiToken("☕", "coffee chai tea break subah", 0),
-    // 1 = Kaomoji / Emoticons
-    QuickEmojiToken("¯\\_(ツ)_/¯", "shrug whatever dunno kaomoji pata nahi", 1),
-    QuickEmojiToken("(╯°□°)╯︵┻━┻", "table flip angry rage kaomoji gussa", 1),
-    QuickEmojiToken("┬─┬ノ(º_ºノ)", "put table back calm kaomoji shaant", 1),
-    QuickEmojiToken("(づ｡◕‿‿◕｡)づ", "hug cute love kaomoji gale pyaar", 1),
-    QuickEmojiToken("(⌐■_■)", "cool deal sunglasses kaomoji swag mast", 1),
-    QuickEmojiToken("(ﾉ◕ヮ◕)ﾉ*:･ﾟ✧", "magic happy yay kaomoji khush", 1),
-    QuickEmojiToken("ʕ•ᴥ•ʔ", "bear cute animal kaomoji pyara", 1),
-    QuickEmojiToken("(☞ﾟヮﾟ)☞", "point finger nice kaomoji sahi", 1),
-    QuickEmojiToken("(ง •̀_•́)ง", "fight ready energy kaomoji himmat", 1),
-    QuickEmojiToken("ಠ_ಠ", "stare look disapprove kaomoji dekh", 1),
-    QuickEmojiToken("(≧◡≦)", "smile happy blush kaomoji hasi khush", 1),
-    QuickEmojiToken("♡(ŐωŐ人)", "love please beg cute kaomoji please", 1),
-    // 2 = Vibes / Status Stickers & Combos
-    QuickEmojiToken("☕✨", "morning chai vibe work subah", 2),
-    QuickEmojiToken("🔥🚀", "launch growth hustle vibe kaam", 2),
-    QuickEmojiToken("🙏❤️", "thank you gratitude dil shukriya", 2),
-    QuickEmojiToken("🎂🥳", "happy birthday wishes cake janamdin", 2),
-    QuickEmojiToken("✅📌", "done noted checklist ok ho gaya", 2),
-    QuickEmojiToken("📞💬", "call message reply whatsapp baat", 2),
-    QuickEmojiToken("🌙✨", "good night sleep moon raat shubh ratri", 2),
-    QuickEmojiToken("☀️🙏", "good morning suprabhat sun subah", 2),
-    QuickEmojiToken("💡⚡", "idea smart fast brainstorm soch", 2),
-    QuickEmojiToken("🏆🥇", "winner first champion jeet", 2),
-    // 3 = Symbols & Punctuation Art
-    QuickEmojiToken("✓", "tick check done yes sahi", 3),
-    QuickEmojiToken("→", "arrow right next aage", 3),
-    QuickEmojiToken("•", "bullet point list", 3),
-    QuickEmojiToken("₹", "rupee inr money price paisa", 3),
-    QuickEmojiToken("★", "star favorite rating sitara", 3),
-    QuickEmojiToken("⚡", "bolt fast power instant bijli", 3),
-    QuickEmojiToken("⚠️", "warning alert careful dhyan", 3),
-    QuickEmojiToken("🔒", "lock private safe security tala", 3),
-    QuickEmojiToken("📌", "pin important save", 3),
-    QuickEmojiToken("™", "trademark brand", 3)
-)
-
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun UpgradedEmojiDrawer(
     query: String,
@@ -480,9 +427,56 @@ fun UpgradedEmojiDrawer(
     onInsertGifUri: (Uri, String) -> Unit,
     onOpenFullEmojiKeyboard: () -> Unit,
     onSwitchToQwerty: () -> Unit = onOpenFullEmojiKeyboard,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    onInsertStickerUri: ((Uri, String) -> Unit)? = null
 ) {
-    var selectedTab by remember { mutableIntStateOf(0) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val isLandscapeShort = LocalConfiguration.current.screenHeightDp < 460
+
+    var selectedTab by remember { mutableStateOf(RichMediaTab.EMOJI) }
+    var searchExpanded by remember { mutableStateOf(false) }
+
+    var recentsVersion by remember { mutableIntStateOf(0) }
+    val initialRecents = remember {
+        runCatching { RecentEmojis.get().toList() }.getOrDefault(emptyList())
+    }
+    var selectedEmojiCat by remember {
+        mutableStateOf(
+            if (initialRecents.isNotEmpty()) EmojiCategoryTab.RECENTS else EmojiCategoryTab.SMILEYS
+        )
+    }
+    var kaomojiSubTab by remember { mutableStateOf("All") }
+    var artSubTab by remember { mutableStateOf("All") }
+    var stickerSubTab by remember { mutableStateOf("All") }
+    var gifSubTab by remember { mutableStateOf("All") }
+
+    val loadedAssetEmojis = remember { mutableStateMapOf<EmojiCategoryTab, List<String>>() }
+    LaunchedEffect(selectedTab, selectedEmojiCat) {
+        if (selectedTab == RichMediaTab.EMOJI &&
+            selectedEmojiCat != EmojiCategoryTab.RECENTS &&
+            !loadedAssetEmojis.containsKey(selectedEmojiCat)
+        ) {
+            val loaded = FlowLoLoMediaCatalog.loadCategoryEmojis(context, selectedEmojiCat)
+            loadedAssetEmojis[selectedEmojiCat] = loaded
+        }
+    }
+
+    // Refresh recents when entering RECENTS or after inserting an emoji from other categories
+    val recentEmojis = remember(selectedEmojiCat, recentsVersion) {
+        runCatching { RecentEmojis.get().filter { it.isNotEmpty() }.distinct() }.getOrDefault(emptyList())
+    }
+
+    val recordAndInsertEmoji: (String) -> Unit = { glyph ->
+        val isIncognito = runCatching { Settings.getValues().mIncognitoModeEnabled }.getOrDefault(false)
+        if (!isIncognito) {
+            runCatching { RecentEmojis.add(glyph) }
+            if (selectedEmojiCat != EmojiCategoryTab.RECENTS) {
+                recentsVersion++
+            }
+        }
+        onInsertEmoji(glyph)
+    }
 
     val cardBg = if (isDarkSurface) Color(0xFF1A1F2B) else Color(0xFFF3F6FA)
     val fieldBg = if (isDarkSurface) Color(0xFF252B3B) else Color.White
@@ -491,53 +485,159 @@ fun UpgradedEmojiDrawer(
     val mutedColor = if (isDarkSurface) Color(0xFF94A3B8) else Color(0xFF64748B)
     val accent = Color(0xFF7C3AED)
 
-    val mappedEmojiCat = when (selectedTab) {
-        0 -> 0
-        2 -> 1
-        3 -> 2
-        4 -> 3
-        else -> -1
+    val searchOpen = searchExpanded || isCapturingTyping || query.isNotEmpty()
+    val bodyHeight = when {
+        isCapturingTyping -> 118.dp
+        isLandscapeShort -> 124.dp
+        searchOpen -> 170.dp
+        else -> 204.dp
     }
 
-    val filtered = remember(query, selectedTab) {
-        val q = query.trim().lowercase()
-        if (q.isNotEmpty()) {
-            QUICK_EMOJI_CATALOG.filter { it.tags.contains(q) || it.glyph.contains(q) }
-        } else if (mappedEmojiCat >= 0) {
-            QUICK_EMOJI_CATALOG.filter { it.category == mappedEmojiCat }
+    val allLoadedEmojiPool = remember(loadedAssetEmojis.size) {
+        loadedAssetEmojis.values.flatten().filter { it.isNotEmpty() }.distinct()
+    }
+    val currentEmojiList = remember(selectedEmojiCat, recentEmojis, loadedAssetEmojis[selectedEmojiCat]) {
+        if (selectedEmojiCat == EmojiCategoryTab.RECENTS) {
+            recentEmojis
         } else {
-            emptyList()
+            FlowLoLoMediaCatalog.filterEmojis(
+                query = "",
+                category = selectedEmojiCat,
+                loadedCategoryEmojis = loadedAssetEmojis[selectedEmojiCat]
+            ).filter { it.isNotEmpty() }.distinct()
         }
     }
 
-    val filteredGifs = remember(query, selectedTab) {
-        if (selectedTab == 1 || query.isNotBlank()) {
-            FlowLoLoMediaCatalog.filterGifs(query)
-        } else {
-            emptyList()
-        }
+    val searchEmojis = remember(query, allLoadedEmojiPool) {
+        if (query.isBlank()) emptyList()
+        else FlowLoLoMediaCatalog.filterEmojis(query, null, allLoadedEmojiPool)
+            .filter { it.isNotEmpty() }
+            .distinct()
     }
-
-    val showComposeResults = !isShowingNativeEmojiPanel || query.isNotBlank() || selectedTab != 0
+    val searchKaomoji = remember(query, kaomojiSubTab) {
+        FlowLoLoMediaCatalog.filterKaomoji(query, kaomojiSubTab)
+    }
+    val searchArt = remember(query, artSubTab) {
+        FlowLoLoMediaCatalog.filterEmojiArt(query, artSubTab)
+    }
+    val searchStickers = remember(query, stickerSubTab) {
+        FlowLoLoMediaCatalog.filterStickers(query, stickerSubTab)
+    }
+    val searchGifs = remember(query, gifSubTab) {
+        FlowLoLoMediaCatalog.filterGifs(query, gifSubTab)
+    }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(bottom = 3.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(cardBg)
             .border(0.75.dp, borderColor, RoundedCornerShape(14.dp))
-            .padding(horizontal = 9.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(5.dp)
+            .padding(horizontal = 6.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
+        // 1) Strictly 40dp Top Bar: [ <- | Emoji | :-) | Art | Stickers | GIF | Search ]
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(40.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(fieldBg)
+                    .border(0.75.dp, borderColor, RoundedCornerShape(10.dp))
+                    .clickable {
+                        searchExpanded = false
+                        onClose()
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "Back to ABC",
+                    tint = fgColor,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+
             Row(
                 modifier = Modifier
                     .weight(1f)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                RichMediaTab.entries.forEach { tab ->
+                    val isSelected = selectedTab == tab
+                    Box(
+                        modifier = Modifier
+                            .height(30.dp)
+                            .clip(RoundedCornerShape(15.dp))
+                            .background(if (isSelected) accent else fieldBg)
+                            .border(
+                                width = 1.dp,
+                                color = if (isSelected) accent else borderColor,
+                                shape = RoundedCornerShape(15.dp)
+                            )
+                            .clickable { selectedTab = tab }
+                            .padding(horizontal = 9.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = tab.label,
+                            fontSize = 11.sp,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                            color = if (isSelected) Color.White else fgColor,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (searchOpen) accent else fieldBg)
+                    .border(
+                        width = 0.75.dp,
+                        color = if (searchOpen) accent else borderColor,
+                        shape = RoundedCornerShape(10.dp)
+                    )
+                    .clickable {
+                        if (!searchOpen) {
+                            searchExpanded = true
+                            onToggleCapture(true)
+                        } else {
+                            searchExpanded = false
+                            onToggleCapture(false)
+                            onClearQuery()
+                            if (!isShowingNativeEmojiPanel) {
+                                onOpenFullEmojiKeyboard()
+                            }
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Search,
+                    contentDescription = "Search Media",
+                    tint = if (searchOpen) Color.White else fgColor,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+
+        // Optional compact Search Box toggled by Search icon
+        if (searchOpen) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
                     .height(34.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(fieldBg)
@@ -548,9 +648,6 @@ fun UpgradedEmojiDrawer(
                     )
                     .clickable {
                         onToggleCapture(!isCapturingTyping)
-                        if (!isCapturingTyping && isShowingNativeEmojiPanel) {
-                            onSwitchToQwerty()
-                        }
                     }
                     .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -560,8 +657,8 @@ fun UpgradedEmojiDrawer(
                 Text(
                     text = when {
                         query.isNotEmpty() -> if (isCapturingTyping) "$query|" else query
-                        isCapturingTyping -> "Type on keys to filter emoji / GIF..."
-                        else -> "Tap to search emoji / GIF..."
+                        isCapturingTyping -> "Type on keys to filter Emoji, Kaomoji, Art, Stickers, GIF..."
+                        else -> "Tap here to type search filter..."
                     },
                     fontSize = 11.sp,
                     color = if (query.isNotEmpty()) fgColor else mutedColor,
@@ -571,158 +668,679 @@ fun UpgradedEmojiDrawer(
                 )
                 Icon(
                     imageVector = Icons.Rounded.ContentPaste,
-                    contentDescription = "Paste",
+                    contentDescription = "Paste query",
                     tint = mutedColor,
                     modifier = Modifier
-                        .size(15.dp)
+                        .size(16.dp)
                         .clickable { onPasteQuery() }
                 )
                 if (query.isNotEmpty()) {
                     Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "Clear",
+                        imageVector = Icons.Rounded.Backspace,
+                        contentDescription = "Backspace query",
                         tint = mutedColor,
                         modifier = Modifier
-                            .size(15.dp)
+                            .size(16.dp)
+                            .repeatOnPress { onBackspaceQuery() }
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Clear search",
+                        tint = mutedColor,
+                        modifier = Modifier
+                            .size(16.dp)
                             .clickable { onClearQuery() }
                     )
                 }
-            }
-            Box(
-                modifier = Modifier
-                    .size(34.dp)
-                    .clip(CircleShape)
-                    .background(fieldBg)
-                    .border(0.75.dp, borderColor, CircleShape)
-                    .repeatOnPress {
-                        if (query.isNotEmpty()) {
-                            onBackspaceQuery()
-                        } else {
-                            onDeleteInApp()
+                if (isCapturingTyping) {
+                    SearchActionChip(
+                        label = "Browse",
+                        bgColor = accent.copy(alpha = 0.14f),
+                        textColor = accent,
+                        onClick = {
+                            onToggleCapture(false)
+                            if (query.isBlank()) {
+                                searchExpanded = false
+                            }
+                            if (!isShowingNativeEmojiPanel) {
+                                onOpenFullEmojiKeyboard()
+                            }
                         }
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Rounded.Backspace, contentDescription = "Cut / Delete", tint = fgColor, modifier = Modifier.size(14.dp))
-            }
-            SearchActionChip(
-                label = if (isShowingNativeEmojiPanel) "Type 🔍" else "All 😀",
-                bgColor = if (isCapturingTyping && !isShowingNativeEmojiPanel) accent else accent.copy(alpha = 0.14f),
-                textColor = if (isCapturingTyping && !isShowingNativeEmojiPanel) Color.White else accent,
-                onClick = onOpenFullEmojiKeyboard
-            )
-            Box(
-                modifier = Modifier
-                    .size(30.dp)
-                    .clip(CircleShape)
-                    .background(fieldBg)
-                    .clickable { onClose() },
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Rounded.Close, contentDescription = "Close", tint = mutedColor, modifier = Modifier.size(14.dp))
-            }
-        }
-
-        Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            listOf("Popular", "GIFs 🎬", "Kaomoji (ツ)", "Vibes ✨", "Symbols").forEachIndexed { idx, title ->
-                val active = query.isBlank() && selectedTab == idx
-                SearchActionChip(
-                    label = title,
-                    bgColor = if (active) accent.copy(alpha = 0.16f) else fieldBg,
-                    textColor = if (active) accent else fgColor,
-                    borderColor = if (active) accent else borderColor,
-                    onClick = {
-                        onClearQuery()
-                        selectedTab = idx
-                    }
-                )
-            }
-        }
-
-        if (showComposeResults && (selectedTab == 1 || (query.isNotBlank() && filteredGifs.isNotEmpty()))) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                filteredGifs.forEach { item ->
-                    GifThumbnailTile(
-                        item = item,
-                        isDarkSurface = isDarkSurface,
-                        onSelectGif = { uri -> onInsertGifUri(uri, item.emoji) },
-                        onFallbackEmoji = { emoji -> onInsertEmoji(emoji) }
                     )
                 }
             }
         }
 
-        if (showComposeResults && (selectedTab != 1 || query.isNotBlank())) {
-            if (filtered.isEmpty() && filteredGifs.isEmpty()) {
-                Text("No match — clear filter", fontSize = 11.sp, color = mutedColor, modifier = Modifier.padding(vertical = 4.dp))
-            } else if (selectedTab == 2 && query.isBlank()) {
-                // Clean wrapped FlowRow so Kaomoji chips never clip or squeeze
-                FlowRow(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 98.dp)
-                        .verticalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    filtered.forEach { item ->
-                        Box(
-                            modifier = Modifier
-                                .defaultMinSize(minHeight = 36.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(fieldBg)
-                                .border(0.75.dp, borderColor, RoundedCornerShape(10.dp))
-                                .clickable { onInsertEmoji(item.glyph) }
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = item.glyph,
-                                fontSize = 12.sp,
-                                color = fgColor,
-                                maxLines = 1,
-                                softWrap = false
-                            )
+        // 2) Body (~204dp standard browse height)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(bodyHeight)
+        ) {
+            if (query.isNotBlank()) {
+                val totalMatches = searchEmojis.size + searchKaomoji.size + searchArt.size + searchStickers.size + searchGifs.size
+                if (totalMatches == 0) {
+                    Column(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = "No matches for \"${query.trim()}\"",
+                            fontSize = 12.sp,
+                            color = mutedColor
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        SearchActionChip(
+                            label = "Clear filter",
+                            bgColor = fieldBg,
+                            textColor = fgColor,
+                            borderColor = borderColor,
+                            onClick = onClearQuery
+                        )
+                    }
+                } else {
+                    // Unified 8-column grid: Emojis take 1 col (8/row), rich cards take 4 cols (2/row)
+                    val orderedTabs = remember(selectedTab) {
+                        listOf(selectedTab) + RichMediaTab.entries.filter { it != selectedTab }
+                    }
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(8),
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(vertical = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        orderedTabs.forEach { sectionTab ->
+                            when (sectionTab) {
+                                RichMediaTab.EMOJI -> if (searchEmojis.isNotEmpty()) {
+                                    item(key = "hdr_emoji", span = { GridItemSpan(8) }) {
+                                        MediaSectionHeader("Emoji (${searchEmojis.size})", mutedColor)
+                                    }
+                                    items(searchEmojis, key = { "sem_$it" }) { glyph ->
+                                        EmojiGridCell(glyph = glyph, onClick = { recordAndInsertEmoji(glyph) })
+                                    }
+                                }
+                                RichMediaTab.KAOMOJI -> if (searchKaomoji.isNotEmpty()) {
+                                    item(key = "hdr_kaomoji", span = { GridItemSpan(8) }) {
+                                        MediaSectionHeader("Kaomoji (${searchKaomoji.size})", mutedColor)
+                                    }
+                                    items(searchKaomoji, key = { "skm_${it.glyph}" }, span = { GridItemSpan(4) }) { item ->
+                                        KaomojiGridCard(
+                                            item = item,
+                                            fieldBg = fieldBg,
+                                            borderColor = borderColor,
+                                            fgColor = fgColor,
+                                            mutedColor = mutedColor,
+                                            onClick = { onInsertEmoji(item.glyph) }
+                                        )
+                                    }
+                                }
+                                RichMediaTab.ART -> if (searchArt.isNotEmpty()) {
+                                    item(key = "hdr_art", span = { GridItemSpan(8) }) {
+                                        MediaSectionHeader("Emoji Art (${searchArt.size})", mutedColor)
+                                    }
+                                    items(searchArt, key = { "sart_${it.title}" }, span = { GridItemSpan(4) }) { item ->
+                                        EmojiArtGridCard(
+                                            item = item,
+                                            fieldBg = fieldBg,
+                                            borderColor = borderColor,
+                                            fgColor = fgColor,
+                                            mutedColor = mutedColor,
+                                            onClick = { onInsertEmoji(item.art) }
+                                        )
+                                    }
+                                }
+                                RichMediaTab.STICKERS -> if (searchStickers.isNotEmpty()) {
+                                    item(key = "hdr_stickers", span = { GridItemSpan(8) }) {
+                                        MediaSectionHeader("Stickers (${searchStickers.size})", mutedColor)
+                                    }
+                                    items(searchStickers, key = { "sst_${it.id}" }, span = { GridItemSpan(4) }) { item ->
+                                        StickerGridCard(
+                                            item = item,
+                                            isDarkSurface = isDarkSurface,
+                                            fieldBg = fieldBg,
+                                            borderColor = borderColor,
+                                            fgColor = fgColor,
+                                            accent = accent,
+                                            onTriggerInsert = { onDone ->
+                                                scope.launch {
+                                                    val uri = FlowLoLoMediaCatalog.ensureStickerContentUri(context, item)
+                                                    onDone()
+                                                    val fallback = "${item.emoji} ${item.caption}"
+                                                    if (uri != null && onInsertStickerUri != null) {
+                                                        onInsertStickerUri(uri, fallback)
+                                                    } else {
+                                                        onInsertEmoji(fallback)
+                                                    }
+                                                }
+                                            }
+                                        )
+                                    }
+                                }
+                                RichMediaTab.GIF -> if (searchGifs.isNotEmpty()) {
+                                    item(key = "hdr_gif", span = { GridItemSpan(8) }) {
+                                        MediaSectionHeader("GIFs (${searchGifs.size})", mutedColor)
+                                    }
+                                    items(searchGifs, key = { "sgif_${it.hexCode}" }, span = { GridItemSpan(4) }) { item ->
+                                        AnimatedGifTile(
+                                            item = item,
+                                            isDarkSurface = isDarkSurface,
+                                            onSelectGif = { uri -> onInsertGifUri(uri, item.emoji) },
+                                            onFallbackEmoji = { emoji -> onInsertEmoji(emoji) }
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             } else {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    filtered.forEach { item ->
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(fieldBg)
-                                .border(0.75.dp, borderColor, RoundedCornerShape(10.dp))
-                                .clickable { onInsertEmoji(item.glyph) }
-                                .padding(horizontal = 10.dp, vertical = 5.dp),
-                            contentAlignment = Alignment.Center
+                when (selectedTab) {
+                    RichMediaTab.EMOJI -> {
+                        if (selectedEmojiCat == EmojiCategoryTab.RECENTS && currentEmojiList.isEmpty()) {
+                            Column(
+                                modifier = Modifier.fillMaxSize(),
+                                verticalArrangement = Arrangement.Center,
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text("No recent emojis yet", fontSize = 12.sp, color = mutedColor)
+                                Spacer(Modifier.height(6.dp))
+                                SearchActionChip(
+                                    label = "Browse Smileys 😀",
+                                    bgColor = fieldBg,
+                                    textColor = fgColor,
+                                    borderColor = borderColor,
+                                    onClick = { selectedEmojiCat = EmojiCategoryTab.SMILEYS }
+                                )
+                            }
+                        } else {
+                            LazyVerticalGrid(
+                                columns = GridCells.Fixed(8),
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(vertical = 2.dp),
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                items(currentEmojiList, key = { "${selectedEmojiCat.name}_$it" }) { glyph ->
+                                    EmojiGridCell(glyph = glyph, onClick = { recordAndInsertEmoji(glyph) })
+                                }
+                            }
+                        }
+                    }
+                    RichMediaTab.KAOMOJI -> {
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(2),
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(vertical = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text(
-                                text = item.glyph,
-                                fontSize = if (item.category == 1) 12.sp else 17.sp,
-                                color = fgColor,
-                                maxLines = 1,
-                                softWrap = false
-                            )
+                            items(searchKaomoji, key = { it.glyph }) { item ->
+                                KaomojiGridCard(
+                                    item = item,
+                                    fieldBg = fieldBg,
+                                    borderColor = borderColor,
+                                    fgColor = fgColor,
+                                    mutedColor = mutedColor,
+                                    onClick = { onInsertEmoji(item.glyph) }
+                                )
+                            }
+                        }
+                    }
+                    RichMediaTab.ART -> {
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(2),
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(vertical = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(searchArt, key = { it.title }) { item ->
+                                EmojiArtGridCard(
+                                    item = item,
+                                    fieldBg = fieldBg,
+                                    borderColor = borderColor,
+                                    fgColor = fgColor,
+                                    mutedColor = mutedColor,
+                                    onClick = { onInsertEmoji(item.art) }
+                                )
+                            }
+                        }
+                    }
+                    RichMediaTab.STICKERS -> {
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(2),
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(vertical = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(searchStickers, key = { it.id }) { item ->
+                                StickerGridCard(
+                                    item = item,
+                                    isDarkSurface = isDarkSurface,
+                                    fieldBg = fieldBg,
+                                    borderColor = borderColor,
+                                    fgColor = fgColor,
+                                    accent = accent,
+                                    onTriggerInsert = { onDone ->
+                                        scope.launch {
+                                            val uri = FlowLoLoMediaCatalog.ensureStickerContentUri(context, item)
+                                            onDone()
+                                            val fallback = "${item.emoji} ${item.caption}"
+                                            if (uri != null && onInsertStickerUri != null) {
+                                                onInsertStickerUri(uri, fallback)
+                                            } else {
+                                                onInsertEmoji(fallback)
+                                            }
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                    }
+                    RichMediaTab.GIF -> {
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(2),
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(vertical = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(searchGifs, key = { it.hexCode }) { item ->
+                                AnimatedGifTile(
+                                    item = item,
+                                    isDarkSurface = isDarkSurface,
+                                    onSelectGif = { uri -> onInsertGifUri(uri, item.emoji) },
+                                    onFallbackEmoji = { emoji -> onInsertEmoji(emoji) }
+                                )
+                            }
                         }
                     }
                 }
             }
         }
+
+        // 3) Strictly 40dp Bottom Bar: [ ABC | contextual sub-tabs | DEL ]
+        if (!isCapturingTyping) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(40.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .height(32.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(fieldBg)
+                        .border(0.75.dp, borderColor, RoundedCornerShape(10.dp))
+                        .clickable {
+                            searchExpanded = false
+                            onClose()
+                        }
+                        .padding(horizontal = 12.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "ABC",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = fgColor,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    when (selectedTab) {
+                        RichMediaTab.EMOJI -> {
+                            EmojiCategoryTab.entries.forEach { cat ->
+                                val active = query.isBlank() && selectedEmojiCat == cat
+                                SubCategoryPill(
+                                    label = "${cat.icon} ${cat.label}",
+                                    selected = active,
+                                    fieldBg = fieldBg,
+                                    borderColor = borderColor,
+                                    fgColor = fgColor,
+                                    accent = accent,
+                                    isDarkSurface = isDarkSurface,
+                                    onClick = {
+                                        if (query.isNotBlank()) onClearQuery()
+                                        selectedEmojiCat = cat
+                                    }
+                                )
+                            }
+                        }
+                        RichMediaTab.KAOMOJI -> {
+                            KAOMOJI_SUB_TABS.forEach { sub ->
+                                SubCategoryPill(
+                                    label = sub,
+                                    selected = query.isBlank() && kaomojiSubTab == sub,
+                                    fieldBg = fieldBg,
+                                    borderColor = borderColor,
+                                    fgColor = fgColor,
+                                    accent = accent,
+                                    isDarkSurface = isDarkSurface,
+                                    onClick = {
+                                        if (query.isNotBlank()) onClearQuery()
+                                        kaomojiSubTab = sub
+                                    }
+                                )
+                            }
+                        }
+                        RichMediaTab.ART -> {
+                            ART_SUB_TABS.forEach { sub ->
+                                SubCategoryPill(
+                                    label = sub,
+                                    selected = query.isBlank() && artSubTab == sub,
+                                    fieldBg = fieldBg,
+                                    borderColor = borderColor,
+                                    fgColor = fgColor,
+                                    accent = accent,
+                                    isDarkSurface = isDarkSurface,
+                                    onClick = {
+                                        if (query.isNotBlank()) onClearQuery()
+                                        artSubTab = sub
+                                    }
+                                )
+                            }
+                        }
+                        RichMediaTab.STICKERS -> {
+                            STICKER_SUB_TABS.forEach { sub ->
+                                SubCategoryPill(
+                                    label = sub,
+                                    selected = query.isBlank() && stickerSubTab == sub,
+                                    fieldBg = fieldBg,
+                                    borderColor = borderColor,
+                                    fgColor = fgColor,
+                                    accent = accent,
+                                    isDarkSurface = isDarkSurface,
+                                    onClick = {
+                                        if (query.isNotBlank()) onClearQuery()
+                                        stickerSubTab = sub
+                                    }
+                                )
+                            }
+                        }
+                        RichMediaTab.GIF -> {
+                            GIF_SUB_TABS.forEach { sub ->
+                                SubCategoryPill(
+                                    label = sub,
+                                    selected = query.isBlank() && gifSubTab == sub,
+                                    fieldBg = fieldBg,
+                                    borderColor = borderColor,
+                                    fgColor = fgColor,
+                                    accent = accent,
+                                    isDarkSurface = isDarkSurface,
+                                    onClick = {
+                                        if (query.isNotBlank()) onClearQuery()
+                                        gifSubTab = sub
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .width(48.dp)
+                        .height(32.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(fieldBg)
+                        .border(0.75.dp, borderColor, RoundedCornerShape(10.dp))
+                        .repeatOnPress { onDeleteInApp() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Backspace,
+                        contentDescription = "Delete",
+                        tint = fgColor,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MediaSectionHeader(title: String, color: Color) {
+    Text(
+        text = title,
+        fontSize = 10.sp,
+        fontWeight = FontWeight.Bold,
+        color = color,
+        maxLines = 1,
+        softWrap = false,
+        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+    )
+}
+
+@Composable
+private fun EmojiGridCell(glyph: String, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .height(36.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = glyph,
+            fontSize = 22.sp,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            softWrap = false
+        )
+    }
+}
+
+@Composable
+private fun KaomojiGridCard(
+    item: KaomojiItem,
+    fieldBg: Color,
+    borderColor: Color,
+    fgColor: Color,
+    mutedColor: Color,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(fieldBg)
+            .border(1.dp, borderColor, RoundedCornerShape(12.dp))
+            .clickable { onClick() }
+            .padding(horizontal = 8.dp, vertical = 7.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Text(
+            text = item.glyph,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            color = fgColor,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = item.label,
+            fontSize = 10.sp,
+            color = mutedColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun EmojiArtGridCard(
+    item: EmojiArtItem,
+    fieldBg: Color,
+    borderColor: Color,
+    fgColor: Color,
+    mutedColor: Color,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 76.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(fieldBg)
+            .border(1.dp, borderColor, RoundedCornerShape(12.dp))
+            .clickable { onClick() }
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Text(
+            text = item.art,
+            fontSize = 12.sp,
+            lineHeight = 15.sp,
+            color = fgColor,
+            textAlign = TextAlign.Center,
+            maxLines = 4,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(Modifier.height(3.dp))
+        Text(
+            text = item.title,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = mutedColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun StickerGridCard(
+    item: StickerItem,
+    isDarkSurface: Boolean,
+    fieldBg: Color,
+    borderColor: Color,
+    fgColor: Color,
+    accent: Color,
+    onTriggerInsert: (onDone: () -> Unit) -> Unit
+) {
+    var isSending by remember { mutableStateOf(false) }
+    val badgeTint = Color(item.accentHex)
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(68.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(fieldBg)
+            .border(1.dp, borderColor, RoundedCornerShape(12.dp))
+            .clickable(enabled = !isSending) {
+                isSending = true
+                onTriggerInsert { isSending = false }
+            }
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(badgeTint.copy(alpha = if (isDarkSurface) 0.24f else 0.14f))
+                .border(1.dp, badgeTint.copy(alpha = 0.45f), RoundedCornerShape(10.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            if (isSending) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp,
+                    color = accent
+                )
+            } else {
+                Text(text = item.emoji, fontSize = 24.sp)
+            }
+        }
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = item.caption,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = fgColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(badgeTint.copy(alpha = if (isDarkSurface) 0.25f else 0.14f))
+                    .padding(horizontal = 5.dp, vertical = 1.dp)
+            ) {
+                Text(
+                    text = item.category.uppercase(),
+                    fontSize = 8.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isDarkSurface) Color(0xFFF1F5F9) else badgeTint,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SubCategoryPill(
+    label: String,
+    selected: Boolean,
+    fieldBg: Color,
+    borderColor: Color,
+    fgColor: Color,
+    accent: Color,
+    isDarkSurface: Boolean,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .height(28.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(
+                if (selected) accent.copy(alpha = if (isDarkSurface) 0.28f else 0.14f)
+                else fieldBg
+            )
+            .border(
+                width = if (selected) 1.dp else 0.75.dp,
+                color = if (selected) accent else borderColor,
+                shape = RoundedCornerShape(14.dp)
+            )
+            .clickable { onClick() }
+            .padding(horizontal = 9.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            fontSize = 11.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            color = if (selected) (if (isDarkSurface) Color(0xFFD8B4FE) else accent) else fgColor,
+            maxLines = 1,
+            softWrap = false
+        )
     }
 }
 

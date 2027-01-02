@@ -10,34 +10,41 @@ import com.flowlolo.keyboard.keyboard.internal.KeyboardParams
 import com.flowlolo.keyboard.latin.R
 import com.flowlolo.keyboard.latin.settings.Settings
 import com.flowlolo.keyboard.latin.utils.ResourceUtils
+import kotlin.math.roundToInt
 
 class ClipboardLayoutParams(ctx: Context) {
 
-    private val keyVerticalGap: Int
-    private val keyHorizontalGap: Int
-    private val listHeight: Int
+    private val cardGapPx: Int
+    private val halfCardGapPx: Int
     val bottomRowKeyboardHeight: Int
 
     init {
         val res = ctx.resources
         val sv = Settings.getValues()
         val defaultKeyboardHeight = ResourceUtils.getSecondaryKeyboardHeight(res, sv)
-        val defaultKeyboardWidth = ResourceUtils.getKeyboardWidth(ctx, sv)
 
-        keyVerticalGap = (res.getFraction(R.fraction.config_key_vertical_gap_holo,
-            defaultKeyboardHeight, defaultKeyboardHeight) * sv.mKeyGapScale).toInt()
-        keyHorizontalGap = (res.getFraction(R.fraction.config_key_horizontal_gap_holo,
-            defaultKeyboardWidth, defaultKeyboardWidth) * sv.mKeyGapScale).toInt()
-        val bottomPadding = (res.getFraction(R.fraction.config_keyboard_bottom_padding_holo,
-                defaultKeyboardHeight, defaultKeyboardHeight) * sv.mBottomPaddingScale).toInt()
-        val topPadding = res.getFraction(R.fraction.config_keyboard_top_padding_holo,
-                defaultKeyboardHeight, defaultKeyboardHeight).toInt()
+        val keyVerticalGap = (res.getFraction(
+            R.fraction.config_key_vertical_gap_holo,
+            defaultKeyboardHeight,
+            defaultKeyboardHeight
+        ) * sv.mKeyGapScale).toInt()
+        val bottomPadding = (res.getFraction(
+            R.fraction.config_keyboard_bottom_padding_holo,
+            defaultKeyboardHeight,
+            defaultKeyboardHeight
+        ) * sv.mBottomPaddingScale).toInt()
+        val topPadding = res.getFraction(
+            R.fraction.config_keyboard_top_padding_holo,
+            defaultKeyboardHeight,
+            defaultKeyboardHeight
+        ).toInt()
 
         val rowCount = KeyboardParams.DEFAULT_KEYBOARD_ROWS + if (sv.mShowsNumberRow) 1 else 0
         bottomRowKeyboardHeight = (defaultKeyboardHeight - bottomPadding - topPadding) / rowCount - keyVerticalGap / 2
-        // height calculation is not good enough, probably also because keyboard top padding might be off by a pixel (see KeyboardParser)
-        val offset = 1.25f * res.displayMetrics.density * sv.mKeyboardHeightScale
-        listHeight = defaultKeyboardHeight - bottomRowKeyboardHeight - bottomPadding + offset.toInt()
+
+        val density = res.displayMetrics.density
+        cardGapPx = (8f * density).roundToInt().coerceAtLeast(1)
+        halfCardGapPx = (4f * density).roundToInt().coerceAtLeast(1)
     }
 
     fun setListProperties(recycler: RecyclerView) {
@@ -48,10 +55,10 @@ class ClipboardLayoutParams(ctx: Context) {
 
     fun setItemProperties(view: View) {
         val lp = view.layoutParams as? ViewGroup.MarginLayoutParams ?: return
-        lp.topMargin = keyHorizontalGap / 2
-        lp.bottomMargin = keyVerticalGap / 2
-        lp.marginStart = keyHorizontalGap / 2
-        lp.marginEnd = keyHorizontalGap / 2
+        lp.topMargin = halfCardGapPx
+        lp.bottomMargin = halfCardGapPx
+        lp.marginStart = halfCardGapPx
+        lp.marginEnd = halfCardGapPx
         view.layoutParams = lp
     }
 }

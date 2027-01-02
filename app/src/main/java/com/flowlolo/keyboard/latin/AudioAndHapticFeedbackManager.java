@@ -8,6 +8,8 @@ package com.flowlolo.keyboard.latin;
 
 import android.content.Context;
 import android.media.AudioManager;
+import android.os.Build;
+import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.view.HapticFeedbackConstants;
 import android.view.View;
@@ -47,8 +49,18 @@ public final class AudioAndHapticFeedbackManager {
     }
 
     private void initInternal(final Context context) {
+        if (context == null) {
+            return;
+        }
         mAudioManager = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
         mVibrator = (Vibrator) context.getSystemService(Context.VIBRATOR_SERVICE);
+        try {
+            mDoNotDisturb = android.provider.Settings.Global.getInt(
+                    context.getContentResolver(), "zen_mode", 0) != 0;
+        } catch (final Throwable ignored) {
+            mDoNotDisturb = false;
+        }
+        mSoundOn = reevaluateIfSoundIsOn();
     }
 
     public void performHapticAndAudioFeedback(
@@ -61,29 +73,56 @@ public final class AudioAndHapticFeedbackManager {
     }
 
     public boolean hasVibrator() {
-        return mVibrator != null && mVibrator.hasVibrator();
+        if (mVibrator == null) {
+            return false;
+        }
+        try {
+            return mVibrator.hasVibrator();
+        } catch (final Throwable ignored) {
+            return false;
+        }
     }
 
     public void vibrate(final long milliseconds) {
-        if (mVibrator == null || milliseconds <= 0) {
+        if (!hasVibrator() || milliseconds <= 0) {
             return;
         }
-        mVibrator.vibrate(milliseconds);
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                mVibrator.vibrate(VibrationEffect.createOneShot(
+                        milliseconds, VibrationEffect.DEFAULT_AMPLITUDE));
+            } else {
+                mVibrator.vibrate(milliseconds);
+            }
+        } catch (final Throwable ignored) {
+            // Ignore hardware/service exceptions on devices with restricted vibrator access.
+        }
+    }
+
+    private boolean isRingerModeNormal() {
+        if (mAudioManager == null) {
+            return false;
+        }
+        try {
+            return mAudioManager.getRingerMode() == AudioManager.RINGER_MODE_NORMAL;
+        } catch (final Throwable ignored) {
+            return false;
+        }
     }
 
     private boolean reevaluateIfSoundIsOn() {
         if (mSettingsValues == null || !mSettingsValues.mSoundOn || mAudioManager == null || mDoNotDisturb) {
             return false;
         }
-        return mAudioManager.getRingerMode() == AudioManager.RINGER_MODE_NORMAL;
+        return isRingerModeNormal();
     }
 
     public void performAudioFeedback(final int code, final HapticEvent hapticEvent) {
         // if mAudioManager is null, we can't play a sound anyway, so return
-        if (mAudioManager == null) {
+        if (mAudioManager == null || mSettingsValues == null || !mSettingsValues.mSoundOn) {
             return;
         }
-        if (!mSoundOn) {
+        if (mDoNotDisturb || !mSoundOn || !isRingerModeNormal()) {
             return;
         }
         if (hapticEvent != HapticEvent.KEY_PRESS) {
@@ -95,10 +134,23 @@ public final class AudioAndHapticFeedbackManager {
             case Constants.CODE_SPACE -> AudioManager.FX_KEYPRESS_SPACEBAR;
             default -> AudioManager.FX_KEYPRESS_STANDARD;
         };
-        mAudioManager.playSoundEffect(sound, mSettingsValues.mKeypressSoundVolume);
+        final float volume = mSettingsValues.mKeypressSoundVolume;
+        try {
+            if (Float.isNaN(volume) || volume < 0.0f) {
+                // Negative slider sentinel ("system default") delegates volume selection to AudioManager.
+                mAudioManager.playSoundEffect(sound);
+            } else if (volume > 0.0f) {
+                mAudioManager.playSoundEffect(sound, Math.min(1.0f, volume));
+            }
+        } catch (final Throwable ignored) {
+            // Ignore audio service failures.
+        }
     }
 
     public void performHapticFeedback(final View viewToPerformHapticFeedbackOn, final HapticEvent hapticEvent) {
+        if (mSettingsValues == null || hapticEvent == null) {
+            return;
+        }
         if (!mSettingsValues.mVibrateOn || (mDoNotDisturb && !mSettingsValues.mVibrateInDndMode)) {
             return;
         }
@@ -106,7 +158,10 @@ public final class AudioAndHapticFeedbackManager {
             // Avoid surprises with the handling of HapticFeedbackConstants.NO_HAPTICS
             return;
         }
-        if (hapticEvent.allowCustomDuration && mSettingsValues.mKeypressVibrationDuration >= 0) {
+        if (mSettingsValues.mKeypressVibrationDuration == 0) {
+            return;
+        }
+        if (hapticEvent.allowCustomDuration && mSettingsValues.mKeypressVibrationDuration > 0) {
             vibrate(mSettingsValues.mKeypressVibrationDuration);
             return;
         }

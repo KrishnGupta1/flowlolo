@@ -2,6 +2,8 @@ package com.flowlolo.keyboard.flowlolo
 
 import android.content.Intent
 import android.net.Uri
+import android.view.View
+import android.view.ViewGroup
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -47,6 +49,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -65,17 +68,19 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.flowlolo.keyboard.latin.R
 import kotlinx.coroutines.launch
 
 /**
  * FlowLoLo IME Compose Overlay Header:
  * - Sleek single-row 38dp SwiftKey-proportioned Glassmorphic Voice, Draw, Search & AI Bar.
  * - GPU Canvas live audio waveform (isolated StateFlow -> zero keyboard relayout lag).
- * - Keyboard-driven Search, key-free Animated Noto GIFs & Draw/Signature PNG overlay.
+ * - Complete 5-Tab Rich Media Picker, Keyboard-driven Search, Animated Noto GIFs & Draw/Signature PNG overlay.
  */
 @Composable
 fun FlowLoLoImeOverlay(
@@ -92,6 +97,7 @@ fun FlowLoLoImeOverlay(
     onSwitchToAlpha: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val hostView = LocalView.current
     val scope = rememberCoroutineScope()
     val ui by runtime.uiState.collectAsState()
     val searchUi by runtime.searchUiState.collectAsState()
@@ -118,7 +124,9 @@ fun FlowLoLoImeOverlay(
         !ui.drawPadVisible &&
         !searchUi.visible &&
         !isShowingEmojiView &&
+        !ui.emojiSearchVisible &&
         !isShowingClipboardView &&
+        !ui.quickSettingsExpanded &&
         (settings.voiceMode == FlowLoLoConfig.VoiceEngineMode.VOICE_ONLY ||
             (isListeningOrProcessing && !keepKeyboardDuringVoice))
     LaunchedEffect(showVoiceDock) {
@@ -126,6 +134,90 @@ fun FlowLoLoImeOverlay(
             onSwitchVoiceOnlyUi(true)
         } else {
             onSwitchVoiceOnlyUi(false)
+        }
+    }
+
+    val frameRoot = remember(hostView) {
+        var cur: View? = hostView
+        var found: View? = null
+        for (i in 0 until 6) {
+            val parentView = cur?.parent as? View ?: break
+            if (parentView.findViewById<View>(R.id.strip_container) != null &&
+                parentView.findViewById<View>(R.id.keyboard_view_wrapper) != null
+            ) {
+                found = parentView
+                break
+            }
+            cur = parentView
+        }
+        found
+    }
+    var savedStripAndWrapperHeights by remember(frameRoot) { mutableStateOf<Pair<Int, Int>?>(null) }
+    val collapseNativeEmojiViews = isShowingEmojiView &&
+        !showVoiceDock &&
+        !isShowingClipboardView &&
+        !ui.drawPadVisible &&
+        !searchUi.visible
+
+    LaunchedEffect(frameRoot, collapseNativeEmojiViews) {
+        val root = frameRoot ?: return@LaunchedEffect
+        val stripContainer = root.findViewById<View>(R.id.strip_container) ?: return@LaunchedEffect
+        val wrapperView = root.findViewById<View>(R.id.keyboard_view_wrapper) ?: return@LaunchedEffect
+        val stripLp = stripContainer.layoutParams ?: return@LaunchedEffect
+        val wrapperLp = wrapperView.layoutParams ?: return@LaunchedEffect
+
+        if (savedStripAndWrapperHeights == null && stripLp.height != 0 && wrapperLp.height != 0) {
+            savedStripAndWrapperHeights = stripLp.height to wrapperLp.height
+        }
+        val defaultStripH = runCatching {
+            context.resources.getDimensionPixelSize(R.dimen.config_suggestions_strip_height)
+        }.getOrDefault(ViewGroup.LayoutParams.WRAP_CONTENT)
+        val (origStripH, origWrapperH) = savedStripAndWrapperHeights
+            ?: (defaultStripH to ViewGroup.LayoutParams.WRAP_CONTENT)
+
+        if (collapseNativeEmojiViews) {
+            if (stripLp.height != 0 || wrapperLp.height != 0) {
+                stripLp.height = 0
+                wrapperLp.height = 0
+                stripContainer.layoutParams = stripLp
+                wrapperView.layoutParams = wrapperLp
+                root.requestLayout()
+            }
+        } else {
+            if (stripLp.height == 0 || wrapperLp.height == 0) {
+                stripLp.height = origStripH
+                wrapperLp.height = origWrapperH
+                stripContainer.layoutParams = stripLp
+                wrapperView.layoutParams = wrapperLp
+                stripContainer.requestLayout()
+                wrapperView.requestLayout()
+                root.requestLayout()
+                root.invalidate()
+            }
+        }
+    }
+
+    DisposableEffect(frameRoot) {
+        onDispose {
+            val root = frameRoot ?: return@onDispose
+            val stripContainer = root.findViewById<View>(R.id.strip_container)
+            val wrapperView = root.findViewById<View>(R.id.keyboard_view_wrapper)
+            val stripLp = stripContainer?.layoutParams
+            val wrapperLp = wrapperView?.layoutParams
+            val defaultStripH = runCatching {
+                context.resources.getDimensionPixelSize(R.dimen.config_suggestions_strip_height)
+            }.getOrDefault(ViewGroup.LayoutParams.WRAP_CONTENT)
+            val (origStripH, origWrapperH) = savedStripAndWrapperHeights
+                ?: (defaultStripH to ViewGroup.LayoutParams.WRAP_CONTENT)
+            if (stripLp != null && stripLp.height == 0) {
+                stripLp.height = origStripH
+                stripContainer.layoutParams = stripLp
+            }
+            if (wrapperLp != null && wrapperLp.height == 0) {
+                wrapperLp.height = origWrapperH
+                wrapperView.layoutParams = wrapperLp
+            }
+            root.requestLayout()
         }
     }
 
@@ -304,18 +396,24 @@ fun FlowLoLoImeOverlay(
             }
         }
 
-        // 4) Rich Searchable Emoji, Kaomoji & Animated GIF Drawer (unified with EmojiPalettesView)
-        AnimatedVisibility(visible = isShowingEmojiView || ui.emojiSearchVisible) {
+        // 4) Complete 5-Tab Rich Media Picker & Searchable Drawer (Emoji, Kaomoji, Emoji Art, Stickers, GIF)
+        val showMediaDrawer = (isShowingEmojiView || ui.emojiSearchVisible) &&
+            !isShowingClipboardView &&
+            !ui.drawPadVisible &&
+            !searchUi.visible
+        AnimatedVisibility(visible = showMediaDrawer) {
             UpgradedEmojiDrawer(
                 query = ui.inlineSearchQuery,
                 isCapturingTyping = ui.inlineSearchCapturing && ui.inlineSearchTarget == InlineSearchTarget.EMOJI_GIF,
                 isShowingNativeEmojiPanel = isShowingEmojiView,
                 isDarkSurface = isDarkSurface,
                 onToggleCapture = { active ->
-                    runtime.setInlineSearchCapturing(active, InlineSearchTarget.EMOJI_GIF)
                     if (active && isShowingEmojiView) {
+                        // Switch to Alpha FIRST because KeyboardSwitcher triggers
+                        // FlowLoLoImeBridge.setEmojiPanelOpen(false), which clears EMOJI_GIF capture.
                         onSwitchToAlpha()
                     }
+                    runtime.setInlineSearchCapturing(active, InlineSearchTarget.EMOJI_GIF)
                 },
                 onClearQuery = { runtime.updateInlineSearchQuery("") },
                 onBackspaceQuery = { runtime.backspaceInlineSearch() },
@@ -327,20 +425,39 @@ fun FlowLoLoImeOverlay(
                 },
                 onOpenFullEmojiKeyboard = {
                     if (isShowingEmojiView) {
-                        runtime.setInlineSearchCapturing(true, InlineSearchTarget.EMOJI_GIF)
                         onSwitchToAlpha()
+                        runtime.setInlineSearchCapturing(true, InlineSearchTarget.EMOJI_GIF)
                     } else {
                         runtime.hideEmojiSearch()
+                        runtime.setInlineSearchCapturing(false, InlineSearchTarget.NONE)
                         onOpenEmoji()
                     }
                 },
                 onSwitchToQwerty = {
-                    runtime.setInlineSearchCapturing(true, InlineSearchTarget.EMOJI_GIF)
                     if (isShowingEmojiView) onSwitchToAlpha()
+                    runtime.setInlineSearchCapturing(true, InlineSearchTarget.EMOJI_GIF)
                 },
                 onClose = {
                     runtime.hideEmojiSearch()
-                    if (isShowingEmojiView) onSwitchToAlpha()
+                    runtime.updateInlineSearchQuery("")
+                    runtime.setInlineSearchCapturing(false, InlineSearchTarget.NONE)
+                    if (isListeningOrProcessing) {
+                        keepKeyboardDuringVoice = true
+                    }
+                    if (settings.voiceMode == FlowLoLoConfig.VoiceEngineMode.VOICE_ONLY) {
+                        scope.launch {
+                            FlowLoLoPrefs.update(context) { it.copy(voiceMode = FlowLoLoConfig.VoiceEngineMode.VOICE_TO_TEXT) }
+                        }
+                    }
+                    onSwitchVoiceOnlyUi(false)
+                    if (isShowingEmojiView) {
+                        onSwitchToAlpha()
+                    } else {
+                        onRestoreFullKeyboard()
+                    }
+                },
+                onInsertStickerUri = { uri, fallbackText ->
+                    onInsertMediaUri(uri, "FlowLoLo Sticker", "image/png", fallbackText)
                 }
             )
         }
@@ -477,11 +594,15 @@ fun FlowLoLoImeOverlay(
                 onMicTap = { runtime.onAiMicTapped() },
                 onDoneTap = {
                     runtime.stopAndProcessCapture()
-                    onRestoreFullKeyboard()
+                    if (settings.voiceMode != FlowLoLoConfig.VoiceEngineMode.VOICE_ONLY) {
+                        onRestoreFullKeyboard()
+                    }
                 },
                 onCancelTap = {
                     runtime.cancelActiveWork()
-                    onRestoreFullKeyboard()
+                    if (settings.voiceMode != FlowLoLoConfig.VoiceEngineMode.VOICE_ONLY) {
+                        onRestoreFullKeyboard()
+                    }
                 },
                 onSwitchToKeyboard = {
                     keepKeyboardDuringVoice = true
@@ -505,109 +626,117 @@ fun FlowLoLoImeOverlay(
             return@Column
         }
 
-        // 8) Slim 38dp Single-Row Top Bar (Lang | Fix | Trans | AI MIC | Read | Draw | Search | Tune)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(38.dp)
-                .clip(RoundedCornerShape(11.dp))
-                .background(surfaceCard)
-                .border(0.75.dp, borderCol, RoundedCornerShape(11.dp))
-                .padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(3.dp)
-        ) {
-            Box(
+        // 8) Slim 38dp Single-Row Top Bar (hidden when full 5-tab media drawer is open so ABC|DEL sits cleanly at bottom)
+        if (!showMediaDrawer) {
+            Row(
                 modifier = Modifier
-                    .height(29.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(subtleCard)
-                    .clickable {
-                        val order = listOf(
-                            FlowLoLoConfig.SpeakIn.AUTO,
-                            FlowLoLoConfig.SpeakIn.ENGLISH,
-                            FlowLoLoConfig.SpeakIn.HINDI
-                        )
-                        val next = order[(order.indexOf(settings.speakIn).coerceAtLeast(0) + 1) % order.size]
-                        scope.launch { FlowLoLoPrefs.update(context) { it.copy(speakIn = next) } }
-                    }
-                    .padding(horizontal = 6.dp),
-                contentAlignment = Alignment.Center
+                    .fillMaxWidth()
+                    .height(38.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(surfaceCard)
+                    .border(0.75.dp, borderCol, RoundedCornerShape(11.dp))
+                    .padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
             ) {
-                Text(
-                    shortSpeakInLabel(settings.speakIn),
-                    color = textMuted,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1
+                Box(
+                    modifier = Modifier
+                        .height(29.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(subtleCard)
+                        .clickable {
+                            val order = listOf(
+                                FlowLoLoConfig.SpeakIn.AUTO,
+                                FlowLoLoConfig.SpeakIn.ENGLISH,
+                                FlowLoLoConfig.SpeakIn.HINDI
+                            )
+                            val next = order[(order.indexOf(settings.speakIn).coerceAtLeast(0) + 1) % order.size]
+                            scope.launch { FlowLoLoPrefs.update(context) { it.copy(speakIn = next) } }
+                        }
+                        .padding(horizontal = 6.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        shortSpeakInLabel(settings.speakIn),
+                        color = textMuted,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                }
+
+                BarActionButton(
+                    icon = Icons.Rounded.AutoFixHigh,
+                    label = "Fix",
+                    tint = textPrimary,
+                    bg = subtleCard,
+                    enabled = !ui.isPasswordRestricted,
+                    modifier = Modifier.weight(1f),
+                    onClick = { runtime.onAiFixTapped() }
+                )
+
+                BarActionButton(
+                    icon = Icons.Rounded.Translate,
+                    label = "Trans",
+                    tint = textPrimary,
+                    bg = subtleCard,
+                    enabled = !ui.isPasswordRestricted,
+                    modifier = Modifier.weight(1f),
+                    onClick = { runtime.onTranslateTapped() }
+                )
+
+                CenterMicOrb(
+                    phase = ui.phase,
+                    disabled = ui.isPasswordRestricted,
+                    violet = violet,
+                    listeningRed = listeningRed,
+                    onClick = { runtime.onAiMicTapped() }
+                )
+
+                val isSpeaking = ui.phase == DictationUiPhase.SPEAKING
+                BarIconChip(
+                    icon = if (isSpeaking) Icons.Rounded.Stop else Icons.Rounded.VolumeUp,
+                    desc = if (isSpeaking) "Stop speech" else "Read aloud",
+                    tint = if (isSpeaking) Color.White else textPrimary,
+                    bg = if (isSpeaking) listeningRed else subtleCard,
+                    onClick = {
+                        if (isSpeaking) runtime.stopSpeech() else runtime.onTtsTapped()
+                    }
+                )
+
+                BarIconChip(
+                    icon = Icons.Rounded.Draw,
+                    desc = "Draw & Signature Pad",
+                    tint = if (ui.drawPadVisible) Color.White else textPrimary,
+                    bg = if (ui.drawPadVisible) violet else subtleCard,
+                    onClick = {
+                        if (isShowingEmojiView) onSwitchToAlpha()
+                        runtime.toggleDrawPad()
+                    }
+                )
+
+                BarIconChip(
+                    icon = Icons.Rounded.Search,
+                    desc = "Search Bing, Google, or Ask AI",
+                    tint = if (searchUi.visible) Color.White else textPrimary,
+                    bg = if (searchUi.visible) violet else subtleCard,
+                    onClick = {
+                        if (isShowingEmojiView) onSwitchToAlpha()
+                        runtime.toggleWebSearch()
+                    }
+                )
+
+                BarIconChip(
+                    icon = Icons.Rounded.Tune,
+                    desc = "Quick Settings",
+                    tint = if (ui.quickSettingsExpanded) Color.White else textMuted,
+                    bg = if (ui.quickSettingsExpanded) violet else subtleCard,
+                    onClick = {
+                        runtime.closeWebSearch()
+                        runtime.toggleQuickSettings()
+                    }
                 )
             }
-
-            BarActionButton(
-                icon = Icons.Rounded.AutoFixHigh,
-                label = "Fix",
-                tint = textPrimary,
-                bg = subtleCard,
-                enabled = !ui.isPasswordRestricted,
-                modifier = Modifier.weight(1f),
-                onClick = { runtime.onAiFixTapped() }
-            )
-
-            BarActionButton(
-                icon = Icons.Rounded.Translate,
-                label = "Trans",
-                tint = textPrimary,
-                bg = subtleCard,
-                enabled = !ui.isPasswordRestricted,
-                modifier = Modifier.weight(1f),
-                onClick = { runtime.onTranslateTapped() }
-            )
-
-            CenterMicOrb(
-                phase = ui.phase,
-                disabled = ui.isPasswordRestricted,
-                violet = violet,
-                listeningRed = listeningRed,
-                onClick = { runtime.onAiMicTapped() }
-            )
-
-            val isSpeaking = ui.phase == DictationUiPhase.SPEAKING
-            BarIconChip(
-                icon = if (isSpeaking) Icons.Rounded.Stop else Icons.Rounded.VolumeUp,
-                desc = if (isSpeaking) "Stop speech" else "Read aloud",
-                tint = if (isSpeaking) Color.White else textPrimary,
-                bg = if (isSpeaking) listeningRed else subtleCard,
-                onClick = {
-                    if (isSpeaking) runtime.stopSpeech() else runtime.onTtsTapped()
-                }
-            )
-
-            BarIconChip(
-                icon = Icons.Rounded.Draw,
-                desc = "Draw & Signature Pad",
-                tint = if (ui.drawPadVisible) Color.White else textPrimary,
-                bg = if (ui.drawPadVisible) violet else subtleCard,
-                onClick = { runtime.toggleDrawPad() }
-            )
-
-            BarIconChip(
-                icon = Icons.Rounded.Search,
-                desc = "Search Bing, Google, or Ask AI",
-                tint = if (searchUi.visible) Color.White else textPrimary,
-                bg = if (searchUi.visible) violet else subtleCard,
-                onClick = { runtime.toggleWebSearch() }
-            )
-
-            BarIconChip(
-                icon = Icons.Rounded.Tune,
-                desc = "Quick Settings",
-                tint = if (ui.quickSettingsExpanded) Color.White else textMuted,
-                bg = if (ui.quickSettingsExpanded) violet else subtleCard,
-                onClick = {
-                    runtime.closeWebSearch()
-                    runtime.toggleQuickSettings()
-                }
-            )
         }
     }
 }

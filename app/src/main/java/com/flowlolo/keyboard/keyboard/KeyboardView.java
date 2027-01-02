@@ -461,6 +461,9 @@ public class KeyboardView extends View {
             paint.setTextSize(key.selectHintTextSize(params) * mHintFontSizeMultiplier);
             paint.setColor(key.selectHintTextColor(params));
             paint.setTypeface(KeyboardTypeface.resolve(hintLabel, Typeface.DEFAULT_BOLD));
+            if (isCommaOrPeriodKey(key)) {
+                paint.setAlpha(Math.min(Color.alpha(paint.getColor()), POPUP_HINT_ALPHA));
+            }
             blendAlpha(paint, params.mAnimAlpha);
             final float labelCharHeight = TypefaceUtils.getReferenceCharHeight(paint);
             final float labelCharWidth = TypefaceUtils.getReferenceCharWidth(paint);
@@ -492,9 +495,15 @@ public class KeyboardView extends View {
                 final float hintDigitWidth = TypefaceUtils.getReferenceDigitWidth(paint);
                 final float hintLabelWidth = TypefaceUtils.getStringWidth(hintLabel, paint);
                 hintBaseline = -paint.ascent();
-                hintX = isFunctionalKeyAndRoundedStyle
-                        ? keyWidth - hintBaseline
-                        : keyWidth - mKeyHintLetterPadding - Math.max(hintDigitWidth, hintLabelWidth) / 2.0f;
+                final float defaultCornerX = keyWidth - mKeyHintLetterPadding - Math.max(hintDigitWidth, hintLabelWidth) / 2.0f;
+                if (isFunctionalKeyAndRoundedStyle && isCommaOrPeriodKey(key)) {
+                    final float minSafeX = keyWidth * 0.5f + hintLabelWidth * 0.5f + Math.max(2f, mKeyHintLetterPadding * 0.5f);
+                    hintX = Math.min(defaultCornerX, Math.max(minSafeX, keyWidth - hintBaseline));
+                } else {
+                    hintX = isFunctionalKeyAndRoundedStyle
+                            ? keyWidth - hintBaseline
+                            : defaultCornerX;
+                }
                 paint.setTextAlign(Align.CENTER);
             }
             final float adjustmentY = isFunctionalKeyAndRoundedStyle
@@ -546,6 +555,15 @@ public class KeyboardView extends View {
         }
     }
 
+    private static final int POPUP_HINT_ALPHA = 175;
+
+    private static boolean isCommaOrPeriodKey(@NonNull final Key key) {
+        final int code = key.getCode();
+        final String label = key.getLabel();
+        return code == Constants.CODE_COMMA || code == Constants.CODE_PERIOD
+                || ",".equals(label) || ".".equals(label);
+    }
+
     // Draw popup hint "..." at the center or bottom right corner of the key, depending on style.
     protected void drawKeyPopupHint(@NonNull final Key key, @NonNull final Canvas canvas,
             @NonNull final Paint paint, @NonNull final KeyDrawParams params) {
@@ -554,22 +572,51 @@ public class KeyboardView extends View {
         }
         final int keyWidth = key.getDrawWidth();
         final int keyHeight = key.getHeight();
-        final float labelCharWidth = TypefaceUtils.getReferenceCharWidth(paint);
-        final float hintX;
-        final float hintBaseline = paint.ascent();
         paint.setTypeface(params.mTypeface);
         paint.setTextSize(params.mHintLetterSize);
-        paint.setColor(params.mHintLabelColor);
+        paint.setColor(key.hasActionKeyBackground()
+                ? mColors.get(ColorType.ACTION_KEY_ICON)
+                : params.mHintLabelColor);
+        paint.setAlpha(Math.min(Color.alpha(paint.getColor()), POPUP_HINT_ALPHA));
+        blendAlpha(paint, params.mAnimAlpha);
         paint.setTextAlign(Align.CENTER);
-        if (mColors.getThemeStyle().equals(STYLE_ROUNDED)) {
-            if (key.getBackgroundType() == Key.BACKGROUND_TYPE_SPACEBAR)
+        final float labelCharWidth = TypefaceUtils.getReferenceCharWidth(paint);
+        final float hintWidth = TypefaceUtils.getStringWidth(mKeyPopupHintLetter, paint);
+        final float hintBaseline = paint.ascent();
+        final float hintHeight = -hintBaseline + paint.descent();
+        final float hintX;
+        final float hintY;
+        if (isCommaOrPeriodKey(key)) {
+            final float cornerPadding = Math.max(mKeyHintLetterPadding, mKeyPopupHintLetterPadding);
+            final float minNonOverlapX = keyWidth * 0.5f + hintWidth * 0.5f + Math.max(2f, mKeyHintLetterPadding * 0.5f);
+            if (mColors.getThemeStyle().equals(STYLE_ROUNDED) && key.hasFunctionalBackground()) {
+                // Rounded functional keys use a pill/circular corner radius; anchor inside the bottom-right curve.
+                final float r = Math.min(keyWidth, keyHeight) * 0.5f;
+                final float safeR = Math.max(0f, r - mKeyPopupHintLetterPadding - Math.max(hintWidth, hintHeight) * 0.5f);
+                final float pillCornerX = (keyWidth - r) + safeR * 0.7071f;
+                final float maxSafeX = Math.max(keyWidth * 0.5f, keyWidth - mKeyPopupHintLetterPadding - hintWidth * 0.5f);
+                hintX = Math.min(maxSafeX, Math.max(minNonOverlapX, pillCornerX));
+                hintY = Math.min(
+                        keyHeight - mKeyPopupHintLetterPadding - paint.descent(),
+                        (keyHeight - r) + safeR * 0.7071f + (-hintBaseline - paint.descent()) * 0.5f);
+            } else {
+                final float maxSafeX = Math.max(keyWidth * 0.5f, keyWidth - cornerPadding - hintWidth * 0.5f);
+                hintX = Math.min(maxSafeX, Math.max(minNonOverlapX, keyWidth - cornerPadding - hintWidth * 0.5f));
+                hintY = keyHeight - mKeyPopupHintLetterPadding - paint.descent();
+            }
+        } else if (mColors.getThemeStyle().equals(STYLE_ROUNDED)) {
+            if (key.getBackgroundType() == Key.BACKGROUND_TYPE_SPACEBAR) {
                 hintX = keyWidth + hintBaseline + labelCharWidth * 0.1f;
-            else
-                hintX = key.hasFunctionalBackground() || key.hasActionKeyBackground() ? keyWidth / 2.0f : keyWidth - mKeyHintLetterPadding - labelCharWidth / 2.0f;
+            } else {
+                hintX = key.hasFunctionalBackground() || key.hasActionKeyBackground()
+                        ? keyWidth / 2.0f
+                        : keyWidth - mKeyHintLetterPadding - hintWidth / 2.0f;
+            }
+            hintY = keyHeight - mKeyPopupHintLetterPadding;
         } else {
-            hintX = keyWidth - mKeyHintLetterPadding - TypefaceUtils.getReferenceCharWidth(paint) / 2.0f;
+            hintX = keyWidth - mKeyHintLetterPadding - hintWidth / 2.0f;
+            hintY = keyHeight - mKeyPopupHintLetterPadding;
         }
-        final float hintY = keyHeight - mKeyPopupHintLetterPadding;
         canvas.drawText(mKeyPopupHintLetter, hintX, hintY, paint);
     }
 

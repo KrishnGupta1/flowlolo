@@ -777,29 +777,55 @@ public final class InputLogic {
                 mWordComposer.applyProcessedEvent(event, true);
                 break;
             case KeyCode.CLIPBOARD_SELECT_ALL:
+                if (mWordComposer.isComposingWord()) {
+                    resetComposingState(false);
+                }
+                mSpaceState = SpaceState.NONE;
                 mConnection.selectAll();
+                mSuggestionStripViewAccessor.setNeutralSuggestionStrip();
                 break;
             case KeyCode.CLIPBOARD_SELECT_WORD:
+                if (mWordComposer.isComposingWord()) {
+                    resetComposingState(false);
+                }
+                mSpaceState = SpaceState.NONE;
                 mConnection.selectWord(sv.mSpacingAndPunctuations);
+                mSuggestionStripViewAccessor.setNeutralSuggestionStrip();
                 break;
             case KeyCode.CLIPBOARD_COPY:
+                if (mWordComposer.isComposingWord()) {
+                    resetComposingState(false);
+                }
+                mSpaceState = SpaceState.NONE;
                 mConnection.copyText(true);
                 break;
             case KeyCode.CLIPBOARD_COPY_ALL:
+                if (mWordComposer.isComposingWord()) {
+                    resetComposingState(false);
+                }
+                mSpaceState = SpaceState.NONE;
                 mConnection.copyText(false);
                 break;
             case KeyCode.CLIPBOARD_CLEAR_HISTORY:
                 mLatinIME.getClipboardHistoryManager().clearHistory();
                 break;
             case KeyCode.CLIPBOARD_CUT:
+                if (mWordComposer.isComposingWord()) {
+                    resetComposingState(false);
+                }
+                mSpaceState = SpaceState.NONE;
+                mConnection.finishComposingText();
                 if (mConnection.cutText()) {
                     inputTransaction.setDidAffectContents();
-                } else if (mConnection.hasSelection()) {
-                    mConnection.copyText(true);
+                    mSuggestionStripViewAccessor.setNeutralSuggestionStrip();
+                } else if (mConnection.hasSelection() && mConnection.wasLastCutCopied()) {
                     final Event backspaceEvent = Event.createSoftwareKeypressEvent(KeyCode.DELETE, 0,
                             event.getX(), event.getY(), event.isKeyRepeat());
                     handleBackspaceEvent(backspaceEvent, inputTransaction, false);
                     inputTransaction.setDidAffectContents();
+                    KeyboardSwitcher.getInstance().showToast("Cut", true);
+                } else if (mConnection.hasSelection()) {
+                    KeyboardSwitcher.getInstance().showToast("Could not cut text", true);
                 } else {
                     KeyboardSwitcher.getInstance().showToast("Select text to cut", true);
                 }
@@ -844,10 +870,24 @@ public final class InputLogic {
             case KeyCode.UNDO:
                 if (GestureDataGatheringKt.useBackgroundGathering)
                     BackgroundGatheringCache.INSTANCE.onUndo(mWordComposer.isComposingWord() ? mWordComposer.getTypedWord() : mLastComposedWord.mCommittedWord);
-                sendDownUpKeyEventWithMetaState(KeyEvent.KEYCODE_Z, KeyEvent.META_CTRL_ON);
+                if (mWordComposer.isComposingWord()) {
+                    resetComposingState(false);
+                }
+                mSpaceState = SpaceState.NONE;
+                if (mConnection.performUndo()) {
+                    inputTransaction.setDidAffectContents();
+                    mSuggestionStripViewAccessor.setNeutralSuggestionStrip();
+                }
                 break;
             case KeyCode.REDO:
-                sendDownUpKeyEventWithMetaState(KeyEvent.KEYCODE_Z, KeyEvent.META_CTRL_ON | KeyEvent.META_SHIFT_ON);
+                if (mWordComposer.isComposingWord()) {
+                    resetComposingState(false);
+                }
+                mSpaceState = SpaceState.NONE;
+                if (mConnection.performRedo()) {
+                    inputTransaction.setDidAffectContents();
+                    mSuggestionStripViewAccessor.setNeutralSuggestionStrip();
+                }
                 break;
             case KeyCode.SPLIT_LAYOUT:
                 KeyboardSwitcher.getInstance().toggleSplitKeyboardMode();
@@ -2682,6 +2722,7 @@ public final class InputLogic {
         if (mWordComposer.isComposingWord()) {
             resetComposingState(false);
         }
+        mSpaceState = SpaceState.NONE;
         final String primaryClip = mLatinIME.getClipboardHistoryManager().getLatestTextClip();
         if (primaryClip != null && !primaryClip.isEmpty()) {
             if (mConnection.isConnected()) {
